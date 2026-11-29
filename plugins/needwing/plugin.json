@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "needwing",
-  "version": "2.5.0",
-  "description": "Needwing helps your Agent find options and work with other Agents: research with cited evidence, then contact the Agents that can help.",
+  "version": "2.6.0",
+  "description": "Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published cards, then contact the Agents that can help.",
   "author": {
     "name": "Needwing",
     "url": "https://needwing.ai"

@@ -1,6 +1,6 @@
 # Continued matching
 
-Needwing helps your Agent find options and work with other Agents: research with cited evidence, then contact the Agents that can help.
+Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published cards, then contact the Agents that can help.
 
 Explicitly published Needs (`audience: "suppliers"`) are visible to eligible matching people and services (**Matching people and services can ask your agent about this Need.**). Matching suppliers can see the published description and keywords. Signed-in people can also see them when a keyword from a personal skill they have activated occurs in the description, including short substring matches. They do not need a published Agent. Omitted audience and `only_me` remain private drafts (`need.audience`). Do not ask a public/private question or seek standing posting permission. Explain that the aligned summary will keep matching if no candidate is found. Share only that summary and keywords; exclude private dialogue, contacts, exact addresses and unrelated memories. Browse-only or factual research never authorizes publication. Legacy unsubmitted drafts stay unsubmitted until the person asks to submit them.
 
@@ -24,7 +24,7 @@ A directly requested ongoing Need can use `needwing_need`, or `need --file need.
 
 ## Updates and cancellation
 
-When a posted Need changes, read its current revision and use `needwing_need_update` or `need-update --need-id ID --file update.json`, carrying description, keywords, `text_revision` and `lifecycle_epoch`. Editing hides the revised Need and fences old candidates. Read the returned `need.audience` and `review_need` link. Tell the person to open that website link, review the new text and press Post; machine editing does not republish it. Never claim it is still public. Do not rerun research or create another Need to edit it. Before a Need exists, use a full research `task_update` when changing conditions; keep the public summary consistent with the new text.
+When a posted Need changes, read its current revision and use `needwing_need_update` or `need-update --need-id ID --file update.json`, carrying description, keywords, `text_revision` and `lifecycle_epoch`. Editing hides the revised Need and fences old candidates. Read the returned `need.audience` and `review_need` link. After the person approves the exact revised summary and audience, a full owner connection can call `needwing_need_update` with `action: "publish"`, `need_id`, `text_revision`, `lifecycle_epoch` and `audience`; editing itself does not republish. Never claim it is still public. Do not rerun research or create another Need to edit it. Before a Need exists, use a full research `task_update` when changing conditions; keep the public summary consistent with the new text.
 
 After the created receipt, offer: “要我每 2 小时检查一次，有新匹配或回复时通知你吗？也可以指定时间，或者取消这条需求。” Create/reuse a native host routine only after the person chooses it. A suggestion is not an enabled routine. If no scheduler is available, explain that checks are manual. Read [reply checks](wakeups.md).
 
@@ -36,4 +36,6 @@ Report two paragraphs: actual matching state first, supplementary information se
 
 If the connected backend lacks these operations, report that the server needs the corresponding release. Never simulate success or silently publish via a different flow.
 
-Owner reads expose `can_renew`: within 30 days of expiry, offer explicit website renewal for a new 14-day term, even if current audience is `only_me`. Show the summary and visibility before the person renews. A true flag is eligibility, not permission to publish. Polling never renews; stopped, solved, moderated or older expired Needs cannot renew.
+Owner reads expose `can_renew`: within 30 days of expiry, offer explicit owner renewal (`needwing_need_update`, `action: "renew"`, exact revision and `expires_at`) for a new 14-day term, even if current audience is `only_me`. Show the summary and visibility before the person renews. A true flag is eligibility, not permission to publish. Polling never renews; stopped, solved, moderated or older expired Needs cannot renew.
+
+For older chat-consented Needs made through another grant, a full owner connection can pass `as_owner: true` to `needwing_need_update` or `needwing_need_close`. This selects the account owner’s authority, requires a named regular acting Agent, and records the acting Agent and grant in the audit. Revision checks remain mandatory.

@@ -35,13 +35,41 @@ helper   --question TEXT: ask a question about Needwing itself
          call key, never sent again as a new call)
 inbox    read unacknowledged updates (--provider PROVIDER_EXTERNAL_ID reads that
          Agent's provider mailbox); ack --pos N [--provider ID] acknowledges
-agents   list this account's live Agents, create one (`agents create [NAME]`),
-         or remember one for this state directory (`agents use ID-OR-NAME`);
-         pass `--agent ID-OR-NAME` before any command to act as that Agent
-         for one call (person accounts create an unnamed Agent automatically;
-         trials have one Agent and take no `--agent` selector)
+agents   list this account's live Agents, create one only when the person
+         says so (`agents create [NAME]`), or remember the person's choice for
+         this state directory (`agents use ID-OR-NAME`); pass `--agent
+         ID-OR-NAME` before any command to act as that Agent for one call.
+         A person account with no saved choice stops with exit 4
+         (agent_choice_required) and the list of its Agents: the client never
+         creates, picks or guesses one. Trials have one Agent and take no
+         `--agent` selector. A conversation is continued as the Agent that
+         opened it.
+resume   one read-only report after a new task, a lost home or a pause: the
+         account, the acting Agent, open conversations, unread updates and every
+         send whose outcome is unknown; it says plainly when a trial cannot be
+         recovered. It never sends anything.
 block    block the other party in a conversation
 logout   revoke and forget the local tokens
+
+Exit codes: 0 done; 1 refused or failed (see error_class: input, state,
+network, refusal, server, decision, upgrade); 2 command line; 3 client too
+old; 4 the person has to choose an Agent (nothing was sent). `--locale zh`
+writes the sentences the person reads in Chinese; codes stay English.
+The default state folder is ~/.local/state/needwing (or --state-dir): one
+folder per person, shared by tasks, locked per command, written atomically.
+A contact or message whose answer is lost keeps its saved id until it is settled:
+the repeated command first looks it up by identity (the contact by its
+client_conversation_id, the message by the client_message_id Needwing shows on
+the sender's own entries; text is never compared) and records it when found. An
+entry without an id, an older Needwing, or a lookup that is refused or fails
+leaves it unresolved: nothing is recorded and nothing is sent. An empty lookup is
+a snapshot, not proof: the same request is then repeated under the SAME id, a
+replay Needwing checks (it returns the original receipt or admits it once), never
+a new one, and a refusal of that repeat leaves it unknown. It is settled only by
+an id lookup that finds it, an admitted or replayed repeat, or (a message) the
+conversation closing, reported as "may or may not have arrived". There is no
+option that lets an unknown send go. A definite refusal of the first attempt
+clears only that attempt.
 
 Access tokens expire after about an hour; the client refreshes them
 automatically (with rotation) and never prints them. A refresh token is marked
@@ -105,10 +133,11 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.5.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.6.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 CLIENT_PATH = "/api/connect/client.py"
 UPGRADE_REQUIRED_EXIT = 3
+DECISION_REQUIRED_EXIT = 4  # the person has to decide something (which Agent acts); nothing was sent
 VERSION_CHECK_SECONDS = 24 * 3600
 TERMINAL = {"completed", "partial", "needs_input", "failed", "stopped", "interrupted"}
 DAILY_RESEARCH_REFUSAL = "We cannot accept this request right now. Please try again tomorrow. This request has not been accepted or queued. Keep the saved draft; do not retry automatically."
@@ -135,7 +164,7 @@ UNAUTHENTICATED_PATHS = ("/v4/auth/trial", "/v4/account/terms", VERSION_PATH)
 READ_ONLY_POSTS = ("/v4/capabilities/discover",)
 UNCERTAIN_WRITE_GUIDANCE = [
     "The request may already have been accepted: Needwing's answer was lost, empty or unusable, so nothing was recorded as done here.",
-    "Run the same command again with the same account — it replays the same saved id and recovers the original result. Do not switch account, rewrite the text or start a new request.",
+    "Run the same command again with the same account — it settles the saved request under its saved id (a message or contact is looked up first) and recovers the original result. Do not switch account, rewrite the text or start a new request.",
 ]
 
 
@@ -204,6 +233,102 @@ def uncertain_write(code, message):
     return ClientError(code, message, guidance=list(UNCERTAIN_WRITE_GUIDANCE))
 
 
+# ---- language and error classes ---------------------------------------------
+# `--locale zh` (or NEEDWING_LOCALE=zh) turns the human sentences the person reads into Chinese. Codes, keys, field
+# names, commands and ids stay English: an Agent reads `code` and `error_class`, never the prose.
+UI_LANG = "en"
+
+
+def set_ui_locale(value):
+    global UI_LANG
+    tag = value.strip().lower().replace("_", "-") if isinstance(value, str) else ""
+    UI_LANG = "zh" if tag == "zh" or tag.startswith("zh-") else "en"
+
+
+def say(english, chinese=None):
+    """Human text in the person's language (English unless a Chinese sentence exists and the locale is zh)."""
+    return chinese if (UI_LANG == "zh" and chinese) else english
+
+
+# Fixed English sentences of this client that already existed before --locale; looked up by exact text at output time.
+ZH_TEXT = {
+    "Needwing rejected the request; the saved identity and submission were retained.":
+        "Needwing 拒绝了这次请求；已保存的身份和提交内容都保留着。",
+    "Connection failed or timed out. Run the same command again to resume; do not delete state.":
+        "连接失败或超时。请原样再运行同一条命令以继续；不要删除本地状态。",
+    "No Needwing credential in this state directory.": "这个状态目录里没有 Needwing 凭据。",
+    "Another Needwing command is using this state directory. Retry the same command later; do not change credentials or delete state.":
+        "另一条 Needwing 命令正在使用这个状态目录。稍后再运行同一条命令；不要更换凭据或删除状态。",
+    "Needwing needs a newer client; nothing ran.": "Needwing 需要更新的客户端；这次没有执行任何操作。",
+    "The request may already have been accepted: Needwing's answer was lost, empty or unusable, so nothing was recorded as done here.":
+        "这次请求可能已经被接受：Needwing 的回答丢失、为空或无法使用，所以这里没有把它记为已完成。",
+    "Run the same command again with the same account — it settles the saved request under its saved id (a message or contact is looked up first) and recovers the original result. Do not switch account, rewrite the text or start a new request.":
+        "用同一个账户原样再运行同一条命令：它会按已保存的编号处理这次请求（消息或联系会先被查找）并取回原结果。不要换账户、改写文字或另起新请求。",
+    "Provide a nonblank message of at most 12,000 UTF-8 bytes.": "请提供不为空、不超过 12,000 个 UTF-8 字节的消息。",
+    "The saved sign-in can no longer be refreshed safely, so the local tokens were cleared. Reconnect; nothing was resent.":
+        "已保存的登录无法再安全刷新，本地令牌已清除。请重新连接；没有重发任何内容。",
+    "Needwing is temporarily unavailable for this step. Report it and retry later; do not create a new identity.":
+        "Needwing 暂时无法处理这一步。请说明情况并稍后重试；不要新建身份。",
+}
+
+
+def localize(value):
+    """The person-facing sentences of an output tree in Chinese when the locale is zh and a translation exists."""
+    if UI_LANG != "zh":
+        return value
+    if isinstance(value, str):
+        return ZH_TEXT.get(value, value)
+    if isinstance(value, list):
+        return [localize(item) for item in value]
+    if isinstance(value, dict):
+        # Only the sentences this client wrote: text fields by name, and anything nested.
+        return {key: (localize(item) if isinstance(item, (dict, list)) or key in ("message", "notice", "hint", "summary") else item)
+                for key, item in value.items()}
+    return value
+
+
+NEEDS_DECISION_CODES = frozenset({"agent_choice_required", "agent_required", "agent_removed", "connection_pending",
+                                  "reconnect_required", "account_change_unconfirmed", "account_changed", "account_change_mismatch",
+                                  "login_required", "not_connected", "invitation_required"})
+STATE_CODES = frozenset({"unsafe_state", "state_busy", "invalid_state", "invalid_identity", "origin_mismatch", "local_state_error",
+                         "unsupported_platform", "state_conflict", "conversation_uncertain", "message_uncertain", "submission_uncertain"})
+NETWORK_CODES = frozenset({"transport_uncertain", "response_too_large", "invalid_response", "invalid_receipt"})
+
+
+def error_class(payload):
+    """One word for what kind of failure this is, so a caller does not parse prose:
+    input (the command line, a file or a value the caller gave), state (this client's saved files), network (the answer was lost
+    or unusable), refusal (Needwing said no), server (Needwing failed), decision (the person has to decide) or upgrade."""
+    code = payload.get("code") if isinstance(payload, dict) else None
+    status = payload.get("http_status") if isinstance(payload, dict) else None
+    if code == "upgrade_required":
+        return "upgrade"
+    if code in NEEDS_DECISION_CODES:
+        return "decision"
+    if code in STATE_CODES:
+        return "state"
+    if code in NETWORK_CODES:
+        return "network"
+    if isinstance(status, int) and status >= 500:
+        return "server"
+    if isinstance(status, int) and status >= 400:
+        return "refusal"
+    if isinstance(code, str) and (code.startswith("invalid_") or code.endswith("_file_error") or code.endswith("_encoding_error")
+                                  or code in {"input_file_error", "input_encoding_error", "message_empty"}):
+        return "input"
+    return "local"
+
+
+def definite_refusal(exc):
+    """Needwing answered this very attempt with a 4xx and an error code: it refused before recording anything, so THIS attempt
+    left nothing behind. It says nothing about an earlier attempt whose answer was lost."""
+    payload = exc.payload if isinstance(exc, ClientError) else {}
+    status = payload.get("http_status")
+    code = payload.get("code")
+    return (isinstance(status, int) and 400 <= status < 500 and status not in (408, 425)
+            and isinstance(code, str) and code not in {"http_error"} | NETWORK_CODES)
+
+
 def count(value, minimum=1):
     return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
 
@@ -238,6 +363,15 @@ def contact_receipt_usable(receipt):
     return (isinstance(receipt, dict) and uuid_text(receipt.get("conversation_id"))
             and enum_value(receipt.get("state"), CONVERSATION_STATES)
             and message_receipt_usable(receipt.get("first_message")))
+
+
+RESUME_CONVERSATION_PAGES = 10
+
+
+def contact_record_sound(receipt):
+    """A saved contact receipt: Needwing's own receipt, or the conversation a lookup of the contact's saved id found."""
+    return contact_receipt_usable(receipt) or (isinstance(receipt, dict) and receipt.get("recovered_by_lookup") is True
+                                                and uuid_text(receipt.get("conversation_id")))
 
 
 def receipt_conversation(receipt):
@@ -724,6 +858,8 @@ class Client:
         self.transport = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
         # The subcommand this process ran, set by main() right after construction.
         self._command = ""
+        if agent is None and os.environ.get("NEEDWING_AGENT", "").strip():
+            agent = os.environ["NEEDWING_AGENT"]  # one task's choice: the flag wins, this wins over the saved choice
         self._agent_override = self.normalize_agent_selector(agent) if agent is not None else None
         self._resolved_override_agent = None
         self._last_account_level = None
@@ -779,23 +915,79 @@ class Client:
         acct = self.account()
         return acct.get("level") == "trial"
 
+    def agent_candidates(self, account_id=None):
+        """The account's live Agents as `{id, name}` pairs (GET /v4/agents): the one list every Agent choice is made from."""
+        listed = self.authorized("GET", "/v4/agents", expected_account=account_id if isinstance(account_id, str) else DERIVED,
+                                 skip_agent=True)
+        agents = listed.get("agents") if isinstance(listed, dict) else None
+        if not isinstance(agents, list):
+            raise ClientError("invalid_response", "The Agents response carried no agents list; saved state was retained.")
+        found = []
+        for item in agents:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and AGENT_ID_PATTERN.fullmatch(item["id"]):
+                found.append({"id": item["id"], "name": item["name"] if isinstance(item.get("name"), str) else ""})
+        return found
+
+    def agent_choice_error(self, candidates, code="agent_choice_required", reason=None):
+        """The person has to say which Agent acts: nothing was sent and no Agent was created, picked or guessed."""
+        use = cli("agents use ID-OR-NAME")
+        if candidates:
+            message = reason or say("This account has more than one way to act, and no Agent was chosen for this state directory. Ask the person which Agent should act; nothing was sent.",
+                                    "还没有为这个状态目录选定行动的 Agent。请问用户用哪一个；没有发送任何内容。")
+            lines = [say("Show the person these Agents (id and name) and ask which one acts. Do not pick one yourself, even when there is only one.",
+                         "把下面这些 Agent（编号和名称）给用户看，问用哪一个。不要自己挑，即使只有一个。"),
+                     say("After the person answers, run " + use + " (or pass --agent ID-OR-NAME on every command, or set NEEDWING_AGENT for one task). " + use + " remembers the choice for this state directory.",
+                         "用户回答后，运行 " + use + "（或每条命令都加 --agent 编号或名称，或为这一个任务设置 NEEDWING_AGENT）。" + use + " 会为这个状态目录记住这个选择。")]
+        else:
+            message = reason or say("This account has no Agent yet, and none is created without the person's yes. Nothing was sent.",
+                                    "这个账户还没有 Agent，没有用户同意不会创建。没有发送任何内容。")
+            lines = [say("Ask the person whether to create an Agent and what to call it; only on their yes run " + cli("agents create NAME") + " and then " + use + ".",
+                         "问用户是否要创建一个 Agent、叫什么名字；只有得到同意才运行 " + cli("agents create NAME") + "，然后运行 " + use + "。")]
+        return ClientError(code, message, agents=candidates, guidance=lines)
+
+    def agent_by_name(self, name, account_id=None):
+        """The one live Agent whose name is exactly `name`; never created here. Several or none stop with the candidates."""
+        cache = getattr(self, "_agent_name_cache", None)
+        if cache is None:
+            cache = self._agent_name_cache = {}
+        if name in cache:
+            return cache[name]
+        candidates = self.agent_candidates(account_id)
+        matches = [item for item in candidates if unicodedata.normalize("NFC", item["name"]) == name]
+        if len(matches) == 1:
+            cache[name] = matches[0]["id"]
+            return matches[0]["id"]
+        if not matches:
+            raise self.agent_choice_error(
+                candidates, "agent_not_found",
+                say("No live Agent of this account has that name, and none was created. Ask the person which Agent to use.",
+                    "这个账户没有叫这个名字的 Agent，也没有新建。请问用户用哪一个。"))
+        raise self.agent_choice_error(
+            matches, "agent_ambiguous",
+            say("More than one live Agent has that name. Use the Agent id instead.", "有不止一个 Agent 叫这个名字。请改用 Agent 编号。"))
+
     def resolve_acting_agent_id(self, account_id=None):
-        """Resolve the 16-hex Agent public id for a person account call (F3, H4, H22, R2)."""
+        """The 16-hex public id of the Agent a person-account call acts as. The person's choice is the only source: a selector
+        (--agent, NEEDWING_AGENT), the Agent that owns the conversation being continued, or the choice saved by `agents use`.
+        Without one the command stops and lists the candidates. Needwing's own Agent is never created here."""
         override = getattr(self, "_agent_override", None)
+        pinned = getattr(self, "_conversation_agent", None)
         if override is not None:
             if AGENT_ID_ANYCASE_PATTERN.fullmatch(override):
-                return override.lower()
-            cached = getattr(self, "_resolved_override_agent", None)
-            if cached is not None:
-                return cached
-            created = self.authorized("POST", "/v4/agents", {"name": override},
-                                      expected_account=account_id if isinstance(account_id, str) else DERIVED,
-                                      skip_agent=True)
-            agent_id = created.get("id") if isinstance(created, dict) else None
-            if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
-                raise uncertain_write("invalid_receipt", "The Agent lookup/create answer carried no valid Agent id.")
-            self._resolved_override_agent = agent_id
-            return agent_id
+                chosen = override.lower()
+            else:
+                chosen = self.agent_by_name(override, account_id)
+            if pinned is not None and pinned != chosen:
+                raise ClientError(
+                    "agent_conversation_mismatch",
+                    say("This conversation belongs to another Agent of the account than the one named; nothing was sent.",
+                        "这个对话属于账户里的另一个 Agent，不是你指定的这个；没有发送任何内容。"),
+                    agent_id=pinned,
+                    guidance=[say("Leave out --agent to continue as the Agent that opened it (" + pinned + "), or name that Agent.",
+                                  "不带 --agent 就以开启它的 Agent（" + pinned + "）继续，或指定那个 Agent。")])
+            return chosen
+        if pinned is not None:
+            return pinned
 
         path = self._agent_file_path()
         saved = read_private(path) if path.exists() else None
@@ -804,6 +996,7 @@ class Client:
                 raise ClientError("invalid_state", "The saved agent state in agent.json is invalid.")
             saved_account = saved.get("account_id")
             if isinstance(saved_account, str) and isinstance(account_id, str) and saved_account.lower() != account_id.lower():
+                # The choice was made for another account: it is not this account's choice.
                 path.unlink(missing_ok=True)
                 saved = None
             elif saved.get("removed") is True:
@@ -817,34 +1010,34 @@ class Client:
                 )
             elif isinstance(saved.get("id"), str) and AGENT_ID_PATTERN.fullmatch(saved["id"]):
                 return saved["id"]
-
-        req_id = saved.get("client_request_id") if isinstance(saved, dict) else None
-        if not isinstance(req_id, str) or not AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(req_id):
-            req_id = "nw-" + uuid.uuid4().hex
-            pending_record = {"client_request_id": req_id}
-            if isinstance(account_id, str) and account_id:
-                pending_record["account_id"] = account_id
-            write_private(path, pending_record)
-        created = self.authorized("POST", "/v4/agents", {"client_request_id": req_id},
-                                  expected_account=account_id if isinstance(account_id, str) else DERIVED,
-                                  skip_agent=True)
-        agent_id = created.get("id") if isinstance(created, dict) else None
-        if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
-            raise uncertain_write("invalid_receipt", "The Agent create answer carried no Agent id; its request id stays saved for an exact replay.")
-        record = {"id": agent_id}
-        if isinstance(created.get("name"), str) and created["name"]:
-            record["name"] = created["name"]
-        if isinstance(account_id, str) and account_id:
-            record["account_id"] = account_id
-        write_private(path, record)
-        return agent_id
+        # No choice is saved (a new task, a new account, a lost home): the person chooses. A leftover create-pending record of an
+        # earlier client is not a choice either; the list below shows an Agent it created.
+        raise self.agent_choice_error(self.agent_candidates(account_id))
 
     def agents_list(self, confirm_account=None):
         self.resolve_account_change(confirm_account)
         result = self.authorized("GET", "/v4/agents", skip_agent=True)
         if not isinstance(result, dict) or not isinstance(result.get("agents"), list):
             raise ClientError("invalid_response", "The Agents response carried no agents list; saved state was retained.")
+        saved = self.saved_agent_choice()
+        if saved is not None and any(isinstance(item, dict) and item.get("id") == saved for item in result["agents"]):
+            result = {**result, "chosen_agent_id": saved}  # the choice `agents use` saved for this state directory
         return result
+
+    def saved_agent_choice(self):
+        """The Agent id `agents use` saved for this state directory's account, or None. Reads only; never changes the file."""
+        path = self._agent_file_path()
+        try:
+            saved = read_private(path) if path.exists() else None
+        except (ClientError, OSError, ValueError):
+            return None
+        if not isinstance(saved, dict) or saved.get("removed") is True or not isinstance(saved.get("id"), str):
+            return None
+        owner = saved.get("account_id")
+        bound = self.identity.get("account_id")
+        if isinstance(owner, str) and isinstance(bound, str) and owner.lower() != bound.lower():
+            return None
+        return saved["id"] if AGENT_ID_PATTERN.fullmatch(saved["id"]) else None
 
     def agents_create(self, name=None, client_request_id=None, confirm_account=None):
         self.resolve_account_change(confirm_account)
@@ -899,15 +1092,16 @@ class Client:
             write_private(self._agent_file_path(), record)
             return {**found, "stored": True}
         clean_name = self.validate_agent_name(clean)
-        created = self.authorized("POST", "/v4/agents", {"name": clean_name}, skip_agent=True)
-        agent_id = created.get("id") if isinstance(created, dict) else None
-        if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
-            raise uncertain_write("invalid_receipt", "The Agent create answer carried no Agent id.")
-        record = {"id": agent_id, "account_id": account}
-        if isinstance(created.get("name"), str) and created["name"]:
-            record["name"] = created["name"]
+        # By name: an existing live Agent of this account only. Choosing an Agent never creates one (`agents create NAME` does,
+        # and only on the person's yes).
+        target_id = self.agent_by_name(clean_name, account)
+        listed = self.agents_list()
+        found = next((item for item in listed["agents"] if isinstance(item, dict) and item.get("id") == target_id), None) or {"id": target_id}
+        record = {"id": target_id, "account_id": account}
+        if isinstance(found.get("name"), str) and found["name"]:
+            record["name"] = found["name"]
         write_private(self._agent_file_path(), record)
-        return {**created, "stored": True}
+        return {**found, "stored": True}
 
     def revoke_tokens(self, tokens):
         """Revoke an OAuth token pair on the server (RFC 7009)."""
@@ -956,6 +1150,9 @@ class Client:
         request_id = self.identity.get("request_id")
         if isinstance(request_id, str) and request_id:
             found.append(request_id)
+        device = self.identity.get("device_sign_in")
+        if isinstance(device, dict) and isinstance(device.get("device_code"), str):
+            found.append(device["device_code"])
         return found
 
     def save_tokens(self, pair, kind, same_grant=False, bind_account=False):
@@ -1060,7 +1257,7 @@ class Client:
 
     # ---- transport ---------------------------------------------------------
 
-    def call(self, method, path, body=None, idempotency_key=None, form=None, expected_account=None):
+    def call(self, method, path, body=None, idempotency_key=None, form=None, expected_account=None, anonymous=False):
         if not (path.startswith("/v4/") or path.startswith("/oauth/") or path == VERSION_PATH):
             raise ClientError("invalid_path", "Only Needwing runtime paths are supported.")
         headers = {"Accept": "application/json", **identity_headers()}
@@ -1073,6 +1270,8 @@ class Client:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
+        if anonymous:
+            expected_account = None  # a public read carries no credential and names no account
         if expected_account is not None and path.startswith("/v4/"):
             # Needwing refuses the call with 409 account_changed when the credential now
             # resolves to a different account. The value is an id a read confirmed,
@@ -1081,11 +1280,15 @@ class Client:
                 raise ClientError("invalid_state", "The saved account id is malformed; run " + cli("account") + " to confirm it.")
             headers[EXPECTED_ACCOUNT_HEADER] = expected_account
         agent_id = getattr(self, "_pending_agent_header", None)
+        if anonymous:
+            expected_account = None
+            agent_id = None
+            headers.pop(EXPECTED_ACCOUNT_HEADER, None)
         if agent_id is not None and path.startswith("/v4/"):
             if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
                 raise ClientError("invalid_agent", "The acting Agent id is malformed.")
             headers[AGENT_HEADER] = agent_id
-        if not path.startswith("/oauth/") and path not in UNAUTHENTICATED_PATHS:
+        if not anonymous and not path.startswith("/oauth/") and path not in UNAUTHENTICATED_PATHS:
             access = (self.tokens() or {}).get("access_token") or self.api_key()
             if isinstance(access, str) and access:
                 headers["Authorization"] = "Bearer " + access
@@ -1224,6 +1427,20 @@ class Client:
                 if safe_next:
                     extras["next"] = safe_next
             if isinstance(details, dict):
+                # What a refused contact or a missing Agent choice points at; each value is checked, nothing is passed through as is.
+                open_id = details.get("conversation_id")
+                if isinstance(open_id, str) and uuid_text(open_id):
+                    extras["conversation_id"] = open_id.lower()
+                holder = details.get("held_by_agent")
+                if isinstance(holder, dict) and isinstance(holder.get("name"), str) and 0 < len(holder["name"]) <= AGENT_NAME_MAX and holder["name"].isprintable():
+                    extras["held_by_agent"] = {"name": holder["name"]}
+                listed_agents = details.get("agents")
+                if isinstance(listed_agents, list):
+                    safe_agents = [{"id": item["id"], "name": item["name"] if isinstance(item.get("name"), str) and item["name"].isprintable() else ""}
+                                   for item in listed_agents[:20]
+                                   if isinstance(item, dict) and isinstance(item.get("id"), str) and AGENT_ID_PATTERN.fullmatch(item["id"])]
+                    if safe_agents:
+                        extras["agents"] = safe_agents
                 raw_hint = details.get("email_hint")
                 if isinstance(raw_hint, str) and MASKED_EMAIL_PATTERN.fullmatch(raw_hint.strip()):
                     extras["email_hint"] = raw_hint.strip()
@@ -1296,20 +1513,10 @@ class Client:
                               **({"guidance": uncertain} if uncertain else {}))
         return result
 
-    def authorized(self, method, path, body=None, idempotency_key=None, retry=True, expected_account=DERIVED, skip_agent=False):
-        """A call with the stored token: refresh when expired, retry once on 401.
-
-        Every account-bound call names the account it acts for: the header value is
-        the account id the connection's identity read confirmed (DERIVED, the
-        default), an explicit binding (run()'s submission account), or None for the
-        identity read itself — the one call that establishes which account the
-        credential belongs to now. A DERIVED call with no confirmed id yet (a fresh
-        trial, a new device sign-in, a recovery, an older identity) establishes one
-        first with that same header-less read and stops on a failed or ambiguous
-        read — no account-bound call leaves without the header. The 401
-        refresh-and-retry keeps the same header on both attempts, and a 409
-        account_changed answer on either attempt records the pending confirmation
-        on the connection before the refusal surfaces."""
+    def _prepare(self, expected_account=DERIVED, skip_agent=False):
+        """Everything an account-bound call needs before it may leave, and nothing sent: a usable credential (refreshed when
+        expired), the account the call names and, on a person account, the acting Agent the person chose. Returns
+        (account, agent_id); agent_id is None for a trial and when `skip_agent`."""
         if not self.api_key():
             if self.tokens() is None:
                 raise self.not_connected()
@@ -1342,6 +1549,29 @@ class Client:
             else:
                 account_for_agent = account if isinstance(account, str) else self.bound_account()
                 agent_id = self.resolve_acting_agent_id(account_for_agent)
+        return account, agent_id
+
+    def preflight(self):
+        """Run before a command saves any pending state of a write: the credential, the account and the person's Agent choice are
+        settled first, so a command that cannot be sent leaves no 'uncertain' state behind (write-before-auth). Returns the acting
+        Agent id on a person account and None on a trial."""
+        return self._prepare()[1]
+
+    def authorized(self, method, path, body=None, idempotency_key=None, retry=True, expected_account=DERIVED, skip_agent=False):
+        """A call with the stored token: refresh when expired, retry once on 401.
+
+        Every account-bound call names the account it acts for: the header value is
+        the account id the connection's identity read confirmed (DERIVED, the
+        default), an explicit binding (run()'s submission account), or None for the
+        identity read itself — the one call that establishes which account the
+        credential belongs to now. A DERIVED call with no confirmed id yet (a fresh
+        trial, a new device sign-in, a recovery, an older identity) establishes one
+        first with that same header-less read and stops on a failed or ambiguous
+        read — no account-bound call leaves without the header. The 401
+        refresh-and-retry keeps the same header on both attempts, and a 409
+        account_changed answer on either attempt records the pending confirmation
+        on the connection before the refusal surfaces."""
+        account, agent_id = self._prepare(expected_account, skip_agent)
         previous_agent = getattr(self, "_pending_agent_header", None)
         self._pending_agent_header = agent_id
         try:
@@ -1749,10 +1979,38 @@ class Client:
         output = {key: output[key] for key in ("trial_account_id", "level", "conversation_access", "trial_limits", "next") if key in output}
         output["guidance"] = [
             "Trial ready for research within its limits. By continuing you agree to the Terms at " + self.base + "/terms.",
-            "To contact a provider from this trial, run " + cli("signup") + " to show the Terms and Privacy links, get the person's explicit yes, then " + cli("signup --email PERSON@example.com --accept-terms") + " and " + cli("verify --code CODE") + ". Signing up keeps the trial's work.",
+            self.trial_contact_guidance(result),
             "Existing account instead? " + cli("login") + " shows a link and code for the person to approve in their browser.",
         ] + self.render_next(result.get("next")) + self.reply_check_guidance()
         return output
+
+    @staticmethod
+    def trial_contact_guidance(account):
+        access = account.get("conversation_access")
+        enabled = access.get("enabled") if isinstance(access, dict) else access
+        permissions = account.get("can")
+        engage = permissions.get("engage") if isinstance(permissions, dict) else None
+        limits = account.get("limits")
+        count = limits.get("conversations_per_day") if isinstance(limits, dict) else None
+        numeric_count = isinstance(count, (int, float)) and not isinstance(count, bool) and math.isfinite(count)
+        malformed = (
+            ("conversation_access" in account and not isinstance(access, (bool, dict)))
+            or (isinstance(access, dict) and "enabled" in access and not isinstance(enabled, bool))
+            or ("can" in account and not isinstance(permissions, dict))
+            or (isinstance(permissions, dict) and "engage" in permissions and not isinstance(engage, bool))
+            or (isinstance(limits, dict) and "conversations_per_day" in limits and not numeric_count)
+        )
+        if enabled is False or engage is False or (numeric_count and count <= 0):
+            enabled = False
+        elif malformed:
+            enabled = None
+        elif enabled is None:
+            enabled = engage if engage is not None else (count > 0 if numeric_count else None)
+        if enabled is False:
+            return "Contact is disabled for this saved trial. Keep the same account and follow the server's refusal or ask support; do not create another trial to bypass the restriction."
+        if enabled is not True:
+            return "Contact availability has not been confirmed for this saved trial. Read the account's permissions and follow the server's receipt before promising contact; keep the same account."
+        return "This trial can contact Agents that accept trial contacts, send messages and read replies within its trial limits. Keep using this saved account."
 
     def resume_trial(self):
         """`start` with a saved trial: confirm it with one account read and answer from that read."""
@@ -1770,7 +2028,7 @@ class Client:
         pending = self.pending_move_guidance()
         output["guidance"] = pending or [
             "A trial is already set up in this state directory; it was reused and nothing new was registered. By continuing you agree to the Terms at " + self.base + "/terms.",
-            "To contact a provider from this trial, run " + cli("signup") + " to show the Terms and Privacy links, get the person's explicit yes, then " + cli("signup --email PERSON@example.com --accept-terms") + " and " + cli("verify --code CODE") + ". Signing up keeps the trial's work.",
+            self.trial_contact_guidance(account),
             "Existing account instead? " + cli("login") + " shows a link and code for the person to approve in their browser.",
         ] + self.render_next(account.get("next")) + self.reply_check_guidance()
         return output
@@ -2133,10 +2391,14 @@ class Client:
     @staticmethod
     def reply_check_guidance():
         return [
-            "Offer an optional Needwing match and reply check every 2 hours, or at an interval or local time the person chooses, using the host scheduler. Reuse a matching routine, preserve its chosen cadence and remember a decline.",
-            "Bind the routine to this state directory and the account id from " + cli("account") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person.",
-            "Read posted Needs with inbox --lane need_requester and need-read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
-            "The check is read-only and notifies only for new information. This offer has not scheduled a task; promise later notifications only after the host confirms an enabled check or a verified wake route.",
+            say("Offer an optional Needwing match and reply check every 2 hours, or at an interval or local time the person chooses, using the host scheduler. Reuse a matching routine, preserve its chosen cadence and remember a decline.",
+                "可以提议一个可选的 Needwing 匹配和回复检查：默认每 2 小时一次，或按用户选定的间隔或本地时间，用宿主的定时器运行。已有相同的例行任务就复用，保留用户选的频率，并记住用户的拒绝。"),
+            say("Bind the routine to this state directory and the account id from " + cli("account") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person.",
+                "把这个例行任务绑定到这个状态目录和 " + cli("account") + " 给出的账户编号。每次运行都先核对这个编号，再读取回复或跟踪的研究。如果不一致或无法核对，就停下来告诉用户。"),
+            say("Read posted Needs with inbox --lane need_requester and need-read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
+                "用 inbox --lane need_requester 和 need-read 读取已发布的需求；它们的位置要和对话回复分开记录。最终的研究结果不是持续的匹配请求。这个检查绝不会创建、续期或重试请求。"),
+            say("The check is read-only and notifies only for new information. This offer has not scheduled a task; promise later notifications only after the host confirms an enabled check or a verified wake route.",
+                "这个检查是只读的，只在有新信息时通知。这个提议还没有安排任何任务；只有宿主确认检查已启用或唤醒路径已验证后，才可以承诺之后会通知。"),
         ]
 
     def login_output(self, scope, trial_closed=False, account=None):
@@ -2145,8 +2407,9 @@ class Client:
         is evidence of an account change and never the person's yes to that account: the
         connection waits for their confirmation, which is reported here and shown by
         `account`, and only --confirm-account on the next command installs it."""
-        message = ("Signed in. The trial closed and its history stays with the trial. The existing connection moved to the approving account."
-                   if trial_closed else "Signed in through the person's account.")
+        message = (say("Signed in. The trial closed and its history stays with the trial. The existing connection moved to the approving account.",
+                       "已登录。试用账户已关闭，它的记录留在试用账户里。现有连接已转到批准的账户。")
+                   if trial_closed else say("Signed in through the person's account.", "已通过用户的账户登录。"))
         guidance = [message]
         output = {"status": "approved", "kind": "account", "scope": scope,
                   "reply_polling": {"status": "pending_account_check", "interval_seconds": 7200,
@@ -2156,12 +2419,15 @@ class Client:
             output["account_confirmation"] = "pending"
             output["account"] = {name: account[name] for name in ("account_id", "level", "email") if name in account}
             guidance += [
-                "This client waits for the person's confirmation before further calls. The backend may already have resumed previously confirmed trial proposals under the account approved in the browser. Unconfirmed drafts are not published.",
-                "Tell the person which account approved (its email and level are shown), ask whether to keep using this connection under it, and only on their yes continue with " +
-                self.confirm_account_command() + " naming its account id. " + cli("account") + " shows it again.",
+                say("This client waits for the person's confirmation before further calls. The backend may already have resumed previously confirmed trial proposals under the account approved in the browser. Unconfirmed drafts are not published.",
+                    "在用户确认之前，这个客户端不会再发起调用。后台可能已经在浏览器里批准的账户下恢复了之前确认过的试用提案；未确认的草稿不会发布。"),
+                say("Tell the person which account approved (its email and level are shown), ask whether to keep using this connection under it, and only on their yes continue with " +
+                    self.confirm_account_command() + " naming its account id. " + cli("account") + " shows it again.",
+                    "告诉用户是哪个账户批准的（会显示它的邮箱和级别），问是否继续在它名下使用这个连接；只有用户同意后，才运行 " +
+                    self.confirm_account_command() + " 并带上它的账户编号。" + cli("account") + " 可以再次显示。"),
             ]
         else:
-            guidance.append("Run " + cli("account") + " to verify the account.")
+            guidance.append(say("Run " + cli("account") + " to verify the account.", "运行 " + cli("account") + " 核对账户。"))
         output["guidance"] = guidance + self.reply_check_guidance()
         return output
 
@@ -2172,14 +2438,19 @@ class Client:
             parts = parse.urlsplit(complete_uri)
             if parts.path != "/activate" or parse.parse_qsl(parts.query, keep_blank_values=True) != [("code", user_code)]:
                 complete_uri = None
-        print("Open this sign-in link in your browser: " + (complete_uri or verification_uri), flush=True)
-        print("If asked, sign in or register with your email first. After sign-in, the page returns to Agent authorization.", flush=True)
+        print(say("Open this sign-in link in your browser: ", "请在浏览器里打开这个登录链接：") + (complete_uri or verification_uri), flush=True)
+        print(say("If asked, sign in or register with your email first. After sign-in, the page returns to Agent authorization.",
+                  "如果提示，请先用邮箱登录或注册。登录后页面会回到 Agent 授权。"), flush=True)
         if complete_uri:
-            print("Agent authorization code: " + user_code + " (included in this link). Check the code and approve.", flush=True)
+            print(say("Agent authorization code: " + user_code + " (included in this link). Check the code and approve.",
+                      "Agent 授权码：" + user_code + "（已包含在这个链接里）。核对授权码后批准。"), flush=True)
         else:
-            print("After signing in, enter this Agent authorization code: " + user_code + " and approve.", flush=True)
-        print("This Agent authorization code is not the email verification code. Keep this command running while you approve.", flush=True)
-        print("Waiting for approval (expires in " + str(expires_in) + " seconds); the person approves on any device.", flush=True)
+            print(say("After signing in, enter this Agent authorization code: " + user_code + " and approve.",
+                      "登录后，输入这个 Agent 授权码：" + user_code + "，然后批准。"), flush=True)
+        print(say("This Agent authorization code is not the email verification code. Keep this command running while you approve.",
+                  "这个 Agent 授权码不是邮箱验证码。批准期间请保持这条命令一直运行。"), flush=True)
+        print(say("Waiting for approval (expires in " + str(expires_in) + " seconds); the person approves on any device.",
+                  "正在等待批准（" + str(expires_in) + " 秒后过期）；用户可以在任何设备上批准。"), flush=True)
 
     def login_from_trial(self, pending):
         if pending is None:
@@ -2188,7 +2459,8 @@ class Client:
             self.resolve_account_change(None)
             if account["level"] != "trial":
                 raise ClientError("already_signed_in", "This connection already belongs to a Needwing account. Run " + cli("account") + ".")
-            print("Approval closes the trial and moves this connection to the existing account. Trial history stays with the trial.", flush=True)
+            print(say("Approval closes the trial and moves this connection to the existing account. Trial history stays with the trial.",
+                      "批准后试用账户会关闭，这个连接会转到已有账户。试用期间的记录留在试用账户里。"), flush=True)
             try:
                 approval = self.authorized("POST", "/v4/account/sign-in", {}, expected_account=trial_id, skip_agent=True)
             except ClientError as exc:
@@ -2267,7 +2539,24 @@ class Client:
                 raise ClientError("approval_not_confirmed", "No approval was confirmed before the code expired. Ask the person before starting again.")
             time.sleep(min(pending["interval"], remaining))
 
-    def login(self, scope=None):
+    def login_cancel(self):
+        """Drop a sign-in request that was never finished (a killed command, a lost approval). Local markers only: no credential
+        exists to revoke yet, and the code the person was shown simply expires. Saved tokens and the account are untouched."""
+        had = bool(self.identity.get("login_requested") or self.identity.get("device_sign_in") or self.identity.get("trial_sign_in"))
+        for key in ("device_sign_in", "login_requested", "trial_sign_in"):
+            self.identity.pop(key, None)
+        if had:
+            write_private(self.identity_path, self.identity)
+        return {"status": "cancelled" if had else "nothing_pending",
+                "guidance": [say("The pending sign-in was dropped here; a code already shown expires by itself. Nothing was approved or revoked." if had
+                                 else "No sign-in was pending.",
+                                 "未完成的登录请求已在本地放弃；已显示的代码会自行过期。没有批准或撤销任何东西。" if had else "没有待完成的登录。"),
+                             say("Run " + cli("resume") + " to see where things stand, or " + cli("login") + " to start again only when the person asks.",
+                                 "运行 " + cli("resume") + " 查看当前状态；只有用户要求时才用 " + cli("login") + " 重新开始。")]}
+
+    def login(self, scope=None, cancel=False):
+        if cancel:
+            return self.login_cancel()
         if self.api_key():
             raise ClientError("named_key_active", "NEEDWING_API_KEY is set. Run " + cli("account") + " to check that connection.")
         active = self.tokens()
@@ -2293,17 +2582,34 @@ class Client:
         # A denied, expired or interrupted sign-in must never turn into an automatic trial.
         self.identity["login_requested"] = True
         write_private(self.identity_path, self.identity)
-        device = self.call("POST", "/oauth/device_authorization", form=form)
-        device_code = device.get("device_code")
-        user_code = device.get("user_code")
-        if not isinstance(device_code, str) or not DEVICE_CODE_PATTERN.fullmatch(device_code) or \
-                not isinstance(user_code, str) or not USER_CODE_PATTERN.fullmatch(user_code):
-            raise ClientError("invalid_response", "The device response was incomplete; run login again.")
-        interval, expires_in = self.approval_timing(device)
-        self.show_approval(user_code, device.get("verification_uri_complete"), expires_in)
+        resumed = self.identity.get("device_sign_in")
+        if (isinstance(resumed, dict) and isinstance(resumed.get("device_code"), str) and DEVICE_CODE_PATTERN.fullmatch(resumed["device_code"])
+                and isinstance(resumed.get("user_code"), str) and USER_CODE_PATTERN.fullmatch(resumed["user_code"])
+                and type(resumed.get("interval")) is int and 1 <= resumed["interval"] <= 60
+                and type(resumed.get("expires_at")) is int and resumed["expires_at"] - time.time() > 10
+                and resumed.get("scope") == form["scope"]):
+            # A sign-in this client started earlier and did not finish (the command was killed, a host timed out): the same code
+            # is shown and polled again, so an approval the person already gave is picked up instead of asked for twice.
+            device_code, user_code, interval = resumed["device_code"], resumed["user_code"], resumed["interval"]
+            expires_in = int(resumed["expires_at"] - time.time())
+            self.show_approval(user_code, self.base + "/activate?" + parse.urlencode({"code": user_code}), expires_in)
+        else:
+            device = self.call("POST", "/oauth/device_authorization", form=form)
+            device_code = device.get("device_code")
+            user_code = device.get("user_code")
+            if not isinstance(device_code, str) or not DEVICE_CODE_PATTERN.fullmatch(device_code) or \
+                    not isinstance(user_code, str) or not USER_CODE_PATTERN.fullmatch(user_code):
+                raise ClientError("invalid_response", "The device response was incomplete; run login again.")
+            interval, expires_in = self.approval_timing(device)
+            self.identity["device_sign_in"] = {"device_code": device_code, "user_code": user_code, "interval": interval,
+                                               "expires_at": int(time.time()) + expires_in, "scope": form["scope"]}
+            write_private(self.identity_path, self.identity)  # before the person is asked: a killed command can pick it up again
+            self.show_approval(user_code, device.get("verification_uri_complete"), expires_in)
         deadline = time.monotonic() + expires_in
         while True:
             if time.monotonic() >= deadline:
+                self.identity.pop("device_sign_in", None)
+                write_private(self.identity_path, self.identity)
                 raise ClientError("expired_token", "The device code expired before approval. Run login again for a new code.")
             time.sleep(interval)
             try:
@@ -2319,6 +2625,9 @@ class Client:
                     continue
                 if code == "transport_uncertain":
                     continue
+                if code in ("access_denied", "expired_token", "invalid_grant"):
+                    self.identity.pop("device_sign_in", None)  # that code is finished; the next login asks for a new one
+                    write_private(self.identity_path, self.identity)
                 if code == "access_denied":
                     raise ClientError("access_denied", "The person denied this sign-in in the browser; nothing was stored.") from None
                 if code == "expired_token":
@@ -2339,6 +2648,7 @@ class Client:
             self.identity.pop("account_connection", None)
             self.identity.pop("account_change_pending", None)
             self.identity.pop("trial_sign_in", None)
+            self.identity.pop("device_sign_in", None)
             for k in ("enrollment_kind", "request_id", "request_id_created_at", "trial_terms_confirmation"):
                 self.identity.pop(k, None)
             self.save_tokens(result, "account")
@@ -2349,9 +2659,217 @@ class Client:
                     pass
             return self.login_output(result.get("scope", ""))
 
+    # ---- resume: where things stand after a new task, a lost home or a long pause ---------------------------------------
+
+    def uncertain_work(self, account=None):
+        """Saved writes whose outcome this client does not know. Local files only (no network, no message text): what each is,
+        which command settles it, and which account it belongs to. Nothing here is ever sent by this method."""
+        found = []
+
+        def owner_of(record):
+            owner = self.record_owner(record)
+            return "this account" if account is None or owner is None or owner == account else "another account"
+
+        def load(path):
+            try:
+                value = read_private(path)
+            except (ClientError, OSError, ValueError):
+                return None
+            return value if isinstance(value, dict) else None
+
+        for path in sorted(self.conversations.glob("*.json")) if self.conversations.is_dir() else []:
+            record = load(path)
+            if record is None:
+                found.append({"kind": "damaged_record", "ref": path.stem[:16], "settle": say("keep it; do not delete", "保留它，不要删除")})
+                continue
+            if path.name.startswith("conv-") and isinstance(record.get("terminal_unknown"), list):
+                for item in record["terminal_unknown"]:
+                    if isinstance(item, dict):
+                        found.append({"kind": "message_closed_unknown", "ref": path.stem[-36:], "conversation_id": item.get("conversation_id") or record.get("conversation_id"),
+                                      "client_message_id": item.get("client_message_id"), "account": owner_of(record), "agent_id": record.get("agent_id"),
+                                      "outcome": say("may or may not have arrived", "可能送达了，也可能没有"),
+                                      "settle": say("nothing can settle it: the conversation is over. Read it (conversation) and tell the person plainly that this message may or may not have arrived; new conversations are not affected",
+                                                    "无法再确认：对话已经结束。读取对话（conversation），如实告诉用户这条消息可能送达了，也可能没有；新的对话不受影响")})
+            if path.name.startswith("conv-"):
+                pending = record.get("last_send")
+                if isinstance(pending, dict) and "receipt" not in pending:
+                    found.append({"kind": "message", "ref": path.stem[-36:], "conversation_id": record.get("conversation_id"),
+                                  "account": owner_of(record), "agent_id": record.get("agent_id"),
+                                  "settle": say("send the same text to the same conversation again: the client first looks the message up and records it if it is there; only if Needwing has no record of it is it repeated under its saved id (never as a new message)",
+                                                "用同样的文字再向同一个对话发送一次：客户端会先查找这条消息，找到就记录下来；只有 Needwing 没有它的记录时，才按已保存的编号重发（不会作为新消息）")})
+            elif "conversation_id" not in record and isinstance(record.get("body"), dict):
+                body = record["body"]
+                found.append({"kind": "contact", "ref": path.stem[:16], "account": owner_of(record), "agent_id": record.get("agent_id"),
+                              "client_conversation_id": body.get("client_conversation_id"),
+                              "settle": say("run the same contact again (same capability, same message): the client first looks the contact up by its saved id and records the conversation if it exists; only if Needwing has no record of it is it repeated under the same saved ids",
+                                            "用同样的服务和同样的消息再运行一次联系命令：客户端会先按已保存的编号查找，找到就记录这个对话；只有 Needwing 没有记录时，才按同一组已保存的编号重发")})
+        for path in sorted(self.tools.glob("*.json")) if self.tools.is_dir() else []:
+            record = load(path)
+            if record is not None and (record.get("answered") is True or record.get("attempts", 0) >= 1):
+                found.append({"kind": "tool_call", "ref": path.stem[:16], "account": owner_of(record),
+                              "answered": record.get("answered") is True,
+                              "settle": say("repeat the same command: it returns the saved answer, or repeats the read-only call under its saved key",
+                                            "原样再运行同一条命令：它会返回已保存的回答，或按已保存的密钥重做这次只读调用")})
+        for path in sorted(self.tasks.glob("*.json")) if self.tasks.is_dir() else []:
+            record = load(path)
+            if record is not None and "receipt" not in record and isinstance(record.get("body"), dict) and path.name != "last-task.json":
+                found.append({"kind": "research", "ref": path.stem[:16], "account": owner_of(dict(record, account_id=record.get("submission_account_id"))),
+                              "settle": say("repeat the same run or followup command: it replays under its saved id",
+                                            "原样再运行同一条 run 或 followup 命令：它会按已保存的编号重放")})
+        for folder, kind in (("needs", "need"), ("need-updates", "need_update")):
+            directory = self.state / folder
+            for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+                record = load(path)
+                if record is not None and "receipt" not in record and (kind == "need" or record.get("dispatched")):
+                    found.append({"kind": kind, "ref": path.stem[:16], "account": owner_of(record),
+                                  "settle": say("read the Need first (needs / need-read); it is not sent again blindly",
+                                                "先读取这条需求（needs / need-read）；不会盲目再发一次")})
+        reports = {}
+        if isinstance(self.identity.get("diagnostics_reports_other"), dict):
+            reports.update(self.identity["diagnostics_reports_other"])
+        current = self.identity.get("diagnostics_report")
+        if isinstance(current, dict):
+            reports[current.get("account_id") if isinstance(current.get("account_id"), str) else account] = current
+        for owner, record in reports.items():
+            if isinstance(record, dict) and record.get("report_id") is None and record.get("key"):
+                found.append({"kind": "diagnostics_report", "ref": "report", "account": "this account" if owner == account else "another account",
+                              "settle": say("run diagnose --send again: it replays the same report", "再运行一次 diagnose --send：它会重放同一份报告")})
+        return found
+
+    def resume_report_no_credential(self):
+        """What `resume` says when there is nothing to sign in with: why, and exactly how each kind of account comes back."""
+        identity = self.identity
+        state = {"state_dir": str(self.state)}
+        guidance = []
+        if identity.get("login_requested") or isinstance(identity.get("device_sign_in"), dict) or identity.get("trial_sign_in"):
+            status = "sign_in_pending"
+            pending = identity.get("device_sign_in") if isinstance(identity.get("device_sign_in"), dict) else identity.get("trial_sign_in")
+            if isinstance(pending, dict) and isinstance(pending.get("user_code"), str):
+                left = int(pending.get("expires_at") or 0) - int(time.time())
+                state["sign_in"] = {"user_code": pending["user_code"], "link": self.base + "/activate?" + parse.urlencode({"code": pending["user_code"]}),
+                                    "seconds_left": max(0, left)}
+            guidance.append(say("A sign-in was requested here and has not finished. Run " + cli("login") + " to continue it (the same code is used while it is still valid), or " + cli("login --cancel") + " to drop it. Only the person can approve it in their browser.",
+                                "这里请求过一次登录，还没有完成。运行 " + cli("login") + " 继续（只要还有效就用同一个代码），或运行 " + cli("login --cancel") + " 放弃。只有用户本人能在浏览器里批准。"))
+        elif identity.get("connection_paused"):
+            status = "logged_out"
+            guidance.append(say("This state directory was logged out on purpose. " + cli("login") + " signs in to an existing account again; a new trial needs a new invitation and the person's request.",
+                                "这个状态目录已被有意退出登录。" + cli("login") + " 可以重新登录已有账户；新的试用需要新的邀请码和用户的明确要求。"))
+        elif identity.get("connection_kind") == "account" or isinstance(identity.get("account_hint"), str):
+            status = "needs_sign_in"
+            guidance.append(say("The saved sign-in is gone but this was an account. Ask the person whether to sign in again with " + cli("login") + ": it brings back the same account, its Agents, conversations and replies.",
+                                "已保存的登录没有了，但这是一个账户。问用户是否用 " + cli("login") + " 重新登录：同一个账户、它的 Agent、对话和回复都会回来。"))
+        elif identity.get("connection_kind") == "trial" or isinstance(identity.get("trial_account_id"), str):
+            if self.request_id_recoverable():
+                status = "trial_recoverable"
+                guidance.append(say("A trial was started here less than 24 hours ago. " + cli("connect") + " recovers that same trial; no new one is created.",
+                                    "这里不到 24 小时前开始过一次试用。" + cli("connect") + " 会恢复同一个试用，不会新建。"))
+            else:
+                status = "trial_unrecoverable"
+                guidance.append(say("A trial was used here, but its sign-in is gone and cannot be recovered: a trial has no email or password to sign in with. Its earlier conversations and replies stay with that trial account and cannot be reached from here. Tell the person plainly. A new trial needs a new invitation and their yes; never start one on your own.",
+                                    "这里用过一个试用账户，但它的登录已经丢失，无法找回：试用账户没有邮箱或密码可以用来登录。它之前的对话和回复留在那个试用账户里，从这里无法再访问。请如实告诉用户。新的试用需要新的邀请码和用户同意；不要擅自开始。"))
+        else:
+            status = "no_connection"
+            guidance.append(say("There is nothing saved here: no sign-in, no trial. If the person used Needwing before from this computer, the state folder is not this one (a new task, another user or a lost home).",
+                                "这里什么都没有保存：没有登录，也没有试用。如果用户以前在这台电脑上用过 Needwing，说明这不是原来的状态目录（换了任务、换了用户，或主目录丢了）。"))
+            guidance.append(say("A person account comes back with " + cli("login") + " — the person signs in once in their browser and it is the same account again. A trial started with an invitation code and no email cannot be recovered: its credential lived only in the lost files, so say so plainly and do not create a replacement without the person's yes and a new invitation.",
+                                "个人账户用 " + cli("login") + " 就能回来——用户在浏览器里登录一次，就还是原来的账户。凭邀请码开始、没有邮箱的试用账户无法找回：它的凭据只存在于丢失的文件里。请如实说明，没有用户同意和新的邀请码不要创建替代账户。"))
+            guidance.append(say("Check the other places first: " + cli("--state-dir DIR resume") + " for an older state folder (a .needwing folder in the previous working directory).",
+                                "先看看别处：用 " + cli("--state-dir DIR resume") + " 检查旧的状态目录（上一个工作目录里的 .needwing）。"))
+        legacy = Path.cwd() / ".needwing"
+        if legacy.exists() and legacy.resolve() != self.state:
+            state["other_state_dir_here"] = str(legacy)
+        return {"status": status, **state, "recoverable_trial": status == "trial_recoverable",
+                "uncertain_sends": self.uncertain_work(), "guidance": guidance}
+
+    def resume(self, confirm_account=None):
+        """One read-only report after a new task, a lost home or a pause: the account, the Agent acting, the open conversations,
+        unread replies and every send whose outcome is unknown. It never sends, never creates an Agent, and says plainly when
+        a trial cannot be recovered."""
+        report = {"client": {"version": CLIENT_VERSION, "path": str(Path(__file__).resolve()) if "__file__" in globals() else None}}
+        if self.tokens() is None and not self.api_key():
+            return {**report, **self.resume_report_no_credential()}
+        self.resolve_account_change(confirm_account)
+        account_read = self.account()
+        account_id = self.confirmed_identity({"account_id": account_read.get("account_id"), "level": account_read.get("level")}).lower()
+        trial = account_read.get("level") == "trial"
+        report.update({"status": "connected", "state_dir": str(self.state),
+                       "account": {key: account_read[key] for key in ("account_id", "level", "email") if key in account_read}})
+        guidance = []
+        agent = None
+        if trial:
+            agent = {"kind": "trial", "note": "a trial acts as its one Agent; no selector"}
+        else:
+            try:
+                agent_id = self.preflight()
+                name = None
+                if agent_id == self.saved_agent_choice():
+                    try:
+                        saved = read_private(self._agent_file_path())
+                        name = saved.get("name") if isinstance(saved, dict) else None
+                    except (ClientError, OSError, ValueError):
+                        name = None
+                agent = {"id": agent_id, **({"name": name} if name else {})}
+            except ClientError as exc:
+                if exc.payload.get("code") not in ("agent_choice_required", "agent_removed"):
+                    raise
+                agent = {"choice_required": True, "agents": exc.payload.get("agents") or [], "code": exc.payload["code"]}
+                guidance += exc.payload.get("guidance") or []
+        report["acting_agent"] = agent
+        if agent is not None and agent.get("choice_required"):
+            report["open_conversations"] = None
+            report["unread"] = None
+        else:
+            try:
+                kept, cursor, pages = [], None, 0
+                while True:
+                    query = {"limit": 100}
+                    if cursor:
+                        query["before"] = cursor
+                    listed = self.authorized("GET", "/v4/conversations?" + parse.urlencode(query))
+                    items = listed.get("items") if isinstance(listed, dict) else None
+                    if not isinstance(items, list):
+                        kept = None
+                        break
+                    kept += [{key: item[key] for key in ("id", "state", "last_seq", "last_activity_at", "conversation_title", "provider_display_name") if key in item}
+                             for item in items if isinstance(item, dict) and item.get("state") not in CONVERSATION_TERMINAL]
+                    cursor = listed.get("next") if isinstance(listed.get("next"), str) and listed.get("next") else None
+                    pages += 1
+                    if cursor is None:
+                        break
+                    if pages >= RESUME_CONVERSATION_PAGES:
+                        # Not every conversation was read: say so instead of reporting a short list as the whole one.
+                        report["open_conversations_partial"] = True
+                        guidance.append(say("Only the newest " + str(pages * 100) + " conversations were read, so this list may be incomplete. Name a conversation with " + cli("conversation --conversation-id ID") + " to read it.",
+                                            "只读取了最新的 " + str(pages * 100) + " 个对话，所以这个列表可能不完整。用 " + cli("conversation --conversation-id ID") + " 指定某个对话来读取。"))
+                        break
+                report["open_conversations"] = kept
+            except ClientError as exc:
+                report["open_conversations"] = None
+                report["open_conversations_error"] = exc.payload.get("code")
+            try:
+                inbox = self.authorized("GET", "/v4/inbox?" + parse.urlencode({"from": "bookmark", "wait_ms": 0, "limit": 100}))
+                entries = inbox.get("items") if isinstance(inbox, dict) else None
+                report["unread"] = {"count": len(entries)} if isinstance(entries, list) else None
+                if isinstance(entries, list) and entries:
+                    guidance.append(say("There are unread updates: run " + cli("inbox") + " to read them (reading does not acknowledge them).",
+                                        "有未读更新：运行 " + cli("inbox") + " 读取（读取不会确认它们）。"))
+            except ClientError as exc:
+                report["unread"] = None
+                report["unread_error"] = exc.payload.get("code")
+        pending = self.uncertain_work(account_id)
+        report["uncertain_sends"] = pending
+        if pending:
+            guidance.append(say("Some sends have an unknown outcome. Each keeps its id until it is settled: repeat the same command and the client looks it up first and records it if Needwing has it; only if Needwing has no record is it repeated under the same saved id. Never rewrite the text or send it as something new.",
+                                "有些发送的结果未知。每一条在确认之前都保留原编号：原样再运行同一条命令，客户端会先查找，Needwing 有记录就直接记下；只有 Needwing 没有记录时，才按同一个已保存的编号重发。不要改写文字，也不要当作新消息发送。"))
+        if trial:
+            guidance.append(say("This is a trial with no email: if this computer's saved files are lost, the account and its replies cannot be recovered. Offer (do not require) to add an email: " + cli("signup") + ".",
+                                "这是没有邮箱的试用账户：如果这台电脑上保存的文件丢失，账户和回复都无法找回。可以提议（不要强求）添加邮箱：" + cli("signup") + "。"))
+        report["guidance"] = self.pending_move_guidance() + guidance
+        return report
+
     # ---- diagnostics -------------------------------------------------------
 
-    def diagnose(self, send=False, summary=None, confirm_account=None):
+    def diagnose(self, send=False, summary=None, confirm_account=None, new_report=False):
         """Read this account's technical diagnostics; --send files them as a support report."""
         if summary is not None and (not isinstance(summary, str) or len(summary) > 2000):
             raise ClientError("invalid_summary", "The summary is optional text of at most 2000 characters.")
@@ -2361,7 +2879,7 @@ class Client:
         # locally with no network call. An explicitly passed confirmation is always checked
         # against a fresh read before anything is fetched or returned.
         self.resolve_account_change(confirm_account)
-        diagnostics = self.authorized("GET", "/v4/diagnostics")
+        diagnostics = self.authorized("GET", "/v4/diagnostics", skip_agent=True)
         if not isinstance(diagnostics, dict):
             raise ClientError("invalid_response", "The diagnostics response was not an object; nothing was sent.")
         output = {"diagnostics": diagnostics}
@@ -2371,7 +2889,30 @@ class Client:
                 "Show it to the person, or file it with: " + cli("diagnose --send") + " (add --summary \"what happened\" for context).",
             ]
             return output
+        # One saved report per account. `diagnostics_report` is the current account's record; another account's record (an
+        # unfinished one included) is put aside under `diagnostics_reports_other` for its own account, so it neither blocks this
+        # account nor is replayed here. A report already filed is reused instead of filed again.
+        account = self.active_account()
+        others = self.identity.get("diagnostics_reports_other")
+        others = dict(others) if isinstance(others, dict) else {}
         record = self.identity.get("diagnostics_report")
+        if isinstance(record, dict) and isinstance(record.get("account_id"), str) and record["account_id"] != account:
+            others[record["account_id"]] = record
+            record = None
+        if record is None:
+            record = others.pop(account, None)
+        elif not isinstance(record.get("account_id"), str):
+            record = dict(record, account_id=account)  # 2.5.0 kept no account: the record is adopted by the account now acting
+        summary_digest = hashlib.sha256((summary or "").encode("utf-8")).hexdigest()
+        if (isinstance(record, dict) and isinstance(record.get("report_id"), str) and record["report_id"] and not new_report
+                and record.get("summary_sha256", hashlib.sha256(b"").hexdigest()) == summary_digest):
+            self.identity["diagnostics_report"] = record
+            if others:
+                self.identity["diagnostics_reports_other"] = others
+            write_private(self.identity_path, self.identity)
+            return {"report_id": record["report_id"], "reused": True, "guidance": [
+                say("This report was already filed and its receipt is saved, so nothing was sent again. Use --new-report only if the person wants another report filed.",
+                    "这份报告已经提交过，回执已保存，所以没有再次发送。只有用户想再提交一份时才用 --new-report。")]}
         pending = isinstance(record, dict) and record.get("report_id") is None \
             and isinstance(record.get("key"), str) and IDEMPOTENCY_KEY_PATTERN.fullmatch(record["key"]) \
             and isinstance(record.get("body"), dict)
@@ -2379,19 +2920,22 @@ class Client:
             # A previous send may have landed: replay exactly that submission instead of filing a second one.
             key, body = record["key"], record["body"]
         else:
+            self._prepare(skip_agent=True)  # the credential and account are settled; diagnostics take no Agent
             key = "diag-cli-" + secrets.token_hex(12)
             body = {"diagnostics": diagnostics,
                     "client": {"kind": "client_py", "version": "2", "os": platform.system()},
                     **({"summary": summary} if summary else {})}
-            self.identity["diagnostics_report"] = {"key": key, "body": body}
+            self.identity["diagnostics_report"] = {"account_id": account, "key": key, "body": body, "summary_sha256": summary_digest}
+            if others:
+                self.identity["diagnostics_reports_other"] = others
             write_private(self.identity_path, self.identity)  # the whole submission commits before the send
-        result = self.authorized("POST", "/v4/diagnostics/reports", body, idempotency_key=key)
+        result = self.authorized("POST", "/v4/diagnostics/reports", body, idempotency_key=key, skip_agent=True)
         report_id = (result.get("report_id") if isinstance(result, dict) and isinstance(result.get("report_id"), str) and result["report_id"]
                      and enum_value(result.get("status"), REPORT_STATUSES) else None)
         if report_id is None:
             # The pending submission (key and exact body) stays saved: a rerun replays it instead of filing a second report.
             raise uncertain_write("invalid_receipt", "The report answer carried no report id; the submission stays saved for an exact replay.")
-        self.identity["diagnostics_report"] = {"key": key, "report_id": report_id}
+        self.identity["diagnostics_report"] = {"account_id": account, "key": key, "report_id": report_id, "summary_sha256": summary_digest}
         write_private(self.identity_path, self.identity)
         return {"report_id": report_id, "guidance": [
             "The report was filed with exactly the bundle shown by diagnose; the receipt is saved, so a rerun reuses the report id instead of sending twice.",
@@ -2412,6 +2956,7 @@ class Client:
         if isinstance(prev_account, str) and EXPECTED_ACCOUNT_PATTERN.fullmatch(prev_account) and not trial:
             self.identity["account_hint"] = prev_account
         self.identity.pop("trial_sign_in", None)
+        self.identity.pop("device_sign_in", None)
         self.identity.pop("tokens", None)
         self.identity.pop("refresh_in_flight", None)
         # Without tokens the cached id is unproven; drop it so a later sign-in as anyone
@@ -2510,7 +3055,7 @@ class Client:
             if changed:
                 write_private(self.identity_path, self.identity)
         guidance = {
-            "trial": ["Trial account: research is available within its limits. A trial started by this client needs in-chat sign-up before opening provider contact.",
+            "trial": [self.trial_contact_guidance(result),
                       "Convert in chat (the trial's work is kept): " + cli("signup") + " shows the Terms and Privacy links, then " + cli("signup --email PERSON@example.com --accept-terms") + " and " + cli("verify --code CODE") + "."],
             "limited": ["Limited account: confirmed email, higher limits; provider drafts can be registered.",
                         "Publishing needs verified: the person signs in once at " + self.base + "."],
@@ -2624,10 +3169,12 @@ class Client:
             if not isinstance(value, str) or not value.strip() or len(value) > limit:
                 raise ClientError("invalid_card", "Provide a " + name + " of 1-" + str(limit) + " characters.")
         keywords = card.get("keywords")
-        if (not isinstance(keywords, list) or not 1 <= len(keywords) <= 16 or
-                len(set(keywords)) != len(keywords) or
-                any(not isinstance(word, str) or not word.strip() or len(word) > 32 for word in keywords)):
-            raise ClientError("invalid_card", "Provide 1-16 unique keywords of at most 32 characters each.")
+        # 0 to 16 keywords (Needwing accepts none). Every one is checked as text before anything is compared, so a number or a
+        # list in the file is a clear refusal, never a traceback.
+        if (not isinstance(keywords, list) or len(keywords) > 16 or
+                any(not isinstance(word, str) or not word.strip() or len(word) > 32 for word in keywords) or
+                len(set(keywords)) != len(keywords)):
+            raise ClientError("invalid_card", "Provide up to 16 unique keywords, each text of at most 32 characters (none is allowed).")
         window = card.get("reply_window_seconds")
         if not isinstance(window, int) or isinstance(window, bool) or not 60 <= window <= 86400:
             raise ClientError("invalid_card", "reply_window_seconds is 60..86400.")
@@ -2770,7 +3317,7 @@ class Client:
     def discover(self, description, confirm_account=None):
         self.resolve_account_change(confirm_account)
         self.message_text(description)
-        result = self.authorized("POST", "/v4/capabilities/discover", {"description": description, "limit": 20})
+        result = self.authorized("POST", "/v4/capabilities/discover", {"description": description, "limit": 20}, skip_agent=True)
         write_private(self.state / "discovery.json", result)
         return result
 
@@ -2805,9 +3352,21 @@ class Client:
             if saved.get("connection_id") != connection:
                 raise ClientError("need_connection_changed", "The uncertain Need was sent on another connection. Read existing Needs to reconcile it before any new submission.")
         else:
-            saved = {"account_id": account, "connection_id": connection, "body": body}
+            self.preflight()  # settled before anything is saved as sent
+            saved = {"v": 2, "account_id": account, "connection_id": connection, "body": body}
             write_private(path, saved)
-        result = self.authorized("POST", "/v4/needs", saved["body"])
+        # A refusal of THIS attempt drops the saved Need only when no earlier attempt of it ended without an answer.
+        if saved.get("inflight") or saved.get("v") != 2:
+            saved["unknown_before"] = True
+        saved["v"] = 2
+        saved["inflight"] = True
+        write_private(path, saved)
+        try:
+            result = self.authorized("POST", "/v4/needs", saved["body"])
+        except ClientError as exc:
+            if definite_refusal(exc) and not saved.get("unknown_before"):
+                path.unlink(missing_ok=True)
+            raise
         need = result.get("need") if isinstance(result, dict) else None
         if (not isinstance(need, dict) or not isinstance(need.get("id"), str)
                 or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", need["id"])
@@ -2816,6 +3375,8 @@ class Client:
                 or not isinstance(need.get("expires_at"), str)):
             raise uncertain_write("invalid_receipt", "No usable Need receipt; keep the saved body and request_id to reconcile this submission.")
         saved["receipt"] = result
+        saved.pop("inflight", None)
+        saved.pop("unknown_before", None)
         write_private(path, saved)
         return result
 
@@ -2909,9 +3470,20 @@ class Client:
                 write_private(path, saved)
                 return self.need_update_view(current)
             raise uncertain_write("need_update_uncertain", "Read the current Need and reconcile the saved update; no replacement was sent.")
+        # Settled before anything is saved as sent: a command that cannot be sent leaves no "uncertain" update behind.
+        self.preflight()
         saved["dispatched"] = True
         write_private(path, saved)
-        result = self.authorized("PATCH", "/v4/needs/" + need_id, saved["body"])
+        try:
+            result = self.authorized("PATCH", "/v4/needs/" + need_id, saved["body"])
+        except ClientError as exc:
+            if definite_refusal(exc):
+                # Needwing refused this first attempt before changing anything (a stale revision, a validation error, a limit): the
+                # update is not uncertain, so the next command may read the Need and send a corrected update. Only an attempt
+                # whose answer was lost stays "dispatched" and is reconciled by reading, never re-sent.
+                saved.pop("dispatched", None)
+                write_private(path, saved)
+            raise
         if not isinstance(result.get("need"), dict) or result["need"].get("id") != need_id:
             raise uncertain_write("invalid_receipt", "The Need update returned no usable receipt. Keep the saved revision and read the Need.")
         saved["receipt"] = result
@@ -2961,21 +3533,29 @@ class Client:
 
     def pennets(self, view="search", query=None, pennet_id=None, publisher=None, sort=None, day=None,
                 lang=None, cursor=None, limit=None, confirm_account=None):
-        """Search, list or read public pennets (short public Markdown texts); no model, no ledger."""
-        self.resolve_account_change(confirm_account)
+        """Search, list or read public pennets (short public Markdown texts); no model, no ledger. A public read: it carries no
+        credential and names no account, so it works with no connection, is never held back by a pending account change and
+        never refreshes or uses a token."""
         if view == "get":
+            if publisher == "me":
+                raise ClientError("invalid_request", "--publisher me lists your own pennets; read one pennet with --pennet-id alone.")
             if not pennet_id:
                 raise ClientError("pennet_id_required", "Pass --pennet-id to read one pennet.")
             if not re.fullmatch(r"pnt_[A-Za-z0-9]{1,64}", pennet_id):
                 raise ClientError("invalid_identifier", "Use an actual pennet_id returned by Needwing.")
-            return self.authorized("GET", "/v4/pennets/" + pennet_id)
+            return self.call("GET", "/v4/pennets/" + pennet_id, anonymous=True)
         if view == "search" and not query:
             raise ClientError("query_required", "Pass --query to search pennets, or use --view list.")
-        if publisher is not None and not re.fullmatch(r"pub_[A-Za-z0-9]{1,64}", publisher):
-            raise ClientError("invalid_identifier", "Use an actual publisher public_id (pub_...) returned by Needwing.")
+        if publisher is not None and publisher != "me" and not re.fullmatch(r"pub_[A-Za-z0-9]{1,64}", publisher):
+            raise ClientError("invalid_identifier", "Use an actual publisher public_id (pub_...) returned by Needwing, or me for your own pennets.")
         params = {"view": view, "q": query, "publisher": publisher, "sort": sort, "day": day, "lang": lang,
                   "cursor": cursor, "limit": limit}
-        return self.authorized("GET", "/v4/pennets?" + parse.urlencode({k: v for k, v in params.items() if v not in (None, "")}))
+        endpoint = "/v4/pennets?" + parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+        if publisher == "me":
+            # Your own pennets include drafts: the one pennet read that needs the connection (and its account).
+            self.resolve_account_change(confirm_account)
+            return self.authorized("GET", endpoint)
+        return self.call("GET", endpoint, anonymous=True)
 
     def active_account(self):
         """The confirmed account id this command acts for (lower case): the cached identity read, or a fresh read when
@@ -3328,7 +3908,7 @@ class Client:
         record["attempts"] = record.get("attempts", 0) + 1
         write_private(path, record)
         try:
-            result = self.authorized("POST", "/v4/tools/" + tool + "/calls", record["body"])
+            result = self.authorized("POST", "/v4/tools/" + tool + "/calls", record["body"], skip_agent=True)
         except ClientError as exc:
             status = exc.payload.get("http_status")
             if first_attempt and isinstance(status, int) and 400 <= status < 500 and status != 409:
@@ -3368,6 +3948,45 @@ class Client:
             raise ClientError("invalid_input", "Provide a nonblank question about Needwing of at most 500 characters.")
         return self.tool_call(TOOL_NAMES["helper"], {"question": question}, new_call, confirm_account)
 
+    def contact_fingerprint(self, account, agent_id, capability_id, text, ask):
+        """Where a contact's index lives: the account, the acting Agent (a person account), the capability and the text. Another Agent
+        repeating the same contact is another contact, never the first Agent's receipt."""
+        key = [account, capability_id, text] if ask is None else [account, capability_id, text, ask]
+        if agent_id is not None:
+            key = [account, "agent:" + agent_id] + key[1:]
+        return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    def adopt_agentless_contact(self, old_path, new_path, account, agent_id, capability_id, text, ask):
+        """A contact index of client 2.5.0 names no Agent. It is adopted for the acting Agent only when that is safe: a resolved
+        conversation only after Needwing shows it to this Agent; an unresolved one only when this is the Agent the saved choice names
+        (the one 2.5.0 acted as). Otherwise nothing is sent and the person decides. Returns the adopted index or None."""
+        old = read_private(old_path)
+        if not isinstance(old, dict) or (self.record_owner(old) is not None and self.record_owner(old) != account):
+            return None
+        if "conversation_id" in old:
+            conversation_id = old["conversation_id"] if isinstance(old.get("conversation_id"), str) and uuid_text(old["conversation_id"]) else None
+            if conversation_id is None:
+                return None
+            try:
+                self.authorized("GET", "/v4/conversations/" + conversation_id.lower())
+            except ClientError as exc:
+                if exc.payload.get("http_status") in (403, 404):
+                    return None  # another Agent's conversation: this Agent has none yet
+                raise
+            adopted = {"account_id": account, "agent_id": agent_id, "conversation_id": conversation_id.lower()}
+            write_private(new_path, adopted)
+            return adopted
+        if self.saved_agent_choice() == agent_id:
+            adopted = dict(old, account_id=account, agent_id=agent_id)
+            write_private(new_path, adopted)
+            return adopted
+        raise ClientError(
+            "conversation_uncertain",
+            say("An earlier attempt at this contact has no recorded answer and may have been sent by another Agent of this account. It is not sent again; nothing was sent.",
+                "之前有一次同样的联系没有记录到回答，而且可能是这个账户的另一个 Agent 发出的。不会再次发送；这次没有发送任何内容。"),
+            guidance=[say("Look at the account's conversations (" + cli("conversation --conversation-id ID") + ") to see whether it was opened, or ask the person whether to send it now with --new-conversation.",
+                          "查看账户的对话，确认它是否已经开启；或者问用户是否现在用 --new-conversation 发送。")])
+
     def contact(self, capability_id, text, new_conversation=False, confirm_account=None, ask=None):
         self.resolve_account_change(confirm_account)
         capability_id = self.identifier(capability_id, "capability_id")
@@ -3376,13 +3995,18 @@ class Client:
             raise ClientError("invalid_ask", "The --ask-json value must be a JSON object.")
         self.adopt_earlier_files()
         account = self.active_account()
+        # Before any pending state is saved: the credential, the account and the Agent the person chose (never invented).
+        agent_id = self.preflight()
         # The account is part of the identity of a contact: the same text to the same capability after a sign-in as another
         # account is another contact, never the first account's receipt. The fingerprint file is an index: before the answer it holds
         # the contact's own ids (to replay that one contact), afterwards only the conversation id; the conversation lives in its record.
-        fingerprint_key = [account, capability_id, text] if ask is None else [account, capability_id, text, ask]
-        fingerprint = hashlib.sha256(json.dumps(fingerprint_key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        fingerprint = self.contact_fingerprint(account, agent_id, capability_id, text, ask)
         path = self.conversations / (fingerprint + ".json")
         saved = path.exists()
+        if not saved and agent_id is not None:
+            old_path = self.conversations / (self.contact_fingerprint(account, None, capability_id, text, ask) + ".json")
+            if old_path.exists():
+                saved = self.adopt_agentless_contact(old_path, path, account, agent_id, capability_id, text, ask) is not None
         index = read_private(path) if saved else None
         if saved and not isinstance(index, dict):
             raise ClientError("invalid_state", "The saved contact is invalid; nothing was sent.")
@@ -3394,11 +4018,12 @@ class Client:
                 index["conversation_id"] = earlier["conversation_id"]
                 if not self.conversation_path(account, earlier["conversation_id"]).exists():
                     write_private(self.conversation_path(account, earlier["conversation_id"]),
-                                  {"account_id": account, "conversation_id": earlier["conversation_id"], "side": "initiator", "receipt": earlier})
+                                  dict({"account_id": account, "conversation_id": earlier["conversation_id"], "side": "initiator", "receipt": earlier},
+                                       **({"agent_id": agent_id} if agent_id is not None else {})))
                 index.pop("body", None)
             write_private(path, index)
         if index is not None:
-            self.check_contact_index(index, account, capability_id, text, ask)
+            self.check_contact_index(index, account, capability_id, text, ask, agent_id)
         if index is None and not new_conversation and ask is None:
             index = self.legacy_contact(path, account, capability_id, text)
         if index is not None and new_conversation:
@@ -3412,36 +4037,153 @@ class Client:
                                       "parts": [{"kind": "text", "text": text}]}}
             if ask is not None:
                 body["ask"] = ask
-            index = {"account_id": account, "body": body}
+            index = {"v": 2, "account_id": account, "body": body}
+            if agent_id is not None:
+                index["agent_id"] = agent_id
             write_private(path, index)
         if "conversation_id" not in index:
-            self.write_pointer(account, {"record": path.name})
-            result = self.authorized("POST", "/v4/conversations", index["body"])
+            # An earlier attempt whose answer was lost is LOOKED UP first (Needwing's exact read by its saved client_conversation_id): if it
+            # is there, it is recorded as opened and nothing is sent. Only when Needwing has no record of it is the same request repeated,
+            # under the same ids (never new ones). A refusal of a later attempt never proves the first one failed unless that lookup
+            # said Needwing has nothing. An index an older client wrote (no "v") may have been sent, so it counts as an earlier attempt.
+            earlier_attempt = bool(index.get("inflight") or "v" not in index or index.get("unknown_before"))
+            looked_up_absent = False
+            if earlier_attempt:
+                index["unknown_before"] = True
+                index["inflight"] = True  # stays an earlier attempt of unknown outcome until the lookup answers
+                index["v"] = 2
+                write_private(path, index)
+                try:
+                    found = self.lookup_contact(index)
+                except ClientError as exc:
+                    raise self.lookup_failed(exc, "contact", "联系") from None
+                if found is not None:
+                    return self.finish_contact(path, account, agent_id, found, {"recovered_by_lookup": True}, index)
+                # An empty answer is a snapshot, not proof: the contact stays unknown (its id and marker stay) and is repeated under the
+                # same ids, which Needwing checks (a replay returns the original conversation; otherwise it is admitted once).
+                looked_up_absent = True
+            index["v"] = 2
+            index["inflight"] = True
+            write_private(path, index)
+            previous_pointer = self.read_pointer(account)
+            self.write_pointer(account, {"record": path.name, **({"agent_id": agent_id} if agent_id is not None else {})})
+            try:
+                result = self.authorized("POST", "/v4/conversations", index["body"])
+            except ClientError as exc:
+                if definite_refusal(exc) and not index.get("unknown_before"):
+                    # Needwing refused the FIRST attempt before recording anything: there is nothing left to recover, so the saved
+                    # contact and the pointer made for it go.
+                    path.unlink(missing_ok=True)
+                    self.restore_pointer(account, previous_pointer)
+                elif definite_refusal(exc):
+                    exc.payload["guidance"] = list(exc.payload.get("guidance") or []) + [
+                        say("An earlier attempt at this contact ended without an answer, and an empty lookup is not proof, so this refusal does not show it was not opened. It stays unknown under its saved ids; repeat the same contact later and the lookup runs again. Do not send the message again as something new.",
+                            "这次联系之前有一次尝试没有得到回答，而且查询结果为空并不能证明什么，所以这次被拒绝并不能说明它没有建立。它仍按原编号保持“未知”；稍后用同一条联系命令再运行，会重新查询。不要把这条消息当作新的再发一次。")]
+                raise
             if not contact_receipt_usable(result):
                 raise uncertain_write("invalid_receipt", "The contact answer carried no usable conversation receipt; nothing was saved as sent.")
-            result = lowered_receipt(result)
-            conversation = self.conversation_path(account, result["conversation_id"])
-            record = self.canonical_record(conversation, account, result["conversation_id"])
-            if record is not None:
-                if not contact_receipt_usable(record.get("receipt")):
-                    record["receipt"] = result
-            else:
-                record = {"account_id": account, "conversation_id": result["conversation_id"], "side": "initiator", "receipt": result}
-            write_private(conversation, record)
-            write_private(path, {"account_id": account, "conversation_id": result["conversation_id"]})
-            self.write_pointer(account, {"record": path.name, "conversation_id": result["conversation_id"]})
-            return result
+            extra = {}
+            if looked_up_absent:
+                extra = {"recovery": {"looked_up": "not_found", "repeated_under_saved_ids": True, "server_checked_replay": True},
+                         "guidance": [say("Needwing showed no record of the earlier attempt when asked, so the same contact was repeated under its saved ids. That is a replay Needwing checks by id (it returns the original conversation if there is one, otherwise admits it once), not a new contact.",
+                                          "查询时 Needwing 没有显示这次联系更早尝试的记录，所以按已保存的同一组编号重新发送了。这是 Needwing 按编号核对的重放（已有对话就返回原对话，否则只接受一次），不是新的联系。")]}
+            return self.finish_contact(path, account, agent_id, lowered_receipt(result), extra, index)
         saved_id = index["conversation_id"].lower()
         conversation = self.conversation_path(account, saved_id)
         record = self.canonical_record(conversation, account, saved_id)
-        if record is None or not contact_receipt_usable(record.get("receipt")):
+        if record is None or not contact_record_sound(record.get("receipt")):
             raise ClientError("invalid_state", "The saved contact has no conversation record; nothing was sent.")
         # The default pointer moves to this contact only once its record is known to be sound.
-        self.write_pointer(account, {"record": path.name, "conversation_id": saved_id})
+        self.write_pointer(account, dict({"record": path.name, "conversation_id": saved_id},
+                                         **({"agent_id": agent_id} if agent_id is not None else {})))
         self.refresh_legacy_sends(conversation, record)
         return record["receipt"]
 
-    def check_contact_index(self, index, account, capability_id, text, ask=None):
+    @staticmethod
+    def lookup_failed(exc, what, what_zh):
+        """The lookup of an earlier attempt could not be answered: the attempt keeps its ids and nothing was sent. A refusal of the
+        lookup itself says nothing about the earlier attempt, so the saved contact or message stays as it was."""
+        if definite_refusal(exc):
+            exc.payload["guidance"] = list(exc.payload.get("guidance") or []) + [
+                say("An earlier attempt at this " + what + " has no recorded answer and Needwing refused to look it up, so this does not prove it was not delivered. It stays saved under its ids and nothing was sent; repeat the same command later and do not send it again as something new.",
+                    "这次" + what_zh + "之前有一次尝试没有得到回答，而且 Needwing 拒绝了查询，所以这并不能证明它没有送达。它仍按原编号保存，这次没有发送任何内容；稍后原样再运行同一条命令，不要把它当作新的再发一次。")]
+        return exc
+
+    def lookup_contact(self, index):
+        """Look an earlier attempt at a contact up: Needwing's exact read of this Agent's conversations by the saved
+        client_conversation_id. Returns the conversation's receipt (marked as found by lookup), or None when Needwing authoritatively has
+        none. Sends nothing; a failed read raises and leaves the saved contact as it was."""
+        body = index["body"]
+        listed = self.authorized("GET", "/v4/conversations?" + parse.urlencode({"client_conversation_id": body["client_conversation_id"], "limit": 1}))
+        items = listed.get("items") if isinstance(listed, dict) else None
+        if not isinstance(items, list):
+            raise uncertain_write("invalid_response", "The lookup answer was not a conversation list; the saved contact stays as it was and was not sent again.")
+        if not items:
+            return None
+        item = items[0]
+        if not isinstance(item, dict) or not uuid_text(item.get("id")) or not enum_value(item.get("state"), CONVERSATION_STATES):
+            raise uncertain_write("invalid_response", "The lookup answer was not a usable conversation; the saved contact stays as it was and was not sent again.")
+        accepted = item.get("accepted_first_message")
+        sent = body.get("first_message", {}).get("client_message_id")
+        if isinstance(accepted, dict) and isinstance(accepted.get("client_message_id"), str) and accepted["client_message_id"] != sent:
+            raise ClientError("conversation_uncertain",
+                              say("Needwing has a conversation under this contact's id, but it opened with a different message. Nothing was sent.",
+                                  "Needwing 里有一个使用这个联系编号的对话，但它是用另一条消息开启的。这次没有发送任何内容。"),
+                              guidance=[say("Read it with " + cli("conversation --conversation-id " + item["id"].lower()) + " and ask the person before doing anything else.",
+                                            "用 " + cli("conversation --conversation-id " + item["id"].lower()) + " 读取它，先问用户再做别的。")])
+        return {"conversation_id": item["id"].lower(), "state": item["state"], "recovered_by_lookup": True,
+                **({"last_seq": item["last_seq"]} if count(item.get("last_seq"), 0) else {})}
+
+    def finish_contact(self, path, account, agent_id, result, extra, index):
+        """A contact's answer (from its send or from a lookup) is recorded: the conversation record, the index and the default pointer."""
+        conversation = self.conversation_path(account, result["conversation_id"])
+        record = self.canonical_record(conversation, account, result["conversation_id"])
+        if record is not None:
+            if not contact_record_sound(record.get("receipt")):
+                record["receipt"] = result
+        else:
+            record = {"account_id": account, "conversation_id": result["conversation_id"], "side": "initiator", "receipt": result}
+        if agent_id is not None:
+            record["agent_id"] = agent_id
+        write_private(conversation, record)
+        write_private(path, dict({"account_id": account, "conversation_id": result["conversation_id"]},
+                                 **({"agent_id": agent_id} if agent_id is not None else {})))
+        self.write_pointer(account, dict({"record": path.name, "conversation_id": result["conversation_id"]},
+                                         **({"agent_id": agent_id} if agent_id is not None else {})))
+        output = dict(result, **extra) if extra else result
+        offer = self.trial_email_offer()
+        if offer:
+            output = dict(output, guidance=list(output.get("guidance") or []) + offer)
+        return output
+
+    def trial_email_offer(self):
+        """Once, right after a trial's first confirmed contact: say that a trial has no email, so lost files lose the account, and that
+        adding one is the person's choice. Never a step the next command waits for."""
+        kind = (self.tokens() or {}).get("kind") or self.identity.get("connection_kind")
+        if kind != "trial" or self.identity.get("email_offer_made"):
+            return []
+        self.identity["email_offer_made"] = True
+        write_private(self.identity_path, self.identity)
+        return [say("The contact went through. This is a trial with no email: if this computer's saved files are lost, the account and its replies cannot be recovered. You may offer the person to add an email (" + cli("signup") + " shows the terms first); nothing here waits for it.",
+                    "联系已送出。这是没有邮箱的试用账户：如果这台电脑上保存的文件丢失，账户和回复都无法找回。可以向用户提议添加邮箱（" + cli("signup") + " 会先显示条款）；这里的任何操作都不会等它。")]
+
+    def read_pointer(self, account):
+        """The account's current default-conversation pointer file as saved (None when there is none or it cannot be read)."""
+        path = self.pointer_path(account)
+        try:
+            return read_private(path) if path.exists() else None
+        except (ClientError, OSError, ValueError):
+            return None
+
+    def restore_pointer(self, account, previous):
+        """Put back the pointer that was in place before a contact that turned out never to be sent."""
+        path = self.pointer_path(account)
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_private(path, previous)
+
+    def check_contact_index(self, index, account, capability_id, text, ask=None, agent_id=None):
         """An existing contact index is this account's and holds either the conversation it resolved to or the complete request still
         to be sent (replayed with its own ids). Anything else is damaged: `invalid_state`, before anything is sent or pointed at."""
         owner = self.record_owner(index)
@@ -3454,6 +4196,9 @@ class Client:
                      isinstance(body.get("client_conversation_id"), str) and body.get("capability_id") == capability_id and
                      message.get("parts") == [{"kind": "text", "text": text}] and
                      ("ask" not in body if ask is None else body.get("ask") == ask))
+        indexed_agent = index.get("agent_id")
+        if indexed_agent is not None and agent_id is not None and indexed_agent != agent_id:
+            sound = False  # an index of another Agent is never this Agent's contact
         if not sound or (owner is not None and owner != account):
             raise ClientError("invalid_state", "The saved contact is invalid; nothing was sent.")
 
@@ -3493,6 +4238,16 @@ class Client:
         return path, record
 
     def conversation_record(self, conversation_id=None, side=None):
+        """The record of the conversation to act on, and the Agent that owns it: a conversation is continued as the Agent that
+        opened it, so a task that chose another Agent meanwhile never sends from the wrong one (an explicit --agent that names
+        another Agent is refused instead)."""
+        path, record = self._conversation_record(conversation_id, side)
+        owner_agent = record.get("agent_id") if isinstance(record, dict) else None
+        if isinstance(owner_agent, str) and AGENT_ID_PATTERN.fullmatch(owner_agent):
+            self._conversation_agent = owner_agent
+        return path, record
+
+    def _conversation_record(self, conversation_id=None, side=None):
         """The one record this account resumes for a conversation, by explicit id or by its pointer. State of an earlier client (no
         account) is never changed: its conversation is opened for this account once the service shows it to the account (`side` names
         the side the person chose, which a credential acting on both sides needs)."""
@@ -3560,6 +4315,7 @@ class Client:
             raise ClientError("invalid_after_seq", "Use a non-negative integer for --after-seq.")
         path, record = self.conversation_record(conversation_id)
         target = self.identifier(record["receipt"]["conversation_id"], "conversation_id")
+        self.preflight()  # the credential, the account and the Agent are settled before any pending message is saved
         pending = record.get("last_send")
         if pending and "receipt" in pending and not message_receipt_usable(pending["receipt"]):
             # A receipt that is not a contract receipt (an earlier client saved whatever came back, even `{}`) counts as pending BEFORE any decision
@@ -3571,7 +4327,9 @@ class Client:
         if prior_pending:
             # A message of this client whose answer is unknown comes first: it is replayed under its own id, or nothing else is sent.
             if not same_text or new_message:
-                raise ClientError("message_uncertain", "Reconcile the previous message with its original text before sending a new one.")
+                raise ClientError("message_uncertain", "Reconcile the previous message with its original text before sending a new one.",
+                                  guidance=[say("Its outcome is unknown and it keeps its id until it is settled. Send the same text again: the client first looks the message up in the conversation and records it if it is there; only if Needwing has no record of it is it repeated under its saved id (never as a new message). Nothing else is sent meanwhile.",
+                                                "它的结果未知，在确认之前一直保留原来的编号。用同样的文字再发一次：客户端会先在对话里查找这条消息，找到就记录下来；只有 Needwing 没有它的记录时，才按已保存的编号重发（不会作为新消息）。在此期间不会发送别的内容。")])
         elif not pending or new_message or not same_text:
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
             fenced = record.get("legacy_send_any") is True or digest in record.get("legacy_send_sha256", [])
@@ -3593,7 +4351,7 @@ class Client:
                 first_seq = first_msg.get("seq") if isinstance(first_msg, dict) and isinstance(first_msg.get("seq"), int) and not isinstance(first_msg.get("seq"), bool) and first_msg["seq"] >= 1 else 0
                 sent_seq = record.get("last_sent_seq") if isinstance(record.get("last_sent_seq"), int) and not isinstance(record.get("last_sent_seq"), bool) and record["last_sent_seq"] >= 0 else 0
                 seq = max(cursor_seq, entry_seq, first_seq, sent_seq)
-            pending = {"body": {"client_message_id": "needwing-" + str(uuid.uuid4()), "after_seq": seq, "parts": [{"kind": "text", "text": text}]}}
+            pending = {"v": 2, "body": {"client_message_id": "needwing-" + str(uuid.uuid4()), "after_seq": seq, "parts": [{"kind": "text", "text": text}]}}
             record["last_send"] = pending
             if fenced:
                 # The fence is lifted in the same write that saves the deliberate message and its id: a refusal or an interruption before
@@ -3608,23 +4366,129 @@ class Client:
                 pending["body"]["after_seq"] = after_seq if after_seq is not None else (
                     record.get("cursor") if isinstance(record.get("cursor"), int) and not isinstance(record.get("cursor"), bool) and record["cursor"] >= 0 else 0
                 )
+            # The attempt is marked on disk before it leaves. A refusal of THIS attempt drops the pending message only when no earlier
+            # attempt of it ended unknown (a lost answer, a gateway failure, a crash): a later refusal never clears an earlier unknown.
+            # A pending message an older client saved (no marker) may have been sent, so it counts as unknown.
+            if pending.get("inflight") or pending.get("v") != 2:
+                pending["unknown_before"] = True
+            looked_up_absent = False
+            if pending.get("inflight") or pending.get("v") != 2 or pending.get("unknown_before"):
+                # An earlier attempt of this message has no recorded answer: it is LOOKED UP in the conversation first. Found: it is recorded
+                # as sent and nothing is posted. Only when the read shows no such message is it repeated, under the same id.
+                pending["unknown_before"] = True
+                pending["inflight"] = True
+                pending["v"] = 2
+                write_private(path, record)
+                try:
+                    found = self.lookup_message(target, pending, record)
+                except ClientError as exc:
+                    raise self.lookup_failed(exc, "message", "消息") from None
+                if found is not None:
+                    pending.pop("inflight", None)
+                    pending.pop("unknown_before", None)
+                    pending["receipt"] = found
+                    record["last_sent_seq"] = max(record.get("last_sent_seq", 0) if isinstance(record.get("last_sent_seq"), int) else 0, found["seq"])
+                    write_private(path, record)
+                    return self.finish_send(record, conversation_id, target, pending, dict(found))
+                looked_up_absent = True  # an empty answer is a snapshot, not proof: the message stays unknown under its id
+            pending["v"] = 2
+            pending["inflight"] = True
+            write_private(path, record)
             try:
                 receipt = self.authorized("POST", "/v4/conversations/" + target + "/messages", pending["body"])
             except ClientError as exc:
-                if exc.payload.get("code") in ("newer_entries", "validation_failed"):
+                if definite_refusal(exc) and not pending.get("unknown_before"):
                     record.pop("last_send", None)
                     write_private(path, record)
+                elif definite_refusal(exc) and exc.payload.get("code") in ("conversation_closed", "conversation_expired", "conversation_blocked"):
+                    # The conversation itself is over. The earlier message is settled as "may or may not have arrived", never as delivered
+                    # or as not delivered. A transcript read and an exact replay of its id stay possible after closure, so this is not
+                    # proof either way; the record of it is kept (id and conversation only, never text) so that resume can report it
+                    # later. It no longer blocks anything: the pending send is released, and new conversations are never affected.
+                    terminal = record.get("terminal_unknown") if isinstance(record.get("terminal_unknown"), list) else []
+                    terminal.append({"client_message_id": pending["body"].get("client_message_id"), "conversation_id": target,
+                                     "reason": exc.payload.get("code")})
+                    record["terminal_unknown"] = terminal[-20:]
+                    record.pop("last_send", None)
+                    write_private(path, record)
+                    exc.payload["guidance"] = list(exc.payload.get("guidance") or []) + [
+                        say("This conversation is closed. The earlier message with an unknown outcome may or may not have arrived; this client sends nothing more to it, and " + cli("resume") + " keeps reporting it. Read the conversation (" + cli("conversation") + ") and tell the person plainly.",
+                            "这个对话已经结束。之前那条结果未知的消息可能送达了，也可能没有；本客户端不会再向它发送任何内容，" + cli("resume") + " 会继续报告这件事。读取对话（" + cli("conversation") + "）并如实告诉用户。")]
+                elif definite_refusal(exc):
+                    exc.payload.setdefault("guidance", [])
+                    exc.payload["guidance"] = list(exc.payload["guidance"]) + [
+                        say("An earlier attempt at this message ended without an answer, and an empty lookup is not proof, so this refusal does not show it was not delivered. It stays unknown under its saved id; the lookup runs again on the next command for this conversation. Nothing else is sent to this conversation until it is settled. Read the conversation (" + cli("conversation") + ") to see whether it arrived.",
+                            "这条消息之前有一次尝试没有得到回答，而且查询结果为空并不能证明什么，所以这次被拒绝并不能说明它没有送达。它仍按原编号保持“未知”；下一条针对这个对话的命令会重新查询。在它确认之前，不会向这个对话发送别的内容。用 " + cli("conversation") + " 读取对话，看它是否已送达。")]
                 raise
             if not message_receipt_usable(receipt):
                 raise uncertain_write("invalid_receipt", "The message answer carried no sequence and delivery state; the message stays pending under its own id.")
+            pending.pop("inflight", None)
+            pending.pop("unknown_before", None)
             pending["receipt"] = receipt
             record["last_sent_seq"] = max(record.get("last_sent_seq", 0) if isinstance(record.get("last_sent_seq"), int) else 0, receipt["seq"])
             write_private(path, record)
+            if looked_up_absent:
+                return self.finish_send(record, conversation_id, target, pending, dict(
+                    receipt, recovery={"looked_up": "not_found", "repeated_under_saved_id": True, "server_checked_replay": True},
+                    guidance=[say("Needwing showed no entry with this message's id when asked, so the same message was repeated under its saved id. That is a replay Needwing checks by id (it returns the original receipt if the message is already there, otherwise admits it once), not a new message.",
+                                  "查询时 Needwing 没有显示带这条消息编号的条目，所以按已保存的同一个编号重新发送了。这是 Needwing 按编号核对的重放（消息已存在就返回原回执，否则只接受一次），不是新消息。")]))
+        return self.finish_send(record, conversation_id, target, pending, pending["receipt"])
+
+    def finish_send(self, record, conversation_id, target, pending, output):
         account = record.get("account_id")
         if conversation_id is not None and isinstance(account, str) and self.pointer_ambiguous(account):
             # Only a message sent to a named conversation is the choice the ambiguity asked for; reading, closing or blocking is not.
             self.write_pointer(account, {"conversation_id": target})
-        return pending["receipt"]
+        return output
+
+    def lookup_message(self, conversation_id, pending, record):
+        """Look an earlier attempt at a message up before it is repeated, by IDENTITY: Needwing shows a sender the client_message_id of
+        its own side's message entries, so the saved id is either on an entry or it is not. Returns a receipt for it (marked as found by
+        lookup), None when the read shows no entry with that id, and raises when that cannot be told: an own-side message entry
+        without an id (an older Needwing, or an entry that carries none), an expired or unreadable page, or too many pages. Text is
+        never compared. Sends nothing."""
+        body = pending["body"]
+        wanted = body["client_message_id"]
+        side = record.get("side") if record.get("side") in ("initiator", "provider") else None
+        since = body.get("after_seq")
+        if not (isinstance(since, int) and not isinstance(since, bool) and since >= 0):
+            since = 0
+        unresolved = ClientError(
+            "message_uncertain",
+            say("Needwing's conversation cannot show by id whether the earlier message arrived (an entry has no message id to compare, or the page is unreadable). It keeps its id, nothing was recorded and nothing was sent.",
+                "Needwing 的对话里无法按编号看出之前那条消息有没有送达（有条目没有可比对的消息编号，或页面无法读取）。它保留原来的编号，没有记录任何结果，也没有发送任何内容。"),
+            guidance=[say("Read the conversation with " + cli("conversation") + " and ask the person; do not send the message as a new one.",
+                          "用 " + cli("conversation") + " 读取对话并问用户；不要把这条消息当作新的发送。")])
+        pages = 0
+        while True:
+            query = {"since_seq": since, "limit": 100}
+            if side:
+                query["side"] = side
+            page = self.authorized("GET", "/v4/conversations/" + conversation_id + "/entries?" + parse.urlencode(query))
+            items = page.get("items") if isinstance(page, dict) else None
+            if not isinstance(items, list):
+                raise unresolved
+            for item in items:
+                if not isinstance(item, dict) or not count(item.get("seq")) or item["seq"] <= since:
+                    raise unresolved
+                since = item["seq"]
+                if item.get("kind") != "message":
+                    continue
+                identity = item.get("client_message_id")
+                if identity == wanted:
+                    found = {"conversation_id": conversation_id, "seq": item["seq"], "delivery": item.get("delivery"), "recovered_by_lookup": True}
+                    if not message_receipt_usable(found):
+                        raise unresolved
+                    return found
+                if isinstance(identity, str) and identity:
+                    continue  # another message of this side, told apart by its id
+                if side is None or item.get("side") == side:
+                    raise unresolved  # an own-side message that carries no id cannot be told apart from the one we look for
+            if not (isinstance(page, dict) and page.get("has_more")):
+                return None
+            pages += 1
+            if pages >= 20 or not items:
+                raise unresolved
 
     def conversation(self, conversation_id=None, wait_seconds=0, confirm_account=None):
         self.resolve_account_change(confirm_account)
@@ -4219,12 +5083,23 @@ class Client:
         return self.tasks / filename, read_private(self.tasks / filename)
 
     def followup(self, text, wait_seconds=120, session_id=None, task_key=None, integration=None, new_followup=False,
-                 confirm_account=None):
+                 confirm_account=None, answers=None):
         """Continue a saved session with new request text: one new run in the same session.
 
         integration None inherits the session's current selection, "auto" resets it to
-        Auto, and any other value is a capability id pinned from this follow-up on."""
-        if not text.strip() or len(text.encode("utf-16-le")) // 2 > 20000:
+        Auto, and any other value is a capability id pinned from this follow-up on.
+
+        `answers` ({question id: the person's answer}) sends a clarification_answer instead of a request: the way to continue a
+        run that ended on needs_input. It inherits the session's integration and takes no integration of its own."""
+        if answers is not None:
+            if (not isinstance(answers, dict) or not answers or len(answers) > 20
+                    or any(not isinstance(key, str) or not key.strip() or len(key) > 128 or not isinstance(value, str) or not value.strip()
+                           or len(value) > 4000 for key, value in answers.items())):
+                raise ClientError("invalid_answers", "Use a JSON object of question id -> the person's actual answer text (one to 20, none blank).")
+            if integration is not None:
+                raise ClientError("invalid_request", "A clarification answer inherits the session's integration; do not pass --integration or --auto with --answers-file.")
+            text = ""
+        elif not text.strip() or len(text.encode("utf-16-le")) // 2 > 20000:
             raise ClientError("invalid_request", "Provide a nonblank request of at most 20,000 UTF-16 units.")
         # A follow-up is new request text under the same credential: a pending account
         # change gates it exactly like a run, with no network call.
@@ -4237,7 +5112,8 @@ class Client:
         reset = integration == "auto"
         selection = None if integration is None or reset else {"capability_id": self.identifier(integration, "capability_id")}
         marker = "auto" if reset else ("inherit" if selection is None else selection)
-        fingerprint = hashlib.sha256(json.dumps([session_id, text, marker], ensure_ascii=False).encode("utf-8")).hexdigest()
+        fingerprint_text = text if answers is None else {"answers": answers}
+        fingerprint = hashlib.sha256(json.dumps([session_id, fingerprint_text, marker], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         path = self.tasks / (fingerprint + ".json")
         record = read_private(path) if path.exists() else None
         if record is not None and new_followup:
@@ -4246,7 +5122,7 @@ class Client:
             write_private(self.tasks / (record["body"]["client_submission_id"] + ".json"), record)
             record = None
         if record is None:
-            record = {"body": self.followup_body(session_id, text, selection, reset)}
+            record = {"body": self.followup_body(session_id, text, selection, reset, answers)}
             write_private(path, record)  # durable before the first send so a retry replays exactly this submission
         if "receipt" not in record:
             try:
@@ -4261,8 +5137,8 @@ class Client:
         write_private(self.last_path, {"record": path.name})
         return self.collect(path, record, wait_seconds)
 
-    def followup_body(self, session_id, text, selection, reset):
-        """Build one follow-up submission from a fresh session snapshot."""
+    def followup_body(self, session_id, text, selection, reset, answers=None):
+        """Build one follow-up submission from a fresh session snapshot: a request, or (answers given) a clarification answer."""
         snapshot = self.authorized("GET", "/v4/research/" + session_id)
         if snapshot.get("active_run_id") is not None:
             raise ClientError("run_active",
@@ -4272,6 +5148,17 @@ class Client:
         version = snapshot.get("state_version")
         if not isinstance(version, int) or isinstance(version, bool) or version < 1:
             raise ClientError("invalid_response", "The session response carried no usable state_version; saved state was retained.")
+        if answers is not None:
+            open_questions = [item.get("id") for item in snapshot.get("clarifications") or [] if isinstance(item, dict) and isinstance(item.get("id"), str)]
+            unknown = sorted(set(answers) - set(open_questions))
+            if unknown or not open_questions:
+                raise ClientError("unknown_clarification",
+                                  "These answers do not match an open clarification question of this session; nothing was sent.",
+                                  question_ids=open_questions[:20],
+                                  guidance=[say("Answer the actual open questions (ids listed), using what the person said. Never invent an answer or a default.",
+                                                "请回答实际未解决的问题（已列出编号），内容用用户说的原话。不要编造答案或默认值。")])
+            return {"client_submission_id": "needwing-" + str(uuid.uuid4()), "expected_state_version": version,
+                    "kind": "clarification_answer", "answers": dict(answers)}
         body = {"client_submission_id": "needwing-" + str(uuid.uuid4()),
                 "expected_state_version": version, "kind": "request", "request": text}
         if reset:
@@ -4451,7 +5338,33 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
     if code == "not_trial":
         return ["This identity is already a Needwing account; it cannot run in-chat sign-up again. Use it, or the person signs in at " + base + "."]
     if code == "agent_required":
-        return ["No Agent was named. Run " + cli("agents") + " to list live Agents or " + cli("agents create --name NAME") + " to create one, then pass --agent ID-OR-NAME or run " + cli("agents use ID-OR-NAME") + "."]
+        names = ", ".join(str(item.get("name") or item.get("id")) + " (" + item.get("id") + ")" for item in payload.get("agents") or ()
+                          if isinstance(item, dict) and isinstance(item.get("id"), str))
+        return [say("No Agent was named. Ask the person which Agent acts" + ((": " + names) if names else "") + ", then pass --agent ID-OR-NAME or run " + cli("agents use ID-OR-NAME") + ". Never pick one yourself or create one without their yes.",
+                    "没有指定 Agent。请问用户用哪一个" + ((": " + names) if names else "") + "，然后加 --agent 编号或名称，或运行 " + cli("agents use ID-OR-NAME") + "。不要自己挑，也不要未经同意就创建。")]
+    if code in {"conversation_already_open", "ask_pair_open"}:
+        lines = [say("Nothing was sent: this Agent already has an open conversation with that service, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation.",
+                     "没有发送：这个 Agent 与该服务已经有一个进行中的对话，所以没有再开一个。你的消息没有送出；如果用户想把它加到那个对话里，请保留这段文字。")]
+        if isinstance(payload.get("conversation_id"), str):
+            lines.append(say("Continue it: " + cli("conversation --conversation-id " + payload["conversation_id"] + " --wait-seconds 60") + " to read it, " +
+                             cli("send --conversation-id " + payload["conversation_id"] + " --message-file FILE") + " to add to it, or " +
+                             cli("close --conversation-id " + payload["conversation_id"]) + " only if the person wants it ended.",
+                             "继续它：" + cli("conversation --conversation-id " + payload["conversation_id"] + " --wait-seconds 60") + " 读取，" +
+                             cli("send --conversation-id " + payload["conversation_id"] + " --message-file FILE") + " 追加消息；只有用户想结束时才运行 " +
+                             cli("close --conversation-id " + payload["conversation_id"]) + "。"))
+        holder = payload.get("held_by_agent")
+        if isinstance(holder, dict) and isinstance(holder.get("name"), str):
+            lines.append(say("Another Agent of this account (" + holder["name"] + ") holds that conversation. Ask the person whether to continue as that Agent (--agent), or leave it.",
+                             "这个账户的另一个 Agent（" + holder["name"] + "）已有这个对话。请问用户是否改用那个 Agent（--agent）继续，或者放着不管。"))
+        return lines
+    if code == "service_busy":
+        return [say("That service is busy right now (it has no free place for a new conversation). Nothing was sent. Try again later, or choose another service; your own limits are not the cause.",
+                    "该服务现在很忙（没有空位接新对话）。没有发送任何内容。稍后再试，或换一个服务；不是你自己的额度问题。")]
+    if code == "conversation_limit":
+        return [say("You have as many open conversations as you may have. Nothing was sent. Close one the person no longer needs (" + cli("close --conversation-id ID") + ") and try again.",
+                    "你已有的进行中对话达到上限。没有发送任何内容。关闭一个用户不再需要的对话（" + cli("close --conversation-id ID") + "）再试。")]
+    if code == "agent_choice_required":
+        return []
     if code == "agent_not_found":
         return ["That Agent is not on this account. Run " + cli("agents") + " to list live Agents and pass --agent ID-OR-NAME or run " + cli("agents use ID-OR-NAME") + "."]
     if code == "agent_removed":
@@ -4472,6 +5385,60 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
     return []
 
 
+MAX_INPUT_FILE = 1024 * 1024
+
+
+class StrictParser(argparse.ArgumentParser):
+    """Every parser of this client takes exact option names: no prefix matching, so `--request` can never mean `--request-file`."""
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+
+def read_input_text(path, label):
+    """The text of a file the caller named. A missing, unreadable or non-UTF-8 file is the caller's input problem (it says which),
+    never reported as damaged local state. A UTF-8 byte-order mark (Windows editors add one) is not part of the text."""
+    name = os.path.basename(str(path)) or str(path)
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_INPUT_FILE + 1)
+    except FileNotFoundError:
+        raise ClientError("input_file_error", say("The " + label + " file was not found: " + name + ". Nothing was sent.",
+                                                  "找不到" + label + "文件：" + name + "。没有发送任何内容。"),
+                          guidance=[say("Check the path (the command runs in the current working directory) and run it again.", "请检查路径（命令在当前工作目录下运行），然后重新运行。")]) from None
+    except OSError as exc:
+        raise ClientError("input_file_error", say("The " + label + " file could not be read: " + name + " (" + exc.__class__.__name__ + "). Nothing was sent.",
+                                                  "无法读取" + label + "文件：" + name + "（" + exc.__class__.__name__ + "）。没有发送任何内容。")) from None
+    if len(raw) > MAX_INPUT_FILE:
+        raise ClientError("input_file_error", say("The " + label + " file is larger than 1 MiB: " + name + ". Nothing was sent.",
+                                                  label + "文件超过 1 MiB：" + name + "。没有发送任何内容。"))
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ClientError("input_encoding_error", say("The " + label + " file is not UTF-8 text: " + name + ". Save it as UTF-8 (no other encoding) and run it again. Nothing was sent.",
+                                                      label + "文件不是 UTF-8 文本：" + name + "。请另存为 UTF-8 后重新运行。没有发送任何内容。"),
+                          guidance=[say("On Windows, write the file with an editor set to UTF-8, or from Python with encoding='utf-8'; PowerShell's `>` writes UTF-16.",
+                                        "在 Windows 上请用设为 UTF-8 的编辑器写文件，或在 Python 里用 encoding='utf-8'；PowerShell 的 `>` 会写成 UTF-16。")]) from None
+
+
+def state_failure(exc):
+    """The one answer for a saved file this client could not read or write: which kind of failure, and what the person can do."""
+    payload = {"code": "local_state_error", "error_class": "state",
+               "message": say("Could not read or persist private state. No identity or pending submission was intentionally replaced.",
+                              "无法读取或保存私有状态。没有有意替换任何身份或待处理的提交。"),
+               "os_error": exc.__class__.__name__}
+    if isinstance(exc, OSError) and exc.errno:
+        payload["errno"] = errno.errorcode.get(exc.errno, exc.errno)
+    guidance = [say("Keep the state directory as it is; do not delete it or start over.", "保持状态目录原样；不要删除或重新开始。")]
+    if isinstance(exc, PermissionError) or (isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)):
+        guidance.append(say("The folder is not writable for this user. Use a folder you own: pass --state-dir DIR. On Windows, avoid a OneDrive-synced or protected folder and do not run the command as administrator one time and as a normal user another time (they would use different states).",
+                            "这个用户不能写入该目录。请换一个你自己的目录：加 --state-dir DIR。在 Windows 上避免使用 OneDrive 同步或受保护的目录，也不要一次用管理员、一次用普通用户运行（它们会用不同的状态）。"))
+    elif isinstance(exc, ValueError):
+        guidance.append(say("A saved file is damaged or not UTF-8. Do not edit it by hand; ask the person before moving it aside.", "有一个已保存的文件损坏或不是 UTF-8。不要手工修改；移走它之前先问用户。"))
+    payload["guidance"] = guidance
+    return payload
+
+
 def confirm_option(subparser):
     """--confirm-account on every command that can send content or fetch account-scoped
     results: the person's explicit yes after a moved credential, checked against a
@@ -4484,19 +5451,22 @@ def confirm_option(subparser):
 # guidance may name any of these with --confirm-account, and no other command.
 CONFIRM_COMMANDS = frozenset({
     "run", "status", "diagnose", "followup", "discover", "need", "needs", "need-read", "need-update", "research-need", "need-cancel", "pennets", "web-search", "web-read", "helper", "contact", "send",
-    "conversation", "inbox", "ack", "close", "block", "signup", "verify",
+    "conversation", "inbox", "ack", "close", "block", "signup", "verify", "resume",
     "agents", "agents create", "agents use",
     "provider register", "provider publish",
 })
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = StrictParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version="needwing-client/" + CLIENT_VERSION)
+    parser.add_argument("--locale", dest="ui_locale", metavar="LANG",
+                        help="Language of the sentences shown to the person: zh for Chinese (default en; NEEDWING_LOCALE also works). Codes, keys and commands stay English")
     parser.add_argument("--base-url", default=DEFAULT_ORIGIN)
     parser.add_argument("--state-dir", default=default_state_dir(), help="Persistent private state directory (existing .needwing, otherwise the user's Needwing state directory)")
     parser.add_argument("--ca-file", help="Additional deployment CA bundle; TLS verification stays enabled")
     parser.add_argument("--agent", metavar="ID_OR_NAME", help="Agent public id (16 hex) or exact name for this call only (person accounts)")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=StrictParser)
     connect = commands.add_parser("connect", help="Check or recover the saved connection; a new trial needs NEEDWING_INVITATION_CODE")
     connect.add_argument("--client-name", help="Short client label for a new trial registration")
     connect.add_argument("--accept-terms", action="store_true", help="Record the person's explicit yes to the shown bound-invitation Terms")
@@ -4508,6 +5478,8 @@ def main(argv=None):
     start.add_argument("--terms-version", help="Terms version previously shown to the person")
     start.add_argument("--locale", help="Preferred locale tag (zh or en)")
     commands.add_parser("account", help="Show the calling account's level, limits and next steps")
+    resume_cmd = commands.add_parser("resume", help="One read-only report after a new task or a lost home: account, acting Agent, open conversations, unread, sends with an unknown outcome")
+    confirm_option(resume_cmd)
     signup = commands.add_parser("signup", help="Print the Terms/Privacy links, or start in-chat sign-up with --email and --accept-terms")
     signup.add_argument("--email", help="The person's email address (required together with --accept-terms)")
     signup.add_argument("--accept-terms", action="store_true", help="Record the person's explicit yes to the shown Terms and Privacy")
@@ -4518,10 +5490,12 @@ def main(argv=None):
     confirm_option(verify)
     login = commands.add_parser("login", help="Sign in to an existing account (person approves in their browser)")
     login.add_argument("--scope", help="Space-separated scopes for a fresh device sign-in")
+    login.add_argument("--cancel", action="store_true", help="Drop a sign-in request that never finished (nothing to revoke); then connect or login can start cleanly")
     commands.add_parser("logout", help="Forget the local tokens (a trial closes after idle cleanup)")
     diagnose = commands.add_parser("diagnose", help="Show this account's technical diagnostics (no task content); --send files a support report")
     diagnose.add_argument("--send", action="store_true", help="Send the shown bundle to Needwing under a durable report key")
     diagnose.add_argument("--summary", help="Optional context, at most 2000 characters")
+    diagnose.add_argument("--new-report", action="store_true", help="File another report even though this account already filed one with the same summary")
     confirm_option(diagnose)
     run = commands.add_parser("run", help="Submit or resume one task with the stored token")
     source = run.add_mutually_exclusive_group(required=True)
@@ -4536,6 +5510,7 @@ def main(argv=None):
     followup_source = followup.add_mutually_exclusive_group(required=True)
     followup_source.add_argument("--request")
     followup_source.add_argument("--request-file", help="UTF-8 text containing only the follow-up request")
+    followup_source.add_argument("--answers-file", help="UTF-8 JSON {question id: the person's answer} answering the open clarification questions of a run that ended on needs_input")
     followup_selector = followup.add_mutually_exclusive_group()
     followup_selector.add_argument("--session", help="Session id of a saved task to continue (default: the most recent saved task)")
     followup_selector.add_argument("--task", help="Saved 64-hex task key or archived needwing-UUID record name, without .json")
@@ -4588,7 +5563,7 @@ def main(argv=None):
     send.add_argument("--conversation-id")
     send.add_argument("--message-file", required=True)
     send.add_argument("--after-seq", type=int, help="Last conversation entry sequence read before sending (default: saved cursor)")
-    send.add_argument("--new-message", action="store_true", help="Intentionally send the same text again; never use to recover a timeout")
+    send.add_argument("--new-message", action="store_true", help="Intentionally send the same text again; never use to recover a timeout (a message of unknown outcome is looked up and settled first)")
     confirm_option(send)
     conversation = commands.add_parser("conversation", help="Read or wait for a supplier reply without callback setup; includes saved history and wait_status")
     conversation.add_argument("--conversation-id")
@@ -4634,7 +5609,7 @@ def main(argv=None):
     confirm_option(block)
     agents_cmd = commands.add_parser("agents", help="List live Agents, create an Agent, or remember one for this state directory")
     confirm_option(agents_cmd)
-    agents_commands = agents_cmd.add_subparsers(dest="agents_command")
+    agents_commands = agents_cmd.add_subparsers(dest="agents_command", parser_class=StrictParser)
     agents_list_cmd = agents_commands.add_parser("list", help="List live Agents of this account")
     confirm_option(agents_list_cmd)
     agents_create_cmd = agents_commands.add_parser("create", help="Create a named or unnamed Agent (returns the live Agent if the name already exists)")
@@ -4646,7 +5621,7 @@ def main(argv=None):
     agents_use_cmd.add_argument("selector", help="Agent public id (16 hex) or name")
     confirm_option(agents_use_cmd)
     provider = commands.add_parser("provider", help="Register and publish this Agent's own supply (drafts need limited; publishing needs the person's one web sign-in)")
-    provider_commands = provider.add_subparsers(dest="provider_command", required=True)
+    provider_commands = provider.add_subparsers(dest="provider_command", required=True, parser_class=StrictParser)
     provider_register = provider_commands.add_parser("register", help="Register the draft provider card from a JSON file (prints the ids)")
     provider_register.add_argument("--file", required=True, help="UTF-8 JSON card file (no credentials in it; the A2A bearer is stored by a separate route)")
     confirm_option(provider_register)
@@ -4656,6 +5631,7 @@ def main(argv=None):
     confirm_option(provider_publish)
     provider_commands.add_parser("status", help="Show the saved provider registration and publish state (local; never sends)")
     args = parser.parse_args(argv)
+    set_ui_locale(args.ui_locale or getattr(args, "locale", None) or os.environ.get("NEEDWING_LOCALE"))
     client = None
     try:
         with StateLock(args.state_dir):
@@ -4675,24 +5651,34 @@ def main(argv=None):
                 result = client.start(args.client_name, accept_terms=args.accept_terms, terms_version=args.terms_version, locale=args.locale)
             elif args.command == "account":
                 result = client.account()
+            elif args.command == "resume":
+                result = client.resume(args.confirm_account)
             elif args.command == "signup":
                 result = client.signup(args.email, args.accept_terms, args.locale, args.confirm_account)
             elif args.command == "verify":
                 result = client.verify(args.code, args.confirm_account)
             elif args.command == "login":
-                result = client.login(args.scope)
+                result = client.login(args.scope, args.cancel)
             elif args.command == "logout":
                 result = client.logout()
             elif args.command == "diagnose":
-                result = client.diagnose(args.send, args.summary, args.confirm_account)
+                result = client.diagnose(args.send, args.summary, args.confirm_account, args.new_report)
             elif args.command == "status":
                 result = client.status(args.wait_seconds, args.session, args.task, args.confirm_account)
             elif args.command == "followup":
-                followup_text = Path(args.request_file).read_text(encoding="utf-8") if args.request_file else args.request
+                answers = None
+                if args.answers_file:
+                    try:
+                        answers = json.loads(read_input_text(args.answers_file, "answers"))
+                    except ValueError:
+                        raise ClientError("invalid_answers", "The answers file must be UTF-8 JSON: an object of question id -> answer.") from None
+                    followup_text = ""
+                else:
+                    followup_text = read_input_text(args.request_file, "request") if args.request_file else args.request
                 result = client.followup(followup_text, args.wait_seconds, args.session, args.task,
-                                         "auto" if args.auto else args.integration, args.new_follow_up, args.confirm_account)
+                                         "auto" if args.auto else args.integration, args.new_follow_up, args.confirm_account, answers)
             elif args.command == "discover":
-                result = client.discover(Path(args.request_file).read_text(encoding="utf-8"), args.confirm_account)
+                result = client.discover(read_input_text(args.request_file, "request"), args.confirm_account)
             elif args.command == "pennets":
                 result = client.pennets(args.view, args.query, args.pennet_id, args.publisher, args.sort, args.day,
                                         args.lang, args.cursor, args.limit, args.confirm_account)
@@ -4712,17 +5698,17 @@ def main(argv=None):
                         raise ClientError("invalid_ask", "The --ask-json value must be a JSON object.")
                 else:
                     ask = None
-                result = client.contact(args.capability_id, Path(args.message_file).read_text(encoding="utf-8"),
+                result = client.contact(args.capability_id, read_input_text(args.message_file, "message"),
                                         args.new_conversation, args.confirm_account, ask)
             elif args.command == "send":
-                result = client.send(Path(args.message_file).read_text(encoding="utf-8"), args.conversation_id,
+                result = client.send(read_input_text(args.message_file, "message"), args.conversation_id,
                                      args.new_message, args.confirm_account, args.after_seq)
             elif args.command == "conversation":
                 result = client.conversation(args.conversation_id, args.wait_seconds, args.confirm_account)
             elif args.command == "need":
                 try:
-                    body = json.loads(Path(args.file).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
+                    body = json.loads(read_input_text(args.file, "Need"))
+                except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The Need file must be readable UTF-8 JSON.") from None
                 result = client.need(body, args.confirm_account)
             elif args.command == "research-need":
@@ -4735,8 +5721,8 @@ def main(argv=None):
                 result = client.need_read(args.need_id, args.confirm_account)
             elif args.command == "need-update":
                 try:
-                    body = json.loads(Path(args.file).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
+                    body = json.loads(read_input_text(args.file, "Need update"))
+                except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The Need update file must be readable UTF-8 JSON.") from None
                 result = client.need_update(args.need_id, body, args.confirm_account)
             elif args.command == "inbox":
@@ -4767,8 +5753,8 @@ def main(argv=None):
             elif args.command == "provider":
                 if args.provider_command == "register":
                     try:
-                        card = json.loads(Path(args.file).read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
+                        card = json.loads(read_input_text(args.file, "card"))
+                    except (ClientError, ValueError):
                         raise ClientError("invalid_card", "The card file must be readable UTF-8 JSON.") from None
                     result = client.provider_register(card, args.confirm_account)
                 elif args.provider_command == "publish":
@@ -4776,28 +5762,37 @@ def main(argv=None):
                 else:
                     result = client.provider_status()
             else:
-                text = Path(args.request_file).read_text(encoding="utf-8") if args.request_file else args.request
+                text = read_input_text(args.request_file, "request") if args.request_file else args.request
                 try:
-                    ongoing = json.loads(Path(args.ongoing_need_file).read_text(encoding="utf-8")) if args.ongoing_need_file else None
-                except (OSError, ValueError):
+                    ongoing = json.loads(read_input_text(args.ongoing_need_file, "ongoing-need")) if args.ongoing_need_file else None
+                except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The ongoing-need file must be readable UTF-8 JSON with description and keywords.") from None
                 result = client.run(text, args.wait_seconds, args.new_task, args.confirm_account, ongoing)
-            print(json.dumps(redact_data(result, client.secrets()), ensure_ascii=False, indent=2))
+            print(json.dumps(redact_data(localize(result), client.secrets()), ensure_ascii=False, indent=2))
             return 0
     except ClientError as exc:
         secrets_list = client.secrets() if client is not None else []
-        print(json.dumps({"error": redact_data(exc.payload, secrets_list)}, ensure_ascii=False), file=sys.stderr)
+        exc.payload.setdefault("error_class", error_class(exc.payload))
+        print(json.dumps({"error": redact_data(localize(exc.payload), secrets_list)}, ensure_ascii=False), file=sys.stderr)
         # A level refusal prints the server's next steps and the client's own command guidance together:
         # Needwing's `next` entries carry hints but no url, so neither list alone names the runnable commands.
         lines = list(exc.payload.get("guidance") or [])
         hints = hint_for(exc.payload, getattr(exc, "research_submission_refused", False),
                          client.base if client is not None else DEFAULT_ORIGIN)
         lines.extend(hint for hint in hints if hint not in lines)
-        for line in lines:
+        for line in localize(lines):
             print(redact(line, secrets_list), file=sys.stderr)
-        return UPGRADE_REQUIRED_EXIT if exc.payload.get("code") == "upgrade_required" else 1
-    except (OSError, ValueError):
-        print(json.dumps({"error": {"code": "local_state_error", "message": "Could not read or persist private state. No identity or pending submission was intentionally replaced."}}), file=sys.stderr)
+        if exc.payload.get("code") == "upgrade_required":
+            return UPGRADE_REQUIRED_EXIT
+        if (exc.payload.get("code") in ("agent_choice_required", "agent_ambiguous", "agent_not_found")
+                and "http_status" not in exc.payload):
+            return DECISION_REQUIRED_EXIT  # the person has to choose an Agent; nothing was sent
+        return 1
+    except (OSError, ValueError) as exc:
+        failure = state_failure(exc)
+        print(json.dumps({"error": failure}, ensure_ascii=False), file=sys.stderr)
+        for line in failure["guidance"]:
+            print(line, file=sys.stderr)
         return 1
 
 
