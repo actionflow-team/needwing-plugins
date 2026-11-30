@@ -1,0 +1,301 @@
+import type { Context } from "@deepseek-ai/cordis";
+import { createMcpToolDefinition } from "@deepseek-ai/dsh-mcp-client";
+import { Client, InsufficientScopeError, SdkHttpError, StreamableHTTPClientTransport, type CallToolResult, type Tool } from "@modelcontextprotocol/client";
+import { fillAgentArgument, takesAgent } from "./agent-arg.js";
+import { displayText, object } from "./connect.js";
+import { NeedwingError, type Copy } from "./copy.js";
+import { GRANT_KEY, asGrant, connectionId, isAgentAccount, type GrantPayload } from "./grant.js";
+import { pluginVersion, proxiedFetch } from "./http.js";
+import { refreshIfNeeded, requireReconnect } from "./refresh.js";
+
+export const TOOL_TIMEOUT_MS = 90_000;
+const PREFIX = "mcp__needwing__";
+
+export function mcpPublicName(rawName: string): string {
+  return `${PREFIX}${rawName}`;
+}
+
+interface BridgeOptions {
+  dir: string;
+  copy: Copy;
+  onRefreshing(): void;
+  onAuthState(): void;
+  onScopeInsufficient(): void;
+  beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
+  agentFor(session: string | undefined): { id: string; name?: string } | undefined;
+  onToolResult(session: string | undefined, name: string, result: CallToolResult, acting?: string): Promise<void>;
+}
+
+export class McpBridge {
+  private client: Client | undefined;
+  private controller: AbortController | undefined;
+  private connection: string | undefined;
+  private tools: Tool[] = [];
+  private readonly disposers = new Map<string, () => void>();
+  private disposeInstructions?: () => void;
+
+  constructor(private readonly ctx: Context, private readonly options: BridgeOptions) {}
+
+  connectedTo(grant: GrantPayload): boolean {
+    return this.connection === connectionId(grant) && this.disposers.size > 0;
+  }
+
+  hasTool(name: string, connection: string): boolean {
+    return this.connection === connection && this.disposers.has(name);
+  }
+
+  hasCollision(): boolean {
+    return this.ctx.tools.schemas().some(({ name }) => name.startsWith(PREFIX) && !this.disposers.has(name));
+  }
+
+  async connect(grant: GrantPayload, outerSignal: AbortSignal): Promise<void> {
+    if (this.hasCollision()) throw new NeedwingError("collision");
+    const connection = connectionId(grant);
+    if (this.connection === connection && this.disposers.size) return;
+    await this.close();
+    if (outerSignal.aborted) return;
+    const controller = new AbortController();
+    this.controller = controller;
+    this.connection = connection;
+    const signal = AbortSignal.any([outerSignal, controller.signal]);
+    const credentials = this.ctx.credentials;
+    const rejected = new WeakMap<Response, string>();
+    const transport = new StreamableHTTPClientTransport(new URL(grant.resource), {
+      requestInit: { redirect: "error" },
+      authProvider: {
+        token: async () => {
+          const current = asGrant(await credentials.readRecord(GRANT_KEY));
+          if (signal.aborted || !current || connectionId(current) !== connection || current.state !== "signed-in") {
+            throw new NeedwingError("reconnectNeeded");
+          }
+          return current.accessToken;
+        },
+        onUnauthorized: async ({ response }) => {
+          const result = await refreshIfNeeded(credentials, {
+            connection, origin: grant.origin, dir: this.options.dir, signal, force: true, rejectedAccess: rejected.get(response),
+            onRefreshing: this.options.onRefreshing,
+          });
+          this.options.onAuthState();
+          if (result.payload?.state !== "signed-in") {
+            throw new NeedwingError(result.payload?.state === "refresh-uncertain" ? "refreshUncertain" : "reconnectNeeded");
+          }
+        },
+      },
+      fetch: async (input, init) => {
+        const url = new URL(input);
+        if (url.origin !== grant.origin) throw new NeedwingError("unavailable");
+        const requestSignal = init?.signal ? AbortSignal.any([init.signal, signal]) : signal;
+        const response = await proxiedFetch(url, { ...init, signal: requestSignal });
+        if (response.status === 401) {
+          const token = new Headers(init?.headers).get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+          if (token) rejected.set(response, token);
+        }
+        return response;
+      },
+    });
+    const client = new Client({ name: "needwing-dsh", version: pluginVersion }, {
+      capabilities: {},
+      listChanged: { tools: { onChanged: (error, tools) => {
+        if (error || !tools || signal.aborted || this.client !== client) return;
+        try { this.replaceTools(tools, client); } catch { this.ctx.logger.warn("Needwing tool list synchronization failed"); }
+      } } },
+    });
+    this.client = client;
+    client.onclose = () => {
+      if (this.client === client && !signal.aborted) {
+        this.clearTools();
+        this.options.onAuthState();
+      }
+    };
+    try {
+      await client.connect(transport, { timeout: 15_000 });
+      const listed = await client.listTools(undefined, { timeout: 15_000, signal });
+      if (signal.aborted) return;
+      this.replaceTools(listed.tools, client);
+      this.addInstructions(client.getInstructions());
+    } catch (error) {
+      if (this.client === client) await this.close();
+      if (!signal.aborted || !outerSignal.aborted) throw error;
+    }
+  }
+
+  async call(rawName: string, args: Record<string, unknown>, session: string | undefined, signal: AbortSignal): Promise<CallToolResult> {
+    const client = this.client;
+    const tool = this.tools.find((candidate) => candidate.name === rawName);
+    if (!client || !tool) throw new NeedwingError("unavailable");
+    return this.execute(client, tool, args, session, signal);
+  }
+
+  private async execute(
+    client: Client, tool: Tool, args: Record<string, unknown>, session: string | undefined, signal: AbortSignal,
+  ): Promise<CallToolResult> {
+    const name = tool.name;
+    const { copy } = this.options;
+    if (name === "needwing_sign_in") throw new NeedwingError("trialConnect");
+    if (name === "needwing_sign_up" && args.invitation_code !== undefined) throw new NeedwingError("invitation");
+    const grant = await this.options.beforeTool(session, name);
+    if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
+
+    const bound = this.options.agentFor(session);
+    const takes = takesAgent(name, args);
+    const filled = fillSessionAgent(name, args, grant.accountLevel, bound);
+    if (takes && isAgentAccount(grant.accountLevel) && typeof filled.agent !== "string") throw new NeedwingError("agentRequired");
+    let result: CallToolResult;
+    try {
+      result = await client.callTool({ name, arguments: filled }, { signal, timeout: TOOL_TIMEOUT_MS, toolDefinition: tool });
+    } catch (error) {
+      if (error instanceof InsufficientScopeError) {
+        this.options.onScopeInsufficient();
+        throw new NeedwingError("scopeInsufficient");
+      }
+      if (error instanceof SdkHttpError && error.status === 401) {
+        await requireReconnect(this.ctx.credentials, grant);
+        this.options.onAuthState();
+        throw new NeedwingError("reconnectNeeded");
+      }
+      if (error instanceof NeedwingError) throw error;
+      throw new NeedwingError(tool.annotations?.readOnlyHint ? "unavailable" : "retrySend");
+    }
+    if (this.client !== client || this.connection !== connectionId(grant)) throw new NeedwingError("reconnectNeeded");
+    const acting = takes && isAgentAccount(grant.accountLevel) && typeof filled.agent === "string" ? filled.agent : undefined;
+    await this.options.onToolResult(session, name, result, acting);
+    const { code } = object(object(result.structuredContent).error);
+    if (code === "agent_removed") throw new NeedwingError("agentRemoved");
+    if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
+    const rendered = appendMissingFields(result, copy, acting);
+    return name === "needwing_inbox" && acting && !filled.provider_external_id
+      ? describeProviderMailboxes(rendered, copy) : rendered;
+  }
+
+  private replaceTools(tools: Tool[], client: Client): void {
+    const names = new Set<string>();
+    const definitions = tools.map((tool) => {
+      const publicName = mcpPublicName(tool.name);
+      if (!/^mcp__needwing__[A-Za-z0-9_-]{1,49}$/.test(publicName) || names.has(publicName)) throw new NeedwingError("unavailable");
+      if (this.ctx.tools.get(publicName) && !this.disposers.has(publicName)) throw new NeedwingError("collision");
+      names.add(publicName);
+      const { copy } = this.options;
+      let description = tool.name === "needwing_sign_in" ? copy("trialConnect") : tool.description ?? "";
+      if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
+      const definition = createMcpToolDefinition(this.ctx, {
+        name: publicName,
+        rawName: tool.name,
+        description,
+        inputSchema: tool.inputSchema as Record<string, unknown>,
+        outputSchema: tool.outputSchema,
+        call: async (args, execution) => {
+          try {
+            return await this.execute(client, tool, args, execution.agent?.session.id, execution.signal);
+          } catch (error) {
+            throw new Error(error instanceof NeedwingError
+              ? this.options.copy(error.copyKey, error.details) : this.options.copy("unavailable"));
+          }
+        },
+      });
+      definition.timeoutMs = TOOL_TIMEOUT_MS;
+      return definition;
+    });
+    // Validate the snapshot before a synchronous swap. Restore the prior snapshot if registration fails.
+    const prior = [...this.disposers.keys()].flatMap((name) => this.ctx.tools.get(name) ?? []);
+    this.clearTools();
+    try {
+      for (const definition of definitions) this.disposers.set(definition.name, this.ctx.tools.register(definition));
+    } catch (error) {
+      this.clearTools();
+      for (const definition of prior) this.disposers.set(definition.name, this.ctx.tools.register(definition));
+      throw error;
+    }
+    this.tools = tools;
+  }
+
+  private addInstructions(instructions?: string): void {
+    const binding = this.options.copy("sessionBinding");
+    const serverText = instructions && Buffer.byteLength(instructions) <= 32_768 ? instructions : undefined;
+    const text = [binding, serverText].filter(Boolean).join("\n\n");
+    const systemPrompt = this.ctx.get("systemPrompt") as undefined | {
+      getSectionOrder(group: "MCP_SERVERS"): number;
+      section(spec: { name: string; order: number; interpolate: false; text: () => string }): () => void;
+    };
+    if (systemPrompt) this.disposeInstructions = systemPrompt.section({
+      name: "mcp:needwing", order: systemPrompt.getSectionOrder("MCP_SERVERS"),
+      interpolate: false, text: () => text,
+    });
+  }
+
+  private clearTools(): void {
+    for (const dispose of this.disposers.values()) dispose();
+    this.disposers.clear();
+  }
+
+  async close(): Promise<void> {
+    this.controller?.abort();
+    this.controller = undefined;
+    this.clearTools();
+    this.disposeInstructions?.();
+    this.disposeInstructions = undefined;
+    const client = this.client;
+    this.client = undefined;
+    this.connection = undefined;
+    this.tools = [];
+    if (client) await client.close().catch(() => undefined);
+  }
+}
+
+const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function appendMissingFields(result: CallToolResult, copy: Copy, acting?: string): CallToolResult {
+  const data = object(result.structuredContent);
+  const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
+  const lines: string[] = [];
+  const serverAgent = object(data.acting_agent).id ?? data.acting_agent;
+  const actor = typeof serverAgent === "string" && ID.test(serverAgent) ? serverAgent : acting;
+  if (actor && ID.test(actor)) {
+    const label = copy("agentLabel", { id: actor });
+    if (!text.includes(label)) lines.push(label);
+  }
+  for (const field of FIELD_NAMES) {
+    const value = data[field];
+    if ((typeof value === "string" && ID.test(value)) || (field === "next_seq" && Number.isSafeInteger(value))) {
+      if (!text.includes(String(value)) || field === "next_seq" && !text.includes("next_seq")) lines.push(`${field} = ${value}`);
+    }
+  }
+  if (Array.isArray(data.options)) {
+    for (const option of data.options.slice(0, 5)) {
+      const { id } = object(option);
+      if (typeof id === "string" && ID.test(id) && !text.includes(id)) lines.push(`option_id = ${displayText(id, 128)}`);
+    }
+  }
+  if (!lines.length) return result;
+  return { ...result, content: [...result.content, { type: "text", text: lines.join("\n").slice(0, 1024) }] };
+}
+
+/** A model argument cannot switch the Agent the person selected for this DSH session. */
+export function fillSessionAgent(
+  name: string,
+  args: Record<string, unknown>,
+  level: GrantPayload["accountLevel"],
+  bound?: { id: string; name?: string },
+): Record<string, unknown> {
+  if (!bound || !takesAgent(name, args) || !isAgentAccount(level)) return fillAgentArgument(name, args, level, bound?.id);
+  const explicit = typeof args.agent === "string" ? args.agent.trim().toLowerCase() : undefined;
+  if (args.agent !== undefined && (!explicit || explicit !== bound.id.toLowerCase() && explicit !== bound.name?.toLowerCase())) {
+    throw new NeedwingError("agentMismatch", { id: bound.id });
+  }
+  return { ...args, agent: bound.id };
+}
+
+/** Present the next provider read using only the server's typed mailbox IDs. */
+export function describeProviderMailboxes(result: CallToolResult, copy: Copy): CallToolResult {
+  if (result.isError) return result;
+  const { provider_mailboxes: mailboxes } = object(result.structuredContent);
+  if (!Array.isArray(mailboxes)) return result;
+  const hints = mailboxes.slice(0, 3).flatMap((entry: unknown) => {
+    const { provider_external_id: mailbox, pending } = object(entry);
+    return typeof mailbox === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(mailbox)
+      && typeof pending === "number" && pending > 0
+      ? [copy("providerInbox", { mailbox, tool: mcpPublicName("needwing_inbox") })] : [];
+  });
+  if (!hints.length) return result;
+  return { ...result, content: [...result.content, { type: "text", text: hints.join("\n") }] };
+}

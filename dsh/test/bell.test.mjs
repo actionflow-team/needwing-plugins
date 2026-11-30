@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { join } from "node:path";
+import { BellJournal, clearInbox } from "../lib/bell.js";
+import { copyFor } from "../lib/copy.js";
+import { readJson } from "../lib/state.js";
+import { scratch, until } from "./support/fixture.mjs";
+
+const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
+const page = (since, count = 1) => ({ cursor: { since, need: {} }, count, more: false });
+const inboxTool = "mcp__needwing__needwing_inbox";
+
+async function setup(t) {
+  const { dir } = await scratch(t);
+  let now = 3_600_000;
+  let flush = true;
+  let ready = true;
+  let valid = true;
+  let missing = false;
+  let unavailableSession = false;
+  let running = false;
+  const events = [];
+  const messages = [];
+  const warnings = [];
+  const agent = {
+    get status() { return running ? "running" : "idle"; },
+    session: { snapshotEvents: () => events },
+    followup(message) {
+      messages.push(message);
+      events.push({ type: "agent/inbox/spliced", data: { inserted: [message] } });
+    },
+  };
+  const ctx = {
+    logger: { warn: (message) => warnings.push(message) },
+    sessionController: { async resolveAgent() { return unavailableSession ? { error: { code: "session/not-found" } } : { agent }; } },
+    sessions: { async flush() { return flush; } },
+  };
+  return {
+    messages, warnings, dir,
+    make(options = {}, destination = target, locale = "en") {
+      const journal = new BellJournal(ctx, dir, copyFor(locale), destination, {
+        valid: async () => valid, ready: () => ready, missing: () => { missing = true; }, coalesceMs: 0, now: () => now, ...options,
+      });
+      t.after(() => journal.stop());
+      return journal;
+    },
+    file: () => readJson(join(dir, "inbox.json")),
+    advance: (ms) => { now += ms; },
+    flush: (value) => { flush = value; },
+    ready: (value) => { ready = value; },
+    valid: (value) => { valid = value; },
+    missing: () => missing,
+    unavailable: () => { unavailableSession = true; },
+    running: (value) => { running = value; },
+  };
+}
+
+test("one durable write saves a cursor and a pending, content-free bell before a cold restart", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const before = fixture.make();
+  await before.record(page(3, 3));
+  assert.equal((await fixture.file()).pending.queue, 3);
+  assert.deepEqual(await before.cursor(), { since: 3, need: {} });
+  await before.stop();
+  fixture.ready(true);
+  const restarted = fixture.make();
+  restarted.resume();
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.equal(fixture.messages[0].content[0].text, `Needwing: new inbox entries (3). Read them with ${inboxTool}.`);
+  assert.equal((await fixture.file()).pending, undefined);
+  await restarted.stop();
+  fixture.make().resume();
+  assert.equal(fixture.messages.length, 1);
+});
+
+test("false flush keeps delivery pending, and the same message is not enqueued twice on restart", async (t) => {
+  const fixture = await setup(t);
+  fixture.flush(false);
+  const before = fixture.make();
+  await before.record(page(1));
+  await until(() => fixture.messages.length === 1);
+  await before.stop();
+  const file = await fixture.file();
+  assert.equal(file.sent.length, 0);
+  assert.equal(file.pending.delivery.messageId, fixture.messages[0].id);
+  fixture.flush(true);
+  fixture.make().resume();
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.equal(fixture.messages.length, 1);
+});
+
+test("the hourly cap includes every lane and releases a single summary at reset", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  for (let i = 1; i <= 6; i++) {
+    await journal.record(page(i));
+    await until(async () => (await fixture.file()).sent.length === i);
+    fixture.advance(1);
+  }
+  await journal.record(page(7, 2));
+  await journal.record(page(3, 3), "provider-mailbox");
+  assert.equal((await fixture.file()).pending.queue, 5);
+  assert.equal(fixture.messages.length, 6);
+  fixture.advance(3_600_000);
+  journal.resume();
+  await until(() => fixture.messages.length === 7);
+  assert.match(fixture.messages.at(-1).content[0].text, /\(5\)/);
+});
+
+test("the coalesce window combines mixed and provider pages and preserves their independent positions", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make({ coalesceMs: 15_000 });
+  await journal.record(page(1));
+  await until(async () => (await fixture.file()).sent.length === 1);
+  await journal.record(page(4, 3));
+  await journal.record(page(2, 2), "mailbox");
+  assert.equal(fixture.messages.length, 1);
+  assert.equal((await journal.cursor()).since, 4);
+  assert.equal((await journal.cursor("mailbox")).since, 2);
+  fixture.advance(15_001);
+  journal.resume();
+  await until(() => fixture.messages.length === 2);
+  assert.match(fixture.messages.at(-1).content[0].text, /\(5\)/);
+});
+
+test("generation changes fence old cursors and queued bells and missing sessions stop the bell", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const prior = fixture.make();
+  await prior.record(page(1));
+  fixture.valid(false);
+  await prior.record(page(2));
+  assert.equal((await prior.cursor()).since, 1);
+  await prior.stop();
+  fixture.valid(true);
+  fixture.ready(true);
+  fixture.unavailable();
+  const next = fixture.make({}, { ...target, generation: "next" }, "zh-CN");
+  next.resume();
+  assert.equal(fixture.messages.length, 0);
+  next.warm();
+  await until(fixture.missing);
+  await next.reseed();
+  assert.equal(await next.cursor(), undefined);
+  await clearInbox(fixture.dir, target.connection, true);
+  assert.equal((await fixture.file()).pending, undefined);
+});
+
+test("a generation fenced while session resolution awaits cannot deliver", async (t) => {
+  const fixture = await setup(t);
+  let checks = 0;
+  const journal = fixture.make({ valid: async () => ++checks < 6 });
+  await journal.record(page(1));
+  await until(async () => (await fixture.file()).pending?.delivery?.messageId);
+  await journal.stop();
+  assert.equal(fixture.messages.length, 0);
+});
+
+test("a running session retains one cancellable bell until it is idle", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  fixture.running(true);
+  await journal.record(page(1));
+  await until(async () => (await fixture.file()).pending?.delivery?.count === 1);
+  await journal.record(page(2), "mailbox");
+  assert.equal((await fixture.file()).pending.delivery.count, 2);
+  assert.equal(fixture.messages.length, 0);
+  fixture.running(false);
+  journal.resume();
+  await until(() => fixture.messages.length === 1);
+  assert.match(fixture.messages[0].content[0].text, /\(2\)/);
+});
+
+test("rebinding a missing session retains its pending work for the same connection and Agent", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const old = fixture.make();
+  await old.record(page(3, 3));
+  await old.stop();
+  fixture.ready(true);
+
+  const wrong = fixture.make({ recoverFrom: target }, { ...target, connection: "different", session: "session-wrong" });
+  wrong.resume();
+  await wrong.stop();
+  assert.equal(fixture.messages.length, 0);
+
+  const rebound = { ...target, generation: "rebound", session: "session-rebound" };
+  const current = fixture.make({ recoverFrom: target }, rebound);
+  current.resume();
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.equal(fixture.messages.length, 1);
+  assert.match(fixture.messages[0].content[0].text, /\(3\)/);
+  assert.equal((await fixture.file()).sent[0].session, rebound.session);
+  assert.deepEqual(await current.cursor(), { since: 3, need: {} });
+});

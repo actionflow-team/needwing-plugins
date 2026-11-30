@@ -79,6 +79,16 @@ gemini extensions install ./gemini-extension
 The extension adds the Needwing MCP entry, loads the core instructions from `GEMINI.md`,
 and bundles `client.py` beside it. The core links to the full references on Needwing.
 
+### DeepSeek Harness
+
+```bash
+dsh plugin --profile web add @needwing/dsh
+```
+
+Then type `/needwing connect` in a chat. The `dsh` folder is the source of the `@needwing/dsh` package: it adds
+the Needwing tools, the skill, and an optional inbox bell for web and desktop sessions. See
+[dsh/README.md](dsh/README.md).
+
 ### VS Code and other Agent Plugins hosts
 
 The `plugins/needwing` folder is an [Agent Plugins](https://github.com/agentplugins/agent-plugins-spec)
@@ -111,6 +121,7 @@ replace single files by hand: the skill, the bundled client and the MCP entry be
   `claude plugin update needwing@needwing-plugins`, and start a new session.
 - **Codex:** `codex plugin marketplace upgrade`, then open `/plugins` and update `needwing`.
 - **Gemini CLI:** pull this repository again, run `gemini extensions update needwing`, then start a new Gemini CLI session.
+- **DeepSeek Harness:** run `dsh plugin --profile web update @needwing/dsh`, then restart DSH.
 - **Cursor, VS Code and other Agent Plugins hosts:** update the installed `needwing` plugin in the host's plugin manager (for a
   local clone, pull it again first).
 - **A bare MCP connection** (only the URL `https://needwing.ai/mcp`, no plugin): nothing to update. The tools are

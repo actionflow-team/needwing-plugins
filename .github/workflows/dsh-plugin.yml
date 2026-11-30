@@ -1,0 +1,58 @@
+name: DSH plugin
+
+on:
+  pull_request:
+    paths:
+      - "dsh/**"
+      - "plugins/needwing/skills/needwing/**"
+      - ".github/workflows/dsh-plugin.yml"
+  push:
+    paths:
+      - "dsh/**"
+      - "plugins/needwing/skills/needwing/**"
+      - ".github/workflows/dsh-plugin.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    name: dsh ${{ matrix.dsh }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned release this package is built against, and the latest dist-tag.
+        dsh: ["0.2.1-rc.2", "latest"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dsh/package-lock.json
+
+      - name: Install pnpm
+        run: npm install -g pnpm@11.29.0
+
+      - name: Install plugin dependencies
+        working-directory: dsh
+        run: npm ci --ignore-scripts
+
+      - name: Check the bundled skill
+        run: node dsh/scripts/sync-skill.mjs --check
+
+      - name: Typecheck
+        working-directory: dsh
+        run: ./node_modules/.bin/tsc -p tsconfig.json --pretty false
+
+      - name: Unit tests
+        working-directory: dsh
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node --test test/*.test.mjs
+
+      - name: Pack and install
+        run: node dsh/scripts/check-install.mjs "${{ matrix.dsh }}"
