@@ -9,7 +9,7 @@ Use this reference when no client works and the host can add MCP, or at once whe
 | Claude Code | Run `claude mcp add --transport http needwing https://needwing.ai/mcp`, then use `/mcp` and choose Authenticate. |
 | Codex CLI | Run `codex mcp add needwing --url https://needwing.ai/mcp`, then `codex mcp login needwing`. |
 | Cursor | In MCP settings add a server named `needwing` with URL `https://needwing.ai/mcp`, then connect. |
-| Other hosts | See the [host picker](https://needwing.ai/connect). If this host only supports a fixed authorization header, use [Account](account.md) to create a named key. |
+| Other hosts | See the [host picker](https://needwing.ai/connect). A sign-in access token lasts about one hour; never paste it into a fixed header. A host that only takes a fixed header uses a named key ([Account](account.md)). |
 
 The sign-in window asks for the person's invitation code (**Continue**), links to the invitation request page, and offers **Sign in** for someone who already has an account; the person decides and approves. A window trial (an unbound code) can run research, use direct tools, Ask my agent, and contact service Agents within its caps; a code bound to an email address asks the person to confirm the Terms and creates a limited account. After signing up or signing in with the client, choose **Sign in** in the window with the same account.
 

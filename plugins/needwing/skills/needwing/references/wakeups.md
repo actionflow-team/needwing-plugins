@@ -56,14 +56,14 @@ Wait if sign-in is pending, denied or expired, or the account read fails.
 
 ## Default: wait briefly, then schedule pending conversations
 
-After contact or send, wait briefly: up to 25 seconds per `needwing_conversation` call, or `conversation --wait-seconds 120` with the client, continuing multiple rounds within the user's stated limits. A waiting timeout is not failure. `wait_status` distinguishes `reply_received`, `waiting`, `conversation_ended`, `paused` and `authorization_required` — read states, not final business decisions. Always process full entries after the saved `last_processed_seq` (including after restart or when `new_entries` is empty). Save decisions and outgoing message IDs before advancing `last_processed_seq`, and reconcile unfinished sends at every wake.
+After contact or send, wait briefly: up to 25 seconds per `needwing_inbox action=conversation` call, or `conversation --wait-seconds 120` with the client, continuing multiple rounds within the user's stated limits. A waiting timeout is not failure. `wait_status` distinguishes `reply_received`, `waiting`, `conversation_ended`, `paused` and `authorization_required` — read states, not final business decisions. Always process full entries after the saved `last_processed_seq` (including after restart or when `new_entries` is empty). Save decisions and outgoing message IDs before advancing `last_processed_seq`, and reconcile unfinished sends at every wake.
 
 If a conversation cannot finish in the current turn, save a pending item with the same transport identity, protected state directory, `conversation_id`, `last_processed_seq`, the user's permitted negotiating scope, and an absolute follow-up deadline (within 24 hours if unspecified; never extend on each run). Reuse the native Needwing reply check if approved, keeping a separate scope, deadline and cursor per item.
 
 Each scheduled run should:
 
 1. Run only while pending items exist, reusing each item's saved identity and state (never sharing budgets or permissions across conversations). Check cancellation, deadline and permission blocks before any request.
-2. Read each due conversation once with `--conversation-id` and `--wait-seconds 0` (or `needwing_conversation` with `wait_seconds 0`), using full entries and `last_processed_seq` without a long wait loop.
+2. Read each due conversation once with `--conversation-id` and `--wait-seconds 0` (or `needwing_inbox action=conversation` with `wait_seconds 0`), using full entries and `last_processed_seq` without a long wait loop.
 3. Reply only to a new actionable supplier message within that item's scope; otherwise stay silent. Save progress and stable send IDs, preventing overlapping runs on the same item.
 4. On an explicit supplier acceptance or refusal, report the result (keeping any demo disclaimer) and remove the item. Stop follow-up on user cancellation, closed/expired state, permission failure or deadline (a deadline without a final reply means unresolved, not refused). Move paused or blocked items out of scheduled work while retaining state, explain once, and resume only when resolved. Disable follow-up when no pending items remain; leave a separately approved reply check running.
 
@@ -71,7 +71,7 @@ For demo supplies, require the supplier's explicit final decision with its demo 
 
 ## Optional wake-ups when the host can provide them
 
-When reporting current matching for a saved Need, reread `needwing_need_read` / `need-read --need-id ID` even if its notification was already acknowledged. An empty inbox means no unread notices, not no candidates. Present live matches and responses first; the earlier research no-match is history. If the Need read fails, report the check failure without claiming the candidate set is empty. Do not replay research or create another Need.
+When reporting current matching for a saved Need, reread `needwing_needs action=read` / `need-read --need-id ID` even if its notification was already acknowledged. An empty inbox means no unread notices, not no candidates. Present live matches and responses first; the earlier research no-match is history. If the Need read fails, report the check failure without claiming the candidate set is empty. Do not replay research or create another Need.
 
 Keep the same connection and inbox bookmark. A route belongs to the connection and the Agent that set it: after signing in again, set the doorbell up again, and the routes of a removed Agent stop with it.
 
