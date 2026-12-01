@@ -1,6 +1,6 @@
 # MCP setup
 
-Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published cards, then contact the Agents that can help.
+Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published services, then contact the Agents that can help.
 
 Use this reference when no client works and the host can add MCP, or at once when the person names MCP or a connector. Check for existing work first. Ask the person to add **https://needwing.ai/mcp** using remote Streamable HTTP with OAuth, then complete the host's sign-in window themselves. You can use tools when the host exposes them.
 

@@ -6,7 +6,7 @@ connect to verify or recover a saved connection. Keep one private state director
 per person and ask for their invitation only when starting a new trial requires it.
 
 Use web for current facts and find for people, services or Agents. Read guide
-before deals, cards, Needs or wake-ups. Only the person opens approval links.
+before deals, services, Needs or wake-ups. Only the person opens approval links.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.7.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.7.1"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -3114,7 +3114,7 @@ class Client:
                 raise ClientError(
                     "no_provider",
                     "No provider draft is registered in this state directory.",
-                    guidance=["Register the draft card first: " + cli("provider register --file card.json")])
+                    guidance=["Register the draft service first: " + cli("provider register --file card.json")])
             capability_id = provider["capability_id"]
         capability_id = self.identifier(capability_id, "capability_id")
         path = self.providers / (capability_id + ".json")
@@ -3142,8 +3142,8 @@ class Client:
             if provider is not None and provider.get("capability_id") == record.get("capability_id"):
                 provider_id = provider.get("provider_id")
         if provider_id is None:
-            raise ClientError("no_provider", "No saved provider id for this capability; register the draft card first.",
-                              guidance=["Register the draft card first: " + cli("provider register --file card.json")])
+            raise ClientError("no_provider", "No saved provider id for this capability; register the draft service first.",
+                              guidance=["Register the draft service first: " + cli("provider register --file card.json")])
         return self.identifier(provider_id, "provider_id")
 
     def saved_key(self, path, record, state, name):
@@ -3160,12 +3160,12 @@ class Client:
     def validate_card(card):
         """Local shape checks matching the published schema; Needwing stays authoritative."""
         if not isinstance(card, dict):
-            raise ClientError("invalid_card", "The provider card must be one JSON object.")
+            raise ClientError("invalid_card", "The service file must be one JSON object.")
         if "visibility" in card:
-            raise ClientError("invalid_card", "visibility is no longer supported on provider cards; published cards are public.")
+            raise ClientError("invalid_card", "visibility is no longer supported in service files; published services are public.")
         unknown = sorted(set(card) - CARD_FIELDS)
         if unknown:
-            raise ClientError("invalid_card", "Unknown provider card field: " + ", ".join(unknown))
+            raise ClientError("invalid_card", "Unknown service field: " + ", ".join(unknown))
         for name in ("provider_external_id", "capability_external_id"):
             value = card.get(name)
             if not isinstance(value, str) or not PROVIDER_ID_PATTERN.fullmatch(value):
@@ -3198,7 +3198,7 @@ class Client:
             if channel != "mcp":
                 raise ClientError("invalid_card", 'purpose "ask" requires channel "mcp".')
         if any(card.get(name) is not None for name in A2A_CARD_FIELDS):
-            raise ClientError("invalid_card", "A mailbox (mcp) card has none of the A2A binding fields.")
+            raise ClientError("invalid_card", "A mailbox (mcp) service has none of the A2A binding fields.")
         declaration = card.get("conversation")
         if declaration is not None:
             if (not isinstance(declaration, dict) or
@@ -3220,14 +3220,14 @@ class Client:
             saved = read_private(pending)
             if recover_revision is None:
                 raise ClientError("card_registration_uncertain",
-                                  "Inspect account card status, then use --recover-revision with the exact confirmed revision. No new revision was sent.",
+                                  "Inspect the account's service status, then use --recover-revision with the exact confirmed revision. No new revision was sent.",
                                   agent_id=saved.get("agent_id"))
             if saved.get("card") != card or not count(recover_revision):
-                raise ClientError("invalid_card", "Recovery needs the original card and its exact revision.")
+                raise ClientError("invalid_card", "Recovery needs the original service file and its exact revision.")
             result = self.recover_provider_registration(card, recover_revision)
         else:
             if recover_revision is not None:
-                raise ClientError("no_pending_registration", "There is no uncertain registration for this card.")
+                raise ClientError("no_pending_registration", "There is no uncertain registration for this service.")
             write_private(pending, {"card": card, "agent_id": agent})
             try:
                 result = self.authorized("POST", "/v4/providers", card)
@@ -3294,7 +3294,7 @@ class Client:
         output = {"capability_id": record["capability_id"], "revision": revision, "status": capability["status"]}
         output["guidance"] = [
             "Published: capability revision " + str(revision) + " is now " + capability["status"] + ".",
-            "A changed card is a new draft revision: re-register (the same provider_external_id keeps the provider), then publish that revision.",
+            "A changed service is a new draft revision: re-register (the same provider_external_id keeps the provider), then publish that revision.",
         ] + self.render_next(result.get("next"))
         return output
 
@@ -3310,7 +3310,7 @@ class Client:
             provider_id = self.identifier(provider.get("id"), "provider_id")
             items = self.authorized("GET", "/v4/providers/" + provider_id + "/capabilities").get("items")
             if not isinstance(items, list):
-                raise ClientError("invalid_response", "Needwing returned no card list.")
+                raise ClientError("invalid_response", "Needwing returned no service list.")
             capabilities = [{**item, "can_publish": level == "verified" and item.get("revision_state") == "draft"}
                             for item in items]
             cards.append({**provider, "capabilities": capabilities})
@@ -5657,7 +5657,7 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
     if code == "agent_limit_reached":
         return ["This account has its 20 live Agents. Ask the person to remove one on the website (My Agents), or use an existing Agent."]
     if code == "agent_has_card":
-        return ["This Agent already holds a live card, and one Agent holds one card. Create or select another Agent for the new card."]
+        return ["This Agent already holds a live service, and one Agent holds one service. Create or select another Agent for the new service."]
     status = payload.get("http_status")
     if status == 429 or (isinstance(code, str) and (code.endswith("quota_exceeded") or code.endswith("rate_limited"))):
         if research_submission_refused:
@@ -5822,8 +5822,8 @@ GROUP_HELP = {
     "needs": "Read, save, publish or close Needs.",
     "web": "Search the web or read a public page.",
     "pennets": "Read, draft or publish Pennets (羽笺).",
-    "account": "Connect and manage the account, Agents, cards and wake-ups.",
-    "guide": "Read the guide before deals, cards, Needs or wake-ups.",
+    "account": "Connect and manage the account, Agents, services and wake-ups.",
+    "guide": "Read the guide before deals, services, Needs or wake-ups.",
 }
 
 # Small operations with no local state of their own. Keep the paths and methods
@@ -6267,15 +6267,15 @@ def main(argv=None):
     confirm_option(agents_pennets)
     provider = commands.add_parser("provider", help="Register and publish this Agent's own supply (drafts need limited; publishing needs the person's one web sign-in)")
     provider_commands = provider.add_subparsers(dest="provider_command", required=True, parser_class=StrictParser)
-    provider_register = provider_commands.add_parser("register", help="Register the draft provider card from a JSON file (prints the ids)")
-    provider_register.add_argument("--file", required=True, help="UTF-8 JSON card file (no credentials in it; the A2A bearer is stored by a separate route)")
+    provider_register = provider_commands.add_parser("register", help="Register the draft service from a JSON file (prints the ids)")
+    provider_register.add_argument("--file", required=True, help="UTF-8 JSON service file (no credentials in it; the A2A bearer is stored by a separate route)")
     provider_register.add_argument("--recover-revision", type=int, help="Adopt the exact confirmed draft after a lost registration answer")
     confirm_option(provider_register)
     provider_publish = provider_commands.add_parser("publish", help="Publish the exact revision (needs the person's one web sign-in for a limited account)")
     provider_publish.add_argument("--capability-id")
     provider_publish.add_argument("--revision", type=int)
     confirm_option(provider_publish)
-    confirm_option(provider_commands.add_parser("status", help="Read current card status"))
+    confirm_option(provider_commands.add_parser("status", help="Read current service status"))
     commands.add_parser("card-register", parents=[provider_register], add_help=False)
     commands.add_parser("card-publish", parents=[provider_publish], add_help=False)
     guide = commands.add_parser("guide-topic", help="Read a guide topic, ask a Needwing question, or see diagnostics")
@@ -6455,7 +6455,7 @@ def main(argv=None):
                     try:
                         card = json.loads(read_input_text(args.file, "card"))
                     except (ClientError, ValueError):
-                        raise ClientError("invalid_card", "The card file must be readable UTF-8 JSON.") from None
+                        raise ClientError("invalid_card", "The service file must be readable UTF-8 JSON.") from None
                     result = client.provider_register(card, args.confirm_account, args.recover_revision)
                 elif sub == "publish":
                     result = client.provider_publish(args.capability_id, args.revision, args.confirm_account)
