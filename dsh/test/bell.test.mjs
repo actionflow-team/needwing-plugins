@@ -133,6 +133,39 @@ test("a replay spends no automatic turn and an overlapping page counts only its 
   assert.match(fixture.messages[1].content[0].text, /1 new message\./);
 });
 
+test("replaying a page after an interrupted journal save delivers the indexed bell exactly once", async (t) => {
+  for (const [label, saveCompleted, replay] of [
+    ["replay when the journal write never took place", false, true],
+    ["replay when the journal write completed before the error", true, true],
+    ["resume before any page is replayed", false, false],
+  ]) {
+    await t.test(label, async (t) => {
+      const fixture = await setup(t);
+      const input = page(3, 3);
+      const before = fixture.make();
+      const save = before.save.bind(before);
+      t.mock.method(before, "save", async (file) => {
+        if (saveCompleted) await save(file);
+        throw new Error("interrupted journal save");
+      });
+      await assert.rejects(before.record(input), /interrupted journal save/);
+      await before.stop();
+      assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 3);
+      assert.equal(fixture.messages.length, 0);
+
+      const restarted = fixture.make();
+      if (replay) await restarted.record(input);
+      restarted.resume();
+      await until(async () => (await fixture.file())?.sent.length === 1);
+      assert.match(fixture.messages[0].content[0].text, /3 new messages/);
+      await restarted.record(input);
+      await restarted.stop();
+      assert.equal((await fixture.file()).pending, undefined);
+      assert.equal(fixture.messages.length, 1);
+    });
+  }
+});
+
 test("the hourly cap includes every lane and releases a single summary at reset", async (t) => {
   const fixture = await setup(t);
   const journal = fixture.make();

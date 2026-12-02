@@ -5,7 +5,7 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
 import type { InboxRow } from "./gui-state.js";
-import { clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexInboxPage, migrateInboxIndex } from "./inbox-index.js";
+import { clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexedBellCount, indexInboxPage, migrateInboxIndex } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
@@ -42,6 +42,7 @@ interface Activity {
 interface Journal {
   cursors: Record<string, Cursor>;
   pending?: Activity;
+  indexed?: { connection: string; generation: string; count: number };
   unread?: Record<string, InboxRow[]>;
   acknowledged?: Record<string, string>;
   sent: { session: string; at: number }[];
@@ -130,20 +131,19 @@ export class BellJournal {
   record(page: Page, mailbox?: string): Promise<void> {
     return this.serial(() => this.withinFence(async () => {
       const file = await this.load();
-      const recovered = this.recoverPending(file);
+      const autoReply = this.options.autoReply !== false;
+      const recovered = autoReply && this.recoverPending(file);
+      // Save work from the previous generation before the index can replace its counter.
+      if (recovered) await this.save(file);
       const key = this.cursorKey(mailbox);
-      const prior = file.cursors[key];
-      const changed = JSON.stringify(prior) !== JSON.stringify(page.cursor);
-      const added = indexInboxPage(this.dir, this.target.connection, this.target.agent, mailbox, page.rows ?? []);
-      if (!changed && !added && !recovered) return;
-      file.cursors[key] = page.cursor;
-      if (added && this.options.autoReply !== false) {
-        if (!sameTarget(file.pending?.target, this.target)) file.pending = { target: this.target, queue: 0 };
-        const pending = file.pending!;
-        if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += added;
-        else pending.queue += added;
-      }
-      await this.save(file);
+      const changed = JSON.stringify(file.cursors[key]) !== JSON.stringify(page.cursor);
+      const { connection, agent, generation } = this.target;
+      const { added, bellCount } = indexInboxPage(this.dir, connection, agent, mailbox, page.rows ?? [], autoReply ? generation : undefined);
+      const staged = this.stageIndexed(file, this.target, bellCount);
+      if (changed || added || staged) {
+        file.cursors[key] = page.cursor;
+        await this.save(file);
+      } else if (!recovered) return;
       this.resume();
     }));
   }
@@ -184,7 +184,9 @@ export class BellJournal {
     let prepared = false;
     await this.withinFence(async () => {
       const file = await this.load();
-      if (this.recoverPending(file)) await this.save(file);
+      const recovered = this.recoverPending(file);
+      const staged = this.stageIndexed(file, target, indexedBellCount(this.dir, target.connection, target.generation));
+      if (recovered || staged) await this.save(file);
       const pending = file.pending;
       if (!pending || !sameTarget(pending.target, target)) return;
       if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
@@ -246,11 +248,26 @@ export class BellJournal {
     else if (await this.options.valid(this.target)) await action();
   }
 
+  /** Save the SQLite watermark in the same JSON write as the work it adds. */
+  private stageIndexed(file: Journal, target: BellTarget, count: number): boolean {
+    const indexed = file.indexed;
+    const previous = indexed?.connection === target.connection && indexed.generation === target.generation ? indexed.count : 0;
+    const added = count - previous;
+    if (added <= 0) return false;
+    file.indexed = { connection: target.connection, generation: target.generation, count };
+    if (!sameTarget(file.pending?.target, target)) file.pending = { target, queue: 0 };
+    const pending = file.pending!;
+    if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += added;
+    else pending.queue += added;
+    return true;
+  }
+
   private recoverPending(file: Journal): boolean {
     const old = this.options.recoverFrom;
+    if (!old || old.connection !== this.target.connection || old.agent !== this.target.agent) return false;
+    this.stageIndexed(file, old, indexedBellCount(this.dir, old.connection, old.generation));
     const pending = file.pending;
-    if (!old || old.connection !== this.target.connection || old.agent !== this.target.agent
-      || !pending || !sameTarget(pending.target, old)) return false;
+    if (!pending || !sameTarget(pending.target, old)) return false;
     file.pending = { target: this.target, queue: pending.queue + (pending.delivery?.count ?? 0) };
     return true;
   }
@@ -280,6 +297,7 @@ export async function clearInbox(dir: string, connection: string, clearCursors: 
   if (!file) return;
   if (file.pending?.target.connection === connection) delete file.pending;
   if (clearCursors) {
+    if (file.indexed?.connection === connection) delete file.indexed;
     for (const key of Object.keys(file.cursors)) {
       if (JSON.parse(key)[0] === connection) delete file.cursors[key];
     }

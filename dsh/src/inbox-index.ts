@@ -28,6 +28,9 @@ const SCHEMA = `
     PRIMARY KEY (bucket, pos)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS display_recent ON display (connection, agent, time DESC, pos DESC, bucket DESC);
+  CREATE TABLE IF NOT EXISTS bell_ingest (
+    connection TEXT PRIMARY KEY, generation TEXT NOT NULL, count INTEGER NOT NULL
+  ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS total (
     connection TEXT NOT NULL, agent TEXT NOT NULL, unread INTEGER NOT NULL,
     PRIMARY KEY (connection, agent)
@@ -96,8 +99,37 @@ function append(db: DatabaseSync, connection: string, agent: string, mailbox: st
   return added;
 }
 
-export function indexInboxPage(dir: string, connection: string, agent: string | undefined, mailbox: string | undefined, rows: InboxRow[]): number {
-  return rows.length ? write(dir, (db) => append(db, connection, agent ?? "", mailbox ?? "", rows)) : 0;
+export function indexInboxPage(
+  dir: string, connection: string, agent: string | undefined, mailbox: string | undefined, rows: InboxRow[], generation?: string,
+): { added: number; bellCount: number } {
+  if (!rows.length) return { added: 0, bellCount: generation === undefined ? 0 : indexedBellCount(dir, connection, generation) };
+  return write(dir, (db) => {
+    const added = append(db, connection, agent ?? "", mailbox ?? "", rows);
+    if (generation === undefined) return { added, bellCount: 0 };
+    if (added) db.prepare(`
+      INSERT INTO bell_ingest VALUES (?, ?, ?) ON CONFLICT (connection) DO UPDATE SET
+        count=CASE WHEN generation=excluded.generation THEN count+excluded.count ELSE excluded.count END,
+        generation=excluded.generation
+    `).run(connection, generation, added);
+    return { added, bellCount: bellCount(db, connection, generation) };
+  });
+}
+
+function bellCount(db: DatabaseSync, connection: string, generation: string): number {
+  return Number(db.prepare("SELECT count FROM bell_ingest WHERE connection=? AND generation=?").get(connection, generation)?.count ?? 0);
+}
+
+export function indexedBellCount(dir: string, connection: string, generation: string): number {
+  const path = filename(dir);
+  if (!existsSync(path)) return 0;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout=2000");
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bell_ingest'").get()) return 0;
+    return bellCount(db, connection, generation);
+  } finally {
+    db.close();
+  }
 }
 
 function acknowledge(db: DatabaseSync, connection: string, agent: string, mailbox: string, lane: string, pos: string): void {
@@ -134,6 +166,7 @@ export function clearIndexConnection(dir: string, connection: string): void {
   write(dir, (db) => {
     db.prepare("DELETE FROM bucket WHERE connection=?").run(connection);
     db.prepare("DELETE FROM total WHERE connection=?").run(connection);
+    db.prepare("DELETE FROM bell_ingest WHERE connection=?").run(connection);
   });
 }
 
