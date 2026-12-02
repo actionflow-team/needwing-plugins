@@ -273,3 +273,62 @@ test("a recovered session requeues a lost accepted notice once and reports uncer
   assert.equal(await read("b"), "readUncertain");
   assert.equal(delivered.length, 4);
 });
+
+test("the shipped panel enables the next click after a busy response", async () => {
+  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+  let stream, plugin, panel, release, index = 0;
+  const states = [], requests = [];
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot(), useEffect() {},
+    useState(initial) {
+      const key = index++;
+      if (!(key in states)) states[key] = typeof initial === "function" ? initial() : initial;
+      return [states[key], (value) => { states[key] = value; }];
+    },
+  };
+  const ctx = {
+    effect(callback) { callback(); },
+    inject(_services, callback) { callback(this); },
+    locale: { register() {}, bind() { return () => "Needwing"; }, subscribe() {}, getSnapshot() { return { active: "en" }; } },
+    sidebarRight: { openTab() {} }, sidebarRightTabs: { register() {} },
+    slots: { inject(_name, callback) { callback(); }, register({ name }, component) {
+      if (name === "sidebar.right.pane.tab") panel = component;
+    } },
+  };
+  runInNewContext(source, {
+    window: { __ModuleLoader__: { load({ factory }) { plugin = factory(() => react); } }, matchMedia() {} },
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } },
+    AbortController, URL, crypto, setTimeout: (callback, ms) => setTimeout(callback, ms).unref(), clearTimeout,
+    EventSource: class { constructor() { stream = this; } },
+    fetch(_url, { body }) {
+      requests.push(JSON.parse(body));
+      return requests.length === 1 ? new Promise((resolve) => { release = resolve; })
+        : Promise.resolve(Response.json({ result: "readQueued" }));
+    },
+  });
+  plugin.apply(ctx);
+  stream.onmessage({ data: JSON.stringify({ auth: "connected", origin, rows: [], unread: 1 }) });
+  const draw = () => {
+    index = 0;
+    return panel({ sessionId: "chat" });
+  };
+  const findRead = (node) => {
+    if (!node?.children) return;
+    if (node.props?.onClick && node.children.includes("Have the assistant read them")) return node;
+    return node.children.flat().map(findRead).find(Boolean);
+  };
+  const request = findRead(draw()).props.onClick();
+  assert.equal(findRead(draw()).props.disabled, true);
+  release(Response.json({ error: "busy" }, { status: 409 }));
+  await request;
+  states.length = 0; // Reopen the panel after the first request completes.
+  const idlePanel = draw();
+  assert.match(JSON.stringify(idlePanel), /The assistant is busy in this chat/);
+  const retry = findRead(idlePanel);
+  assert.ok(!retry.props.disabled);
+  await retry.props.onClick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].requestId, requests[1].requestId);
+  assert.match(JSON.stringify(draw()), /The assistant is reading your messages/);
+});

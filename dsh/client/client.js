@@ -57,6 +57,7 @@
         connectionIssue: 'Needwing is temporarily unavailable.', removed: 'This Agent was removed. Choose another under More settings.',
         readQueued: 'The assistant is reading your messages.',
         readSaving: 'The assistant started reading. Retry to save the chat.', retrySave: 'Retry saving',
+        readBusy: "The assistant is busy in this chat. Try again when it's done.",
         readUncertain: 'Not sure the request went through. Check the chat before trying again.',
 
       },
@@ -96,6 +97,7 @@
         connectionIssue: 'Needwing 暂时不可用。', removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
         readQueued: '助手正在读取你的消息。',
         readSaving: '助手已开始读取。请重试保存对话。', retrySave: '重试保存',
+        readBusy: '助手正在这个对话里忙，稍后再试。',
         readUncertain: '不确定请求是否已发出，请先看看对话再重试。',
 
       },
@@ -408,7 +410,7 @@
       function Panel({ sessionId }) {
         const s = useStore(); const t = useT();
         const chat = sessionId ?? s.chat;
-        const [readState, setReadState] = useState(() => pendingReads.get(chat)?.status);
+        const [readState, setReadState] = useState(() => pendingReads.get(chat));
         const read = async () => {
           let pending = pendingReads.get(chat);
           if (!pending || pending.status === 'readUncertain') {
@@ -417,17 +419,22 @@
             pending = { id };
             pendingReads.set(chat, pending);
           }
-          pending.status = 'busy';
-          setReadState(pending.status);
+          pending = { ...pending, inFlight: true };
+          pendingReads.set(chat, pending);
+          setReadState(pending);
           try {
             pending.status = await request('read', { session: chat, requestId: pending.id });
-            if (pending.status === 'readQueued') pendingReads.delete(chat);
           } catch (error) {
-            pending.status = error.message;
+            pending.status = error.message === 'busy' ? 'readBusy' : error.message;
           }
-          setReadState(pending.status);
+          const completed = { ...pending, inFlight: false };
+          if (pendingReads.get(chat) === pending) {
+            if (completed.status === 'readQueued') pendingReads.delete(chat);
+            else pendingReads.set(chat, completed);
+          }
+          setReadState(completed);
         };
-        useEffect(() => { setReadState(pendingReads.get(chat)?.status); }, [chat, s.unread]);
+        useEffect(() => { setReadState(pendingReads.get(chat)); }, [chat, s.unread]);
         if (s.auth === 'loading') return null;
         if (s.auth === 'signed_out' || s.auth === 'pending') {
           return h('div', { className: 'nw-dsh nw-panel' },
@@ -467,9 +474,9 @@
               : h(Fragment, null,
                   h('div', { className: 'nw-group' }, s.rows.map((row) => h(MessageRow, { key: row.key, row, t, s }))),
                   h('div', { className: 'nw-read' },
-                    h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState === 'busy' || readState === 'readQueued',
-                      onClick: read }, t(readState === 'readSaving' ? 'retrySave' : 'readThem')),
-                    h('span', { className: 'nw-meta', role: 'status' }, t(readState === 'busy' ? 'readHelp' : readState || (chat ? 'readHelp' : 'sessionMissing')))))),
+                    h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState?.inFlight || readState?.status === 'readQueued',
+                      onClick: read }, t(readState?.status === 'readSaving' ? 'retrySave' : 'readThem')),
+                    h('span', { className: 'nw-meta', role: 'status' }, t(readState?.inFlight ? 'readHelp' : readState?.status || (chat ? 'readHelp' : 'sessionMissing')))))),
           h(SettingsGroup, { t, s, chat, withAgent: !!s.canChooseAgent }),
           h('div', { className: 'nw-panel-foot' },
             h(Btn, { variant: 'dangerGhost', size: 'sm', disabled: !s.online, onClick: () => store.set({ dialog: 'signOut' }) },
