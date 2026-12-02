@@ -125,6 +125,7 @@
         const next = JSON.parse(data);
         if (!Array.isArray(next?.rows)) { warn(); return; }
         const before = store.get();
+        if (next.auth === 'signed_out') pendingReads.clear();
         const priorKeys = new Set(before.rows.map(row => row.key));
         const added = next.rows.filter(row => !priorKeys.has(row.key));
         const newRows = next.unread > before.unread || (added.length && next.unread === before.unread);
@@ -405,22 +406,26 @@
       function Panel({ sessionId }) {
         const s = useStore(); const t = useT();
         const chat = sessionId ?? s.chat;
-        const [readState, setReadState] = useState();
+        const [readState, setReadState] = useState(() => pendingReads.get(chat)?.status);
         const read = async () => {
-          setReadState('busy');
-          let requestId = pendingReads.get(chat);
-          if (!requestId) {
-            requestId = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-            pendingReads.set(chat, requestId);
+          let pending = pendingReads.get(chat);
+          if (!pending) {
+            const id = [...crypto.getRandomValues(new Uint8Array(16))]
+              .map(byte => byte.toString(16).padStart(2, '0')).join('');
+            pending = { id };
+            pendingReads.set(chat, pending);
           }
+          pending.status = 'busy';
+          setReadState(pending.status);
           try {
-            const status = await request('read', { session: chat, requestId });
-            if (status === 'readQueued') pendingReads.delete(chat);
-            setReadState(status);
+            pending.status = await request('read', { session: chat, requestId: pending.id });
+            if (pending.status === 'readQueued') pendingReads.delete(chat);
+          } catch (error) {
+            pending.status = error.message;
           }
-          catch (error) { setReadState(error.message); }
+          setReadState(pending.status);
         };
-        useEffect(() => { setReadState(undefined); }, [chat, s.unread]);
+        useEffect(() => { setReadState(pendingReads.get(chat)?.status); }, [chat, s.unread]);
         if (s.auth === 'loading') return null;
         if (s.auth === 'signed_out' || s.auth === 'pending') {
           return h('div', { className: 'nw-dsh nw-panel' },
