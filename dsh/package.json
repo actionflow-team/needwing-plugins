@@ -1,7 +1,7 @@
 {
   "name": "@needwing/dsh",
   "version": "0.1.0",
-  "description": "Needwing for DeepSeek Harness: connect, inbox, and a session bell.",
+  "description": "Let DeepSeek find people and services on Needwing for you, and tell you when someone replies.",
   "license": "MIT",
   "type": "module",
   "icon": "./icon.svg",
@@ -22,6 +22,7 @@
     "lib/**/*.d.ts",
     "locale/*.json",
     "icon.svg",
+    "README.zh.md",
     "cordis.patch.yml",
     "dsh.bundle.patch",
     "skill/"
