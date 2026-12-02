@@ -123,7 +123,10 @@ export class NeedwingRuntime {
     const email = includeMaskedAccount && !this.pending ? maskEmail(this.account?.email) : undefined;
     if (email) state.push(this.copy("accountLabel", { email }));
     if (session && this.settings?.bell === "on") {
-      state.push(this.copy(this.settings.session === session ? "bellLocation" : "bellOtherLocation"));
+      const here = this.settings.session === session;
+      state.push(this.copy(this.alertsNeedAgent()
+        ? here ? "bellAfterSelection" : "bellOtherAfterSelection"
+        : here ? "bellLocation" : "bellOtherLocation"));
     } else if (session && this.settings?.bell === "off") {
       state.push(this.copy("bellOff"));
     }
@@ -592,7 +595,13 @@ export class NeedwingRuntime {
       if (settings.session && session !== settings.session) return undefined;
       return { ...settings, session, bell: "on" };
     });
-    return this.copy(saved ? enabled ? "bellOn" : "bellOff" : "sessionMismatch");
+    if (!saved) return this.copy("sessionMismatch");
+    if (!enabled) return this.copy("bellOff");
+    return this.copy(this.alertsNeedAgent() ? "bellAfterSelection" : "bellOn");
+  }
+
+  private alertsNeedAgent(): boolean {
+    return isAgentAccount(this.state) && !boundAgent(this.settings, this.settings?.session);
   }
 
   private async checkService(signal: AbortSignal): Promise<void> {

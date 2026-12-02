@@ -759,6 +759,9 @@ for (const [label, agents, expected] of [
       }
     } else {
       assert.match(messages[0], /\/needwing agents/);
+      assert.match(messages[0], /after I choose an Agent/);
+      assert.match(await state.model("status"), /will start in this chat after you choose an Agent/);
+      assert.match(await state.model("status", "other-chat"), /will start in the chat selected for alerts after you choose an Agent/);
       const count = state.calls.length;
       await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
       await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
@@ -770,10 +773,12 @@ for (const [label, agents, expected] of [
       assert.equal(state.calls.at(-1).arguments.agent, selected);
       await assert.rejects(state.call("needwing_inbox", { agent: "fedcba9876543210" }, "another-chat"), /Omit the agent argument/);
       await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
+      await state.command("agent " + selected);
+      assert.match(await state.model("status"), /uses Needwing as One/);
     }
     const current = await state.model("status");
     assert.match(current, /alerts appear in this chat/);
-    assert.doesNotMatch(current, /uses Needwing as/);
+    if (expected) assert.doesNotMatch(current, /uses Needwing as/);
     assert.match(current, /p\*\*\*@e\*\*\*\.test/);
     assert.doesNotMatch(current, /private@example/);
     assert.match(await state.model("status", "other-chat"), /chat selected for alerts/);
