@@ -735,7 +735,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl } = {}) {
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -773,6 +773,8 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
     }
     if (url.pathname === "/oauth/revoke") return new Response(null, { status: 200 });
     if (url.pathname === "/v4/inbox") {
+      const response = inbox?.(init);
+      if (response) return response;
       return new Promise((_resolve, reject) => {
         if (init.signal.aborted) reject(init.signal.reason);
         else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
@@ -900,6 +902,39 @@ test("the browser default Agent preserves two explicit chat bindings and the ale
   await state.call("needwing_send", {}, "other-chat");
   await state.call("needwing_inbox", {}, "unbound-chat");
   assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.agent), [selected, personal, fallback]);
+});
+
+test("a removed explicit alert Agent falls back to the default and restarts the waiter", async (t) => {
+  const state = await fixture(t);
+  const removed = "fedcba9876543210";
+  const polls = [];
+  mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    inbox(init) {
+      const acting = new Headers(init.headers).get("Needwing-Agent");
+      polls.push(acting);
+      if (acting === removed) return json({ error: { code: "agent_removed" } }, 410);
+    },
+  });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => polls.includes(selected));
+  await state.command("agent " + removed, session);
+  await until(() => polls.includes(removed) && polls.at(-1) === selected);
+  const settings = await readJson(join(state.dir, "connection.json"));
+  assert.equal(settings.session, session);
+  assert.equal(settings.agents[session], undefined);
+  assert.equal(settings.defaultAgent.id, selected);
+  await until(() => latest?.agentFallbacks?.[session] === settings.agentFallbacks[session]);
+  assert.ok(latest.agentFallbacks[session]);
+  assert.equal(latest.issue, undefined);
+  await state.call("needwing_inbox", {}, session);
+  assert.equal(state.calls.at(-1).arguments.agent, selected);
+  await state.runtime.guiAction({ action: "disconnect", confirmed: true }, signal);
+  await until(() => latest?.auth === "signed_out");
+  assert.deepEqual(latest.agentFallbacks, {});
 });
 
 test("a default change without a generation change fences a browser read during chat resolution", async (t) => {

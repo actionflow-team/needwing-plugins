@@ -37,6 +37,7 @@ interface Settings {
   maskedAccount?: string;
   agents: Record<string, BoundAgent>;
   defaultAgent?: BoundAgent;
+  agentFallbacks?: Record<string, string>;
   agentChoiceRequired?: true;
   recoverFrom?: BellTarget;
 }
@@ -106,7 +107,7 @@ export class NeedwingRuntime {
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => boundAgent(this.settings, session),
       requiresAgentChoice: () => this.settings?.agentChoiceRequired === true,
-      onToolResult: (result, acting, name, args, connection) => this.onToolResult(result, acting, name, args, connection),
+      onToolResult: (result, acting, name, args, connection, session) => this.onToolResult(result, acting, name, args, connection, session),
     });
   }
 
@@ -259,6 +260,7 @@ export class NeedwingRuntime {
       origin: this.origin, version: pluginVersion, account: maskEmail(this.account?.email) ?? settings?.maskedAccount,
       alerts: alertsEnabled(settings), autoReply: settings?.bell === "on",
       agent: displayLabel(settings?.defaultAgent?.name),
+      agentFallbacks: settings?.agentFallbacks ?? {},
       needsAgent: state.auth === "connected" && this.alertsNeedAgent(),
       canChooseAgent: isAgentAccount(this.state) || this.issue === "agentRemoved",
       canReconnect: !!state.problem,
@@ -580,6 +582,7 @@ export class NeedwingRuntime {
 
   private async onToolResult(
     result: CallToolResult, acting: string | undefined, name: string, args: Record<string, unknown>, connection: string,
+    session?: string,
   ): Promise<void> {
     if (!result.isError && name === "needwing_inbox_ack") {
       await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
@@ -592,11 +595,39 @@ export class NeedwingRuntime {
       this.publishGui();
     }
     const code = object(object(result.structuredContent).error).code;
-    if (code === "agent_removed" && acting && bellAgent(this.settings, await this.grant()) === acting) {
+    if (code === "agent_removed" && acting) await this.recoverRemovedAgent(connection, acting, session);
+    if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
+  }
+
+  private async recoverRemovedAgent(connection: string, acting: string, session?: string): Promise<void> {
+    const grant = await this.grant();
+    if (grant?.state !== "signed-in" || connectionId(grant) !== connection) return;
+    let stillAlertAgent = false;
+    try {
+      await this.saveSettings(grant, (settings, active) => {
+        stillAlertAgent = bellAgent(settings, active) === acting;
+        if (!session || settings.agents[session]?.id !== acting) return undefined;
+        const { [session]: _removed, ...agents } = settings.agents;
+        const defaultAgent = settings.defaultAgent?.id === acting ? undefined : settings.defaultAgent;
+        const { [session]: _notice, ...agentFallbacks } = settings.agentFallbacks ?? {};
+        const next = {
+          ...settings, agents, defaultAgent,
+          agentFallbacks: defaultAgent ? { ...agentFallbacks, [session]: randomUUID() } : agentFallbacks,
+          ...(!defaultAgent ? { agentChoiceRequired: true as const } : {}),
+        };
+        stillAlertAgent = bellAgent(next, active) === acting;
+        return next;
+      });
+    } catch {
+      this.ctx.logger.warn("Could not update the removed Needwing Agent binding");
+      stillAlertAgent = this.settings?.connection === connection && bellAgent(this.settings, grant) === acting;
+    }
+    if (stillAlertAgent) {
       this.issue = "agentRemoved";
       await this.stopBackground();
     }
-    if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
+    this.tick();
+    this.publishGui();
   }
 
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
@@ -706,7 +737,9 @@ export class NeedwingRuntime {
   ): Promise<void> {
     await this.saveSettings(grant, (settings, active) => {
       if (!isAgentAccount(active.accountLevel)) throw new NeedwingError("busy");
-      return { ...settings, agents: { ...settings.agents, [session]: selected } };
+      const { [session]: _notice, ...agentFallbacks } = settings.agentFallbacks ?? {};
+      return { ...settings, ...(settings.agentFallbacks ? { agentFallbacks } : {}),
+        agents: { ...settings.agents, [session]: selected } };
     });
     if (this.issue === "agentRemoved") this.issue = undefined;
   }
@@ -1252,9 +1285,15 @@ export class NeedwingRuntime {
       },
       onReseed: async () => { await journal.reseed(mailbox); this.publishGui(); },
       onStopped: (reason) => {
-        this.issue = reason;
         background.abort.abort();
-        this.tick();
+        if (reason === "agentRemoved" && target.agent) {
+          // Let the waiter finish before recovery waits for its shutdown.
+          void this.recoverRemovedAgent(target.connection, target.agent, target.session)
+            .catch(() => this.ctx.logger.warn("Could not recover the Needwing inbox waiter"));
+        } else {
+          this.issue = reason;
+          this.tick();
+        }
       },
       onRefreshing: () => { this.state = "refreshing"; this.publishGui(); },
       onAuthState: () => this.tick(),

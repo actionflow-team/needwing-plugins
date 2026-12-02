@@ -54,7 +54,8 @@
         expired: 'This sign-in code expired.', denied: 'Sign-in was declined.', accountMismatch: 'Sign in with the same account you connected before.',
         cancelled: 'Sign-in was cancelled.', revokeFailed: 'Signed out here. To revoke this connection, open Needwing on the website.',
         expiresIn: 'Code expires in {n} min',
-        connectionIssue: 'Needwing is temporarily unavailable.', removed: 'This Agent was removed. Choose another under More settings.',
+        connectionIssue: 'Needwing is temporarily unavailable.', agentFallback: 'The Agent this chat used was removed, so it now uses your default Agent.',
+        removed: 'This Agent was removed. Choose another under More settings.',
         readQueued: 'The assistant is reading your messages.',
         readSaving: 'The assistant started reading. Retry to save the chat.', retrySave: 'Retry saving',
         readBusy: "The assistant is busy in this chat. Try again when it's done.",
@@ -94,7 +95,8 @@
         expired: '登录代码已过期。', denied: '登录请求已被拒绝。', accountMismatch: '请登录之前连接的同一个账号。',
         cancelled: '登录已取消。', revokeFailed: '此设备已退出。如需撤销该连接，请访问 Needwing 网站。',
         expiresIn: '代码将在 {n} 分钟后过期',
-        connectionIssue: 'Needwing 暂时不可用。', removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
+        connectionIssue: 'Needwing 暂时不可用。', agentFallback: '这个对话之前使用的 Agent 已被移除，现在使用你的默认 Agent。',
+        removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
         readQueued: '助手正在读取你的消息。',
         readSaving: '助手已开始读取。请重试保存对话。', retrySave: '重试保存',
         readBusy: '助手正在这个对话里忙，稍后再试。',
@@ -109,6 +111,7 @@
     function apply(ctx) {
       const subs = new Set();
       const pendingReads = new Map();
+      const shownFallbacks = new Set();
       let state = { auth: 'loading', rows: [], unread: 0, entryDismissed: browserDismissed(), online: false };
       const store = {
         get: () => state,
@@ -410,6 +413,22 @@
       function Panel({ sessionId }) {
         const s = useStore(); const t = useT();
         const chat = sessionId ?? s.chat;
+        const marker = s.agentFallbacks?.[chat];
+        const [dismissedFallback, dismissFallback] = useState();
+        const seenFallback = () => {
+          if (!marker || shownFallbacks.has(marker)) return true;
+          try { return sessionStorage.getItem('needwing.agent-fallback.' + marker) === '1'; }
+          catch { return false; }
+        };
+        const showFallback = marker && dismissedFallback !== marker && !seenFallback();
+        const rememberFallback = () => {
+          if (!marker) return;
+          shownFallbacks.add(marker);
+          try { sessionStorage.setItem('needwing.agent-fallback.' + marker, '1'); } catch { /* storage is optional */ }
+        };
+        useEffect(() => {
+          if (showFallback) return rememberFallback;
+        }, [marker]);
         const [readState, setReadState] = useState(() => pendingReads.get(chat));
         const read = async () => {
           let pending = pendingReads.get(chat);
@@ -461,6 +480,9 @@
               h('div', { className: 'nw-notice-stack' },
                 h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.canReconnect ? 'problem' : 'connectionIssue')),
                 s.canReconnect && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(chat) }, t('chipReconnect')))),
+          showFallback && h('div', { className: 'nw-notice', role: 'status' },
+            h('span', null, t('agentFallback')),
+            h(Btn, { variant: 'ghost', size: 'sm', onClick: () => { rememberFallback(); dismissFallback(marker); } }, t('dismiss'))),
           h('section', { className: 'nw-section', 'aria-labelledby': 'nw-new-h' },
             h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-new-h' }, t('newMessages')),
               s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
