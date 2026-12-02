@@ -177,7 +177,13 @@ export class NeedwingRuntime {
     this.guiListeners.add(listener);
     if (this.guiSnapshot) listener(this.guiSnapshot);
     this.publishGui();
-    return () => { this.guiListeners.delete(listener); };
+    return () => {
+      this.guiListeners.delete(listener);
+      if (!this.guiListeners.size) {
+        this.guiSnapshot = undefined;
+        this.guiUpdate++;
+      }
+    };
   }
 
   private publishGui(): void {
