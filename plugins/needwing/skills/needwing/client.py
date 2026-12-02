@@ -4494,6 +4494,9 @@ class Client:
                     found = self.lookup_message(target, pending, record)
                 except ClientError as exc:
                     raise self.lookup_failed(exc, "message", "消息") from None
+                adopted = self.resync_after_lookup(path, record, pending)
+                if found is None and adopted is not None:
+                    found = adopted
                 if found is not None:
                     pending.pop("inflight", None)
                     pending.pop("unknown_before", None)
@@ -4564,6 +4567,27 @@ class Client:
             # Only a message sent to a named conversation is the choice the ambiguity asked for; reading, closing or blocking is not.
             self.write_pointer(account, {"conversation_id": target})
         return output
+
+    def resync_after_lookup(self, path, record, pending):
+        """The lookup read ran without the state lock. What another command saved meanwhile is kept: its read progress (cursor, entries,
+        conversation) is taken over, a receipt it recorded for this very message is returned, and a different pending message refuses
+        (`state_conflict`, nothing sent). Returns that receipt or None."""
+        try:
+            fresh = read_private(path)
+        except (OSError, ValueError):
+            raise ClientError("state_conflict", "The saved conversation changed during the lookup; nothing was sent.") from None
+        saved = fresh.get("last_send") if isinstance(fresh, dict) else None
+        wanted = pending["body"]["client_message_id"]
+        if not isinstance(saved, dict) or saved.get("body", {}).get("client_message_id") != wanted:
+            raise ClientError("state_conflict", "The saved message changed during the lookup; nothing was sent.")
+        for key in ("cursor", "entries", "conversation"):
+            if key in fresh:
+                record[key] = fresh[key]
+        receipt = saved.get("receipt")
+        sent = fresh.get("last_sent_seq")
+        if isinstance(sent, int) and not isinstance(sent, bool) and sent > (record.get("last_sent_seq") if isinstance(record.get("last_sent_seq"), int) else 0):
+            record["last_sent_seq"] = sent
+        return receipt if message_receipt_usable(receipt) else None
 
     def lookup_message(self, conversation_id, pending, record):
         """Look an earlier attempt at a message up before it is repeated, by IDENTITY: Needwing shows a sender the client_message_id of
@@ -4652,6 +4676,9 @@ class Client:
             items = page.get("items")
             if not isinstance(items, list):
                 raise ClientError("invalid_response", "Expected an ordered conversation page; saved state was retained.")
+            # Both reads ran without the state lock: another command may have sent a message or read further meanwhile. Merge into the
+            # record as it is saved now, so a send's receipt and fence are never overwritten by this read's older copy.
+            record = self.record_of(path, read_private(path), target)[1]
             history = {entry["seq"]: entry for entry in record.get("entries", [])}
             for item in items:
                 if not isinstance(item, dict) or not isinstance(item.get("seq"), int) or item["seq"] <= since:
@@ -5120,6 +5147,11 @@ class Client:
         if "receipt" in record and agent_id is not None:
             session_id = self.identifier(record["receipt"]["session_id"], "session_id")
             self.authorized("GET", "/v4/research/" + session_id, expected_account=account)
+            if path is not None:
+                # The read ran without the state lock: stamp the record as it is on disk now, in the slot that holds this receipt.
+                path, live = self.live_task(path, record)
+                record.clear()
+                record.update(live)
         record["agent_id"] = self._research_agent = agent_id
         self._research_trial = agent_id is None
         record["submission_account_id"] = account
@@ -5370,6 +5402,7 @@ class Client:
         fingerprint = hashlib.sha256(json.dumps([session_id, fingerprint_text, marker], sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         path = self.tasks / (fingerprint + ".json")
         record = read_private(path) if path.exists() else None
+        replaced = record["body"]["client_submission_id"] if record is not None else None
         if record is not None and new_followup:
             if "receipt" not in record:
                 raise ClientError("submission_uncertain", "Resume the original follow-up before sending another identical one.")
@@ -5378,7 +5411,13 @@ class Client:
         if record is None:
             record = {"body": self.followup_body(session_id, text, selection, reset, answers),
                       "agent_id": base["agent_id"], "submission_account_id": base["submission_account_id"]}
-            write_private(path, record)  # durable before the first send so a retry replays exactly this submission
+            # The snapshot behind the body was read without the state lock: another command may have stored this same follow-up meanwhile,
+            # and its identity (and receipt) is never replaced.
+            stored = read_private(path) if path.exists() else None
+            if stored is not None and stored.get("body", {}).get("client_submission_id") != (replaced if new_followup else None):
+                record = stored
+            else:
+                write_private(path, record)  # durable before the first send so a retry replays exactly this submission
         record.setdefault("agent_id", base["agent_id"])
         record.setdefault("submission_account_id", base["submission_account_id"])
         self.pin_research_agent(record)
@@ -5437,6 +5476,17 @@ class Client:
         """Re-read the session after a definitive 409, then explain the block or
         refresh expected_state_version and resend the same submission identity once."""
         snapshot = self.authorized("GET", "/v4/research/" + session_id)
+        # The read ran without the state lock: another command may have sent this same follow-up meanwhile. Work from what is saved now.
+        try:
+            saved = read_private(path)
+        except (OSError, ValueError):
+            raise ClientError("state_conflict", "The saved follow-up changed during the wait; nothing was sent.") from None
+        if saved.get("body", {}).get("client_submission_id") != record["body"]["client_submission_id"]:
+            raise ClientError("state_conflict", "The saved follow-up changed during the wait; nothing was sent.")
+        if "receipt" in saved:
+            write_private(self.last_path, {"record": path.name})
+            return self.collect(path, saved, wait_seconds)
+        record = saved
         if snapshot.get("active_run_id") is not None:
             raise ClientError("run_active",
                               "Another run started in this session while the follow-up was being sent, so it was not submitted.",
@@ -5530,12 +5580,33 @@ class Client:
                     cli("followup --request …") + "."]
         return [narrower]
 
+    def live_task(self, path, record):
+        """The saved record a task read may write to once an UNLOCKED read (`releases_for_read`) is back and the state lock is held again.
+
+        Another command may have run the same request with `--new-task` meanwhile: it archives this record under its submission id and puts
+        a newer task's draft or receipt in the index slot. A record held in memory across the read is written back only after this check, and
+        only to the slot that still holds this task's receipt: the index, or else the archive, never the newer task's index. A task whose
+        record cannot be found with its receipt is refused (`state_conflict`) and nothing is written. Returns (path, record read now)."""
+        receipt = record["receipt"]
+        try:
+            current = read_private(path)
+            if current.get("receipt") != receipt:
+                # A deliberate new task may replace the index while the read waits.
+                path = self.tasks / (record["body"]["client_submission_id"] + ".json")
+                current = read_private(path)
+        except (OSError, ValueError):
+            raise ClientError("state_conflict", "The saved research changed during the wait.") from None
+        if current.get("receipt") != receipt:
+            raise ClientError("state_conflict", "The saved research changed during the wait.")
+        return path, current
+
     def collect(self, path, record, wait_seconds, with_events=True, with_evidence=True):
         """Read a task's latest run. One session read answers it: the session carries the latest run, so the run's own read is
         made only when the session does not name one. The event page and the evidence items are opt-in on `status`."""
         receipt = record["receipt"]
         self.validate_receipt(receipt)
         self.pin_research_agent(record, path)
+        path, record = self.live_task(path, record)  # the pin may have read the service unlocked
         session_path = "/v4/research/" + receipt["session_id"]
         run_path = session_path + "/runs/" + receipt["run_id"]
         deadline = time.monotonic() + max(0, min(wait_seconds, 300))
@@ -5545,6 +5616,7 @@ class Client:
             run = latest
         else:
             run = self.authorized("GET", run_path)
+        path, record = self.live_task(path, record)
         polled = False
         while True:
             latest = session.get("latest_run")
@@ -5568,19 +5640,16 @@ class Client:
             if session.get("state_version") == version and time.monotonic() - started < 0.25:
                 with self.allow_other_commands():
                     time.sleep(min(0.25, max(0, deadline - time.monotonic())))
-            current = read_private(path)
-            if current.get("receipt") != receipt:
-                # A deliberate new task may replace the index while the read waits.
-                path = self.tasks / (record["body"]["client_submission_id"] + ".json")
-                current = read_private(path)
-                if current.get("receipt") != receipt:
-                    raise ClientError("state_conflict", "The saved research changed during the wait.")
-            record = current
+            path, record = self.live_task(path, record)
         record["run"] = run
         write_private(path, record)
         record["state_version"] = session.get("state_version")
         if with_events:
             events = self.authorized("GET", session_path + "/events?" + parse.urlencode({"after": record.get("event_cursor", 0), "limit": 25}))
+            path, current = self.live_task(path, record)
+            current["run"] = run
+            current["state_version"] = record["state_version"]
+            record = current
             record["event_cursor"] = events.get("next_after", record.get("event_cursor", 0))
             record["events"] = events
         write_private(path, record)
