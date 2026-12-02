@@ -58,7 +58,7 @@ async function fixture(t, locale = "en") {
   return {
     ctx, runtime, credentials, tools, work, dir, calls, logs,
     command: (input, id = session) => runtime.command(input, id, work, signal),
-    model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed),
+    model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed, { session: { id } }),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
     mock(handle, respondToMcp, publishedTools = toolNames) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -701,6 +701,39 @@ test("missing browser Connection or Fetch routes leave the chat plugin operation
   }
 });
 
+test("model bell requests wait for a host choice and a refusal never writes settings", async (t) => {
+  const state = await fixture(t);
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  mockModelSignIn(state, { agents: [{ id: selected, name: "Default", is_default: true }] });
+  await state.model("sign_in");
+  const original = await until(settings);
+  assert.match(await state.model("bell_on"), /Use the Needwing panel/);
+  assert.deepEqual(await settings(), original);
+  let request, respond;
+  state.ctx.get = (key) => key === "userQuestions" ? {
+    ask(input) { request = input; return new Promise((resolve) => { respond = resolve; }); },
+  } : undefined;
+  const pending = state.model("bell_on");
+  await until(() => request);
+  assert.equal(request.agent.session.id, session);
+  const [question] = request.questions;
+  assert.equal(question.question, "Turn on automatic replies? The assistant will answer new Needwing messages in this chat (at most 6 an hour).");
+  assert.deepEqual(question.options.map(({ label }) => label), ["Turn on", "Not now"]);
+  assert.deepEqual(await settings(), original);
+  respond({ answers: [{ id: question.id, selected: ["Not now"] }] });
+  assert.match(await pending, /stayed the same/);
+  assert.deepEqual(await settings(), original);
+  await state.command("bell on");
+  const enabled = await settings();
+  request = undefined;
+  const off = state.model("bell_off", "other-chat");
+  await until(() => request);
+  assert.deepEqual(await settings(), enabled);
+  respond({ answers: [{ id: request.questions[0].id, selected: ["Turn off"] }] });
+  assert.match(await off, /alerts are off/);
+  assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
+});
+
 function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl } = {}) {
   const messages = [];
   const sources = [];
@@ -786,7 +819,7 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   await act("autoReply", { session, value: true });
   assert.equal((await settings()).bell, "on");
   assert.equal((await settings()).alerts, false);
-  await state.model("bell_off");
+  await state.command("bell off");
   assert.equal((await settings()).bell, "off");
   await state.command("bell on");
   assert.equal((await settings()).alerts, true);
@@ -971,6 +1004,11 @@ for (const [label, agents, expected] of [
     assert.match(current, /p\*\*\*@e\*\*\*\.test/);
     assert.doesNotMatch(current, /private@example/);
     assert.match(await state.model("status", "other-chat"), /alerts appear in the browser without starting a reply/);
+    state.ctx.get = (key) => key === "userQuestions" ? {
+      async ask({ questions: [question] }) {
+        return { answers: [{ id: question.id, selected: [question.options[0].label] }] };
+      },
+    } : undefined;
     assert.match(await state.model("bell_off", "other-chat"), /alerts are off/);
     assert.equal((await readJson(settingsPath)).session, session);
     assert.match(await state.model("status"), /alerts are off/);

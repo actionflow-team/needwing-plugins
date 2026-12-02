@@ -1,3 +1,4 @@
+import type { Agent } from "@deepseek-ai/dsh-agent";
 import { randomUUID } from "node:crypto";
 import { realpath, rm } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -147,7 +148,7 @@ export class NeedwingRuntime {
     return this.runCommand(signal, (active) => this.dispatch(input, session, cwd, active));
   }
 
-  async modelAction(action: ConnectAction, session: string | undefined, cwd: string | undefined, signal: AbortSignal, renewed = false): Promise<string> {
+  async modelAction(action: ConnectAction, session: string | undefined, cwd: string | undefined, signal: AbortSignal, renewed = false, agent?: Agent): Promise<string> {
     try {
       if (action === "status") {
         await this.ready;
@@ -159,18 +160,56 @@ export class NeedwingRuntime {
         return this.statusText(session, true);
       }
       if (!session) throw new NeedwingError("sessionMissing");
+      if (action === "bell_on" || action === "bell_off") {
+        return await this.confirmModelBell(action === "bell_on", session, cwd, signal, agent);
+      }
       return await this.runCommand(signal, async (active) => {
         switch (action) {
           case "sign_in": return this.signInFromChat(session, cwd, active, renewed);
           case "cancel": return this.cancelSignInFromChat(session);
-          case "bell_on": return this.setBell(true, session, cwd, await this.grant());
-          case "bell_off": return this.setBell(false, session, cwd, await this.grant());
           default: return this.copy("help");
         }
       });
     } catch (error) {
       return this.copy(error instanceof NeedwingError ? error.copyKey : "unavailable");
     }
+  }
+
+  private async confirmModelBell(
+    enabled: boolean, session: string, cwd: string | undefined, signal: AbortSignal, agent?: Agent,
+  ): Promise<string> {
+    const service = this.ctx.get("userQuestions") as {
+      ask(request: {
+        agent: Agent; signal: AbortSignal;
+        questions: { id: string; question: string; options: { label: string }[] }[];
+      }): Promise<{ answers: { id: string; selected: string[]; custom?: string }[] }>;
+    } | undefined;
+    if (!agent || typeof service?.ask !== "function") return this.copy("bellManual");
+    const active = AbortSignal.any([signal, this.abort.signal]);
+    await this.ready;
+    const grant = await this.grant();
+    if (grant?.state !== "signed-in") throw new NeedwingError("reconnectNeeded");
+    if (enabled) {
+      await this.safeSession(cwd);
+      const settings = await readJson<Settings>(this.settingsPath);
+      if (settings?.connection === connectionId(grant) && settings.session && settings.session !== session) {
+        return this.copy("sessionMismatch");
+      }
+    }
+    const id = "needwing-bell";
+    const accept = this.copy(enabled ? "bellConfirmOn" : "bellConfirmOff");
+    const result = await service.ask({
+      agent, signal: active,
+      questions: [{
+        id, question: this.copy(enabled ? "bellQuestionOn" : "bellQuestionOff"),
+        options: [{ label: accept }, { label: this.copy("bellConfirmLater") }],
+      }],
+    }).catch(() => undefined);
+    if (!result) return this.copy("bellManual");
+    const [answer] = result.answers;
+    if (result.answers.length !== 1 || answer?.id !== id || answer.custom
+      || answer.selected.length !== 1 || answer.selected[0] !== accept) return this.copy("bellUnchanged");
+    return this.runCommand(active, () => this.setBell(enabled, session, cwd, grant));
   }
 
   subscribeGui(listener: (snapshot: string | undefined) => void): () => void {

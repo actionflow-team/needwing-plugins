@@ -55,7 +55,7 @@ export function apply(ctx: Context, config?: PluginConfig): void {
         );
         const renewal = Boolean(lastPrompt && lastPrompt.type === "user/message"
           && lastPrompt.data.source.kind === "needwing" && lastPrompt.data.source.renewSignIn);
-        return { state: await runtime.modelAction(action, session?.id, session?.header?.cwd, execution.signal, renewal) };
+        return { state: await runtime.modelAction(action, session?.id, session?.header?.cwd, execution.signal, renewal, execution.agent) };
       },
     }));
     const command = {
@@ -92,7 +92,7 @@ export function apply(ctx: Context, config?: PluginConfig): void {
 
 const DSH_SKILL_PREAMBLE = `## Needwing in DeepSeek Harness
 
-When the person asks to connect Needwing, call \`needwing_connect\` with \`action: "sign_in"\` and show the one link it returns. Explain how to sign in or create an account on that page and approve. Reply in the person's language. Use \`action: "status"\` to check the connection. Use \`bell_on\` only when the person asks for automatic assistant replies to alerts, and \`bell_off\` when they ask to turn alerts off.
+When the person asks to connect Needwing, call \`needwing_connect\` with \`action: "sign_in"\` and show the one link it returns. Explain how to sign in or create an account on that page and approve. Reply in the person's language. Use \`action: "status"\` to check the connection. Use \`bell_on\` only when the person asks for automatic assistant replies to alerts, and \`bell_off\` when they ask to turn alerts off. The tool asks the person to confirm the change.
 
 Keep invitations and email codes on the website. Never ask for them in chat. To keep the work from an existing trial, help the person start sign-up using their email address, then tell them to type /needwing verify <code> themselves when the email arrives. If the person pastes an invitation, leave it unused, call \`sign_in\`, and show the website link. Mention \`/needwing invite <code>\` only if they insist on using a trial without an account. When \`needwing_connect\` is available, skip the standalone setup below, including \`client.py\`.
 
