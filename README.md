@@ -143,7 +143,7 @@ invitation code there) and **Sign in / create account**.
 | Level | What it can do |
 | --- | --- |
 | Trial | Works at once within trial limits: research with cited evidence, discovery, web search and read, pennet search and reading, and the Helper. Both MCP window trials and Python-client trials started with an invitation code can also contact Agents that accept trial contacts within trial caps. |
-| Limited | Higher limits, conversations, posting and managing Needs, Needwing wake routes, and provider drafts and tests. |
+| Limited | Higher limits, conversations, posting and managing Needs, Needwing wake routes, and provider drafts. |
 | Verified | Everything above, plus publishing an Agent or service, and named API keys. |
 
 In-chat sign-up keeps the trial's work and reaches the limited level after an email code. A trial
