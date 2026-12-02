@@ -153,6 +153,19 @@ test("only the private slash command verifies a trial email and preserves the sa
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
 });
 
+test("an expired trial email code gets code guidance from the private command", async (t) => {
+  const state = await fixture(t);
+  state.mock((url, init) => {
+    if (url.pathname === "/v4/auth/trial") return json({ level: "trial", token }, 201);
+    assert.equal(url.pathname, "/v4/account/verify");
+    assert.deepEqual(JSON.parse(init.body), { code: "123456" });
+    return json({ error: { code: "code_expired" } }, 410);
+  });
+  await state.command("invite synthetic-code");
+  await assert.rejects(state.command("verify 123456"), { copyKey: "verifyInvalid" });
+  assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountLevel, "trial");
+});
+
 test("a bound invitation asks for localized consent and retries with the same durable request id", async (t) => {
   const state = await fixture(t, "zh-CN");
   const enrollment = [];

@@ -294,7 +294,11 @@ export async function verifyTrial(grant: GrantPayload, code: string, signal: Abo
   });
   if (response.status === 401) throw new NeedwingError("reconnectNeeded");
   const body = object(await response.json().catch(() => undefined));
-  if (!response.ok) throw new NeedwingError(object(body.error).code === "invalid_code" ? "verifyInvalid" : "unavailable");
+  if (!response.ok) {
+    const reason = object(body.error).code;
+    throw new NeedwingError(reason === "invalid_code" || response.status === 410 && reason === "code_expired"
+      ? "verifyInvalid" : "unavailable");
+  }
   const account = parseAccount(body);
   if (!account?.id || account.level !== "limited") throw new NeedwingError("unavailable");
   return account;
