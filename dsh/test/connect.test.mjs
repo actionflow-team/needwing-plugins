@@ -736,7 +736,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox } = {}) {
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -782,7 +782,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
       });
     }
     throw Error("Unknown test route");
-  });
+  }, respondToMcp);
   return { agent, messages, sources, requests, resolved, flushes: () => flushes };
 }
 
@@ -936,6 +936,47 @@ test("a removed explicit alert Agent falls back to the default and restarts the 
   await state.runtime.guiAction({ action: "disconnect", confirmed: true }, signal);
   await until(() => latest?.auth === "signed_out");
   assert.deepEqual(latest.agentFallbacks, {});
+});
+
+test("another chat reporting a removed Agent clears all its bindings and restarts the alert waiter", async (t) => {
+  const state = await fixture(t);
+  const removed = "fedcba9876543210";
+  const other = "other-chat";
+  const polls = [];
+  mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    inbox(init) { polls.push(new Headers(init.headers).get("Needwing-Agent")); },
+    respondToMcp(rpc) {
+      if (rpc.params.arguments.agent !== removed) return;
+      return json({ jsonrpc: "2.0", id: rpc.id, result: {
+        isError: true, content: [{ type: "text", text: "Agent removed" }],
+        structuredContent: { error: { code: "agent_removed" } },
+      } });
+    },
+  });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => polls.includes(selected));
+  await state.command("agent " + removed, session);
+  await state.command("agent " + removed, other);
+  await until(() => polls.at(-1) === removed);
+
+  await assert.rejects(state.call("needwing_inbox", {}, other), /Agent was removed/);
+  const settings = await readJson(join(state.dir, "connection.json"));
+  assert.equal(settings.session, session);
+  assert.deepEqual(settings.agents, {});
+  assert.equal(settings.defaultAgent.id, selected);
+  assert.ok(settings.agentFallbacks[session]);
+  assert.ok(settings.agentFallbacks[other]);
+  assert.notEqual(settings.agentFallbacks[session], settings.agentFallbacks[other]);
+  await until(() => polls.at(-1) === selected && latest?.agentFallbacks?.[other]);
+  assert.deepEqual(latest.agentFallbacks, settings.agentFallbacks);
+  assert.equal(latest.issue, undefined);
+  await state.call("needwing_inbox", {}, session);
+  await state.call("needwing_inbox", {}, other);
+  assert.deepEqual(state.calls.slice(-2).map(({ arguments: args }) => args.agent), [selected, selected]);
 });
 
 test("a default change without a generation change fences a browser read during chat resolution", async (t) => {
