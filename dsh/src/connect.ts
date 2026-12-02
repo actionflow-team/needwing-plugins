@@ -83,12 +83,12 @@ export async function reuseOrStartSignIn(
 export async function retirePending(
   credentials: CredentialProvider,
   origin: string,
-  matches: (pending: Pending) => boolean,
+  matches: (pending: Pending) => boolean | Promise<boolean>,
 ): Promise<boolean> {
   let retired = false;
   await credentials.modifyRecord(PENDING_KEY, async (record) => {
     const active = asPending(record, origin);
-    if (!active || !matches(active)) return;
+    if (!active || !await matches(active)) return;
     retired = true;
     // A conditional write avoids deleting a newer request from another host.
     return { kind: "grant", payload: {} };
@@ -210,11 +210,12 @@ export function activateLink(origin: string, userCode: string, complete?: unknow
 }
 
 /** Save redeemed tokens before doing any other network or state work. */
-export async function redeemDevice(credentials: CredentialProvider, pending: Pending, signal: AbortSignal) {
+export async function redeemDevice(credentials: CredentialProvider, pending: Pending, signal: AbortSignal, owns?: () => Promise<boolean>) {
   let outcome: Awaited<ReturnType<typeof pollDeviceOnce>> | undefined;
   const record = await credentials.modifyRecord(PENDING_KEY, async (value) => {
     const current = asPending(value, pending.origin);
-    if (!current || current.id !== pending.id || current.operation.kind !== "device" || current.approved || signal.aborted) return;
+    if (!current || current.id !== pending.id || current.operation.kind !== "device" || current.approved
+      || signal.aborted || owns && !await owns()) return;
     outcome = await pollDeviceOnce(pending.origin, current.operation, signal);
     if (outcome.kind === "approved") {
       return pendingRecord({ ...current, approved: { ...outcome.grant, enrollmentId: pending.id } });

@@ -619,6 +619,28 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   return { agent, messages, sources, requests, resolved, flushes: () => flushes };
 }
 
+test("a running second host takes over the same pending sign-in when the first stops", async (t) => {
+  const state = await fixture(t);
+  const survivor = new NeedwingRuntime(state.ctx, origin, "en");
+  const { agent, messages, requests } = mockModelSignIn(state, { outcome: "denied" });
+  agent.status = "idle";
+  survivor.start();
+  const signal = new AbortController().signal;
+  try {
+    assert.match(await survivor.modelAction("status", session, state.work, signal), /signed out/);
+    await state.model("sign_in");
+    await until(() => readJson(join(state.dir, "sign-in-lease.json")));
+    await state.runtime.stop();
+    await until(async () => messages.length === 1 && !await readJson(join(state.dir, "sign-in.json")), 7000);
+    assert.match(messages[0], /declined/);
+    assert.equal(requests.challenges, 1);
+    assert.equal(requests.polls, 1);
+    assert.equal(await readPending(state.credentials, origin), undefined);
+  } finally {
+    await survivor.stop();
+  }
+});
+
 test("uses the complete approval link when it contains only the expected code", () => {
   const complete = origin + "/activate?code=%42CDF-GHJK";
   assert.equal(activateLink(origin, code, complete), complete);

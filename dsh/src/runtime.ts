@@ -8,7 +8,7 @@ import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { BellJournal, clearInbox, enqueueFollowup, type BellTarget } from "./bell.js";
 import {
-  accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
+  PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
@@ -55,6 +55,7 @@ export class NeedwingRuntime {
   private readonly dir = resolve(pluginStateDir());
   private readonly abort = new AbortController();
   private readonly lease: WaiterLease;
+  private readonly challengeLease: WaiterLease;
   private readonly bridge: McpBridge;
   private readonly settingsPath = join(this.dir, "connection.json");
   private readonly followupPath = join(this.dir, "sign-in.json");
@@ -78,6 +79,10 @@ export class NeedwingRuntime {
   constructor(private readonly ctx: Context, private readonly origin: string, private readonly locale: Locale) {
     this.copy = copyFor(locale);
     this.lease = new WaiterLease(ctx.credentials, this.dir);
+    this.challengeLease = new WaiterLease(ctx.credentials, this.dir, {
+      name: "sign-in", key: PENDING_KEY,
+      matches: (record, id) => record?.kind === "grant" && object(record.payload).id === id && object(record.payload).origin === origin,
+    });
     this.bridge = new McpBridge(ctx, {
       dir: this.dir,
       copy: this.copy,
@@ -226,6 +231,7 @@ export class NeedwingRuntime {
       this.challengeAbort = undefined;
       this.pending = pending;
     }
+    if (this.pending && this.pending.operation.kind !== "trial" && !this.challengeAbort) this.watchChallenge(this.pending);
     const connection = grant ? connectionId(grant) : undefined;
     if (!grant || this.settings?.connection !== connection) {
       this.account = undefined;
@@ -650,7 +656,13 @@ export class NeedwingRuntime {
     const controller = new AbortController();
     this.challengeAbort = controller;
     const signal = AbortSignal.any([controller.signal, this.abort.signal]);
-    this.challengeTask = this.ctx.agents.withoutInitiator(() => this.pollChallenge(pending, signal)
+    const previous = this.challengeTask;
+    this.challengeTask = this.ctx.agents.withoutInitiator(() => (async () => {
+      await previous;
+      if (signal.aborted || !await this.challengeLease.claim(pending.id)) return;
+      try { await this.pollChallenge(pending, signal); }
+      finally { await this.challengeLease.release(); }
+    })()
       .catch(() => {
         if (!signal.aborted) {
           this.notice = "unavailable";
@@ -668,7 +680,13 @@ export class NeedwingRuntime {
     let interval = operation.intervalSeconds;
     // Keep a resumed poll inside the server interval as well.
     while (!signal.aborted && Date.now() < operation.expiresAt) {
-      await pause(Math.min(interval * 1000, Math.max(0, operation.expiresAt - Date.now())), signal);
+      let remaining = Math.min(interval * 1000, Math.max(0, operation.expiresAt - Date.now()));
+      while (remaining > 0 && !signal.aborted) {
+        const delay = Math.min(15_000, remaining);
+        await pause(delay, signal);
+        if (signal.aborted || !await this.challengeLease.claim(pending.id)) return;
+        remaining -= delay;
+      }
       if (signal.aborted || Date.now() >= operation.expiresAt) break;
       if (operation.kind === "move") {
         const grant = await this.grant();
@@ -677,32 +695,32 @@ export class NeedwingRuntime {
         if (!account || account.level === "trial" || signal.aborted) continue;
         const current = await this.confirmAccount(grant);
         if (!current || current.movePendingUntil || signal.aborted) continue;
-        await this.finishChallenge(pending.id);
+        await this.finishChallenge(pending.id, true);
         return;
       }
-      const outcome = await redeemDevice(this.ctx.credentials, pending, signal).catch(() => undefined);
+      const outcome = await redeemDevice(this.ctx.credentials, pending, signal, () => this.challengeLease.owns(pending.id)).catch(() => undefined);
       if (!outcome || signal.aborted) continue;
       if (outcome.kind === "cancelled") return;
       if (outcome.kind === "approved" && await this.installDevice(pending, outcome.grant, signal)) return;
       if (outcome.kind === "denied" || outcome.kind === "expired") {
         this.notice = outcome.kind;
         await this.saveFailedSignIn(pending, outcome.kind);
-        await this.finishChallenge(pending.id);
+        await this.finishChallenge(pending.id, true);
         return;
       }
       if (outcome.kind === "slow-down" || outcome.kind === "pending") interval = outcome.intervalSeconds;
     }
-    if (!signal.aborted) {
+    if (!signal.aborted && await this.challengeLease.owns(pending.id)) {
       const expired = await readPending(this.ctx.credentials, this.origin);
       if (expired?.id === pending.id && expired.approved) await revokeGrant(expired.approved, signal).catch(() => undefined);
       this.notice = "expired";
       await this.saveFailedSignIn(pending, "expired");
-      await this.finishChallenge(pending.id);
+      await this.finishChallenge(pending.id, true);
     }
   }
 
   private async installDevice(pending: Pending, grant: GrantPayload, signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted) return false;
+    if (signal.aborted || !await this.challengeLease.owns(pending.id)) return false;
     // A legacy pending replacement may have been written without an identity.
     // Only a challenge explicitly started as a switch can omit the check.
     const needsMatch = !!pending.previous && pending.switchAccount !== true;
@@ -711,7 +729,7 @@ export class NeedwingRuntime {
     if (needsMatch && (!pending.expectedAccount || account?.id && account.id !== pending.expectedAccount)) {
       await revokeGrant(grant, signal).catch(() => undefined);
       this.notice = pending.expectedAccount ? "accountMismatch" : "accountUnknown";
-      await this.finishChallenge(pending.id);
+      await this.finishChallenge(pending.id, true);
       return true;
     }
     if (!account?.id) return false;
@@ -732,14 +750,15 @@ export class NeedwingRuntime {
       }
     }
     if (signal.aborted) return false;
-    await this.installGrant(ready, pending.session, pending.previous, account, pending.fromChat ? { agent } : undefined);
+    await this.installGrant(ready, pending.session, pending.previous, account, pending.fromChat ? { agent } : undefined, pending.id);
     return true;
   }
 
   private async saveFailedSignIn(pending: Pending, outcome: "denied" | "expired"): Promise<void> {
     if (!pending.fromChat) return;
     await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
-      if (!asGrant(record) && (await readPending(this.ctx.credentials, this.origin))?.id === pending.id) {
+      if (!asGrant(record) && await this.challengeLease.owns(pending.id)
+        && (await readPending(this.ctx.credentials, this.origin))?.id === pending.id) {
         await writeJson(this.followupPath, {
           attempt: pending.id, session: pending.session,
           outcome: outcome === "expired" && pending.renewed ? "expiredAgain" : outcome,
@@ -804,8 +823,9 @@ export class NeedwingRuntime {
     });
   }
 
-  private async finishChallenge(id?: string): Promise<void> {
-    if (id) await retirePending(this.ctx.credentials, this.origin, (current) => current.id === id);
+  private async finishChallenge(id?: string, ownsLease = false): Promise<void> {
+    if (id) await retirePending(this.ctx.credentials, this.origin, (current) =>
+      current.id === id && (!ownsLease || this.challengeLease.owns(id)));
     if (!id || this.pending?.id === id) {
       this.pending = undefined;
       this.challengeAbort = undefined;
@@ -823,7 +843,7 @@ export class NeedwingRuntime {
   }
 
   private async installGrant(
-    grant: GrantPayload, session: string, previous: string | undefined, account?: Account, chat?: { agent?: BoundAgent },
+    grant: GrantPayload, session: string, previous: string | undefined, account?: Account, chat?: { agent?: BoundAgent }, attempt?: string,
   ): Promise<void> {
     await this.stopBackground();
     await this.bridge.close();
@@ -834,6 +854,7 @@ export class NeedwingRuntime {
     const record = await this.ctx.credentials.modifyRecord(GRANT_KEY, async (value) => {
       const raw = asGrant(value);
       if ((raw ? connectionId(raw) : undefined) !== previous || liveDisconnect(raw?.disconnecting)) return;
+      if (attempt && !await this.challengeLease.owns(attempt)) return;
       if (grant.enrollmentId && (await readPending(this.ctx.credentials, this.origin))?.id !== grant.enrollmentId) return;
       prior = raw;
       if (previous) await clearInbox(this.dir, previous, true);
@@ -861,7 +882,7 @@ export class NeedwingRuntime {
     this.notice = undefined;
     this.account = account;
     this.state = grant.accountPending ? "devicePending" : grant.accountLevel;
-    await this.finishChallenge(grant.enrollmentId);
+    await this.finishChallenge(grant.enrollmentId, !!attempt);
     if (grant.accountPending) await this.confirmAccount(grant);
     if (prior) void revokeGrant(prior, this.abort.signal).catch(() => undefined);
     this.tick();

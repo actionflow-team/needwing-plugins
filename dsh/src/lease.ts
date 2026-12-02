@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { CredentialProvider } from "@deepseek-ai/dsh-credentials";
+import type { CredentialKey, CredentialProvider, CredentialRecord } from "@deepseek-ai/dsh-credentials";
 import { asGrant, connectionId, GRANT_KEY } from "./grant.js";
 import { readJson, writeJson } from "./state.js";
 
@@ -15,6 +15,11 @@ interface Owner {
 }
 
 const LEASE_MS = 45_000;
+interface LeaseRecord {
+  name: string;
+  key: CredentialKey;
+  matches(record: CredentialRecord | undefined, connection: string): boolean;
+}
 
 /** The credential provider's cross-process lock also serializes lease claims. */
 export class WaiterLease {
@@ -23,16 +28,22 @@ export class WaiterLease {
   private readonly path: string;
   private until = 0;
 
-  constructor(private readonly credentials: CredentialProvider, dir: string) {
-    this.path = join(dir, "waiter-lease.json");
+  constructor(private readonly credentials: CredentialProvider, dir: string, private readonly record: LeaseRecord = {
+    name: "waiter",
+    key: GRANT_KEY,
+    matches(record, connection) {
+      const grant = asGrant(record);
+      return grant?.state === "signed-in" && connectionId(grant) === connection;
+    },
+  }) {
+    this.path = join(dir, `${record.name}-lease.json`);
   }
 
   async claim(connection: string): Promise<boolean> {
     if (this.until - Date.now() > LEASE_MS / 2 && await this.owns(connection)) return true;
     let owned = false;
-    await this.credentials.modifyRecord(GRANT_KEY, async (record) => {
-      const grant = asGrant(record);
-      if (!grant || connectionId(grant) !== connection || grant.state !== "signed-in") return;
+    await this.credentials.modifyRecord(this.record.key, async (record) => {
+      if (!this.record.matches(record, connection)) return;
       const prior = await readJson<Owner>(this.path);
       if (prior && prior.id !== this.id && prior.connection === connection && this.active(prior)) return;
       const until = Date.now() + LEASE_MS;
@@ -53,7 +64,7 @@ export class WaiterLease {
   async release(): Promise<void> {
     if (!this.until) return;
     this.until = 0;
-    await this.credentials.modifyRecord(GRANT_KEY, async () => {
+    await this.credentials.modifyRecord(this.record.key, async () => {
       const prior = await readJson<Owner>(this.path);
       if (prior?.id === this.id) await rm(this.path, { force: true });
       return undefined;
