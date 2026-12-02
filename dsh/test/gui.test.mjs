@@ -337,6 +337,9 @@ function findElement(node, matches) {
   return node.children.flat().map((child) => findElement(child, matches)).find(Boolean);
 }
 
+const findRead = (tree) => findElement(tree, (node) =>
+  node.props?.onClick && node.children.includes("Have the assistant read them"));
+
 test("the shipped panel remounted before a busy response can retry with the same ID", async () => {
   let release;
   const requests = [];
@@ -349,7 +352,6 @@ test("the shipped panel remounted before a busy response can retry with the same
   });
   client.publish({ auth: "connected", unread: 1 });
   const mountPanel = () => client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
-  const findRead = (tree) => findElement(tree, (node) => node.props?.onClick && node.children.includes("Have the assistant read them"));
   const first = mountPanel();
   const request = findRead(first.tree).props.onClick();
   assert.equal(findRead(first.tree).props.disabled, true);
@@ -367,6 +369,58 @@ test("the shipped panel remounted before a busy response can retry with the same
   assert.equal(requests[0].requestId, requests[1].requestId);
   assert.match(JSON.stringify(reopened.tree), /The assistant is reading your messages/);
   reopened.unmount();
+});
+
+test("a delayed read success leaves a newer inbox available after the panel reopens", async () => {
+  let release;
+  const requests = [];
+  const client = await shippedClient({
+    fetch(_url, { body }) {
+      requests.push(JSON.parse(body));
+      return requests.length === 1 ? new Promise((resolve) => { release = resolve; })
+        : Promise.resolve(Response.json({ result: "readQueued" }));
+    },
+  });
+  const snapshot = (key) => ({ auth: "connected", unread: key ? 1 : 0, rows: key ? [{ key, kind: "message" }] : [] });
+  client.publish(snapshot("A"));
+  const mountPanel = () => client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+  const first = mountPanel();
+  const request = findRead(first.tree).props.onClick();
+  first.unmount();
+  client.publish(snapshot());
+  client.publish(snapshot("B"));
+  release(Response.json({ result: "readQueued" }));
+  await request;
+
+  const reopened = mountPanel();
+  const readNew = findRead(reopened.tree);
+  assert.ok(!readNew.props.disabled, "the older success must not disable Read for B");
+  await readNew.props.onClick();
+  assert.equal(requests.length, 2);
+  assert.notEqual(requests[0].requestId, requests[1].requestId);
+  client.publish(snapshot("B"));
+  assert.equal(findRead(reopened.tree).props.disabled, true, "the success for B still applies to its snapshot");
+  reopened.unmount();
+});
+
+test("the shipped panel keeps an uncertain read's request ID on retry", async () => {
+  const requests = [];
+  const client = await shippedClient({
+    fetch(_url, { body }) {
+      requests.push(JSON.parse(body));
+      return Promise.resolve(Response.json({ result: "readUncertain" }));
+    },
+  });
+  client.publish({ auth: "connected", unread: 1 });
+  const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+  await findRead(panel.tree).props.onClick();
+  assert.match(JSON.stringify(panel.tree), /Not sure the request went through/);
+  const retry = findRead(panel.tree);
+  assert.ok(!retry.props.disabled);
+  await retry.props.onClick();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].requestId, requests[1].requestId);
+  panel.unmount();
 });
 
 test("the shipped sign-in dialog rounds the server deadline up in both languages", async () => {

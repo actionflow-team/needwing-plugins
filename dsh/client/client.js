@@ -111,7 +111,7 @@
     function apply(ctx) {
       const subs = new Set();
       const shownFallbacks = new Set();
-      let state = { auth: 'loading', rows: [], unread: 0, reads: new Map(), entryDismissed: browserDismissed(), online: false };
+      let state = { auth: 'loading', rows: [], unread: 0, inboxRevision: 0, reads: new Map(), entryDismissed: browserDismissed(), online: false };
       const store = {
         get: () => state,
         set(patch) { state = { ...state, ...patch }; subs.forEach(fn => fn()); },
@@ -119,15 +119,19 @@
       };
       const setRead = (chat, read) => {
         const reads = new Map(store.get().reads);
-        reads.set(chat, read);
+        if (read) reads.set(chat, read);
+        else reads.delete(chat);
         store.set({ reads });
       };
       const readMessages = async (chat) => {
-        const prior = store.get().reads.get(chat);
+        const { reads, inboxRevision } = store.get();
+        const prior = reads.get(chat);
         if (prior?.inFlight || prior?.status === 'readQueued') return;
-        const id = prior && prior.status !== 'readUncertain' ? prior.id : [...crypto.getRandomValues(new Uint8Array(16))]
+        const id = prior?.id ?? [...crypto.getRandomValues(new Uint8Array(16))]
           .map(byte => byte.toString(16).padStart(2, '0')).join('');
-        const pending = { id, inFlight: true };
+        // A retry can recover an earlier acceptance of the same request.
+        const revision = prior?.revision ?? inboxRevision;
+        const pending = { id, revision, inFlight: true };
         setRead(chat, pending);
         let status;
         try {
@@ -135,7 +139,10 @@
         } catch (error) {
           status = error.message === 'busy' ? 'readBusy' : error.message;
         }
-        if (store.get().reads.get(chat) === pending) setRead(chat, { id, status });
+        const current = store.get();
+        if (current.reads.get(chat) !== pending) return;
+        const staleSuccess = status === 'readQueued' && revision !== current.inboxRevision;
+        setRead(chat, staleSuccess ? undefined : { id, revision, status });
       };
       const useStore = () => useSyncExternalStore(store.subscribe, store.get);
       const style = document.createElement('style');
@@ -158,12 +165,14 @@
           : newRows
             ? { count: next.unread, names: [...new Set(next.rows.map(row => row.who).filter(Boolean))].slice(0, 3) }
             : before.toast;
+        const inboxChanged = next.unread !== before.unread || next.rows.length !== before.rows.length || added.length > 0;
+        const inboxRevision = before.inboxRevision + (inboxChanged ? 1 : 0);
         let reads = before.reads;
         if (next.auth === 'signed_out') reads = new Map();
-        else if (next.unread !== before.unread || added.length) {
+        else if (inboxChanged) {
           reads = new Map([...reads].filter(([, read]) => read.status !== 'readQueued'));
         }
-        store.set({ ...next, reads, online: true, toast, signIn: next.signIn, terminal: next.terminal,
+        store.set({ ...next, reads, inboxRevision, online: true, toast, signIn: next.signIn, terminal: next.terminal,
           issue: next.issue, account: next.account, agent: next.agent,
           attemptDeadline: next.signIn?.expiresAt ?? before.attemptDeadline });
         if (!mounted) {
