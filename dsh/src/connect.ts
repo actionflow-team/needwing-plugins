@@ -186,7 +186,8 @@ export async function beginChallenge(origin: string, signal: AbortSignal, trial?
   const body = await response.json() as JsonObject;
   const url = linkedUrl(body.verification_uri, origin);
   const { user_code: userCode, device_code: deviceCode, interval, expires_in: expiresIn } = body;
-  if (!response.ok || !url || typeof userCode !== "string" || !/^[A-Z0-9-]{4,32}$/i.test(userCode)
+  const lifetime = expiresIn === undefined ? 600 : positiveInteger(expiresIn, 0);
+  if (!response.ok || !url || !lifetime || typeof userCode !== "string" || !/^[A-Z0-9-]{4,32}$/i.test(userCode)
     || (!trial && typeof deviceCode !== "string")) throw new NeedwingError("unavailable");
   return {
     kind: trial ? "move" : "device",
@@ -195,7 +196,7 @@ export async function beginChallenge(origin: string, signal: AbortSignal, trial?
     url,
     ...(!trial ? { completeUrl: activateLink(origin, userCode, body.verification_uri_complete) } : {}),
     intervalSeconds: positiveInteger(interval, 5),
-    expiresAt: Date.now() + positiveInteger(expiresIn, 600) * 1000,
+    expiresAt: Date.now() + lifetime * 1000,
   };
 }
 

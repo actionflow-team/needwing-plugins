@@ -274,10 +274,10 @@ test("a recovered session requeues a lost accepted notice once and reports uncer
   assert.equal(delivered.length, 4);
 });
 
-test("the shipped panel remounted before a busy response can retry with the same ID", async () => {
+async function shippedClient({ fetch, language = "en", now = Date.now } = {}) {
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  let stream, plugin, panel, release, rendering;
-  const requests = [];
+  let stream, plugin, rendering;
+  const slots = new Map();
   const react = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useSyncExternalStore(subscribe, snapshot) {
@@ -289,6 +289,7 @@ test("the shipped panel remounted before a busy response can retry with the same
       return snapshot();
     },
     useEffect() {},
+    useRef: (current) => ({ current }),
     useState(initial) {
       const mount = rendering;
       const key = mount.index++;
@@ -299,40 +300,56 @@ test("the shipped panel remounted before a busy response can retry with the same
   const ctx = {
     effect(callback) { callback(); },
     inject(_services, callback) { callback(this); },
-    locale: { register() {}, bind() { return () => "Needwing"; }, subscribe() {}, getSnapshot() { return { active: "en" }; } },
+    locale: { register() {}, bind() { return () => "Needwing"; }, subscribe() {}, getSnapshot() { return { active: language }; } },
     sidebarRight: { openTab() {} }, sidebarRightTabs: { register() {} },
-    slots: { inject(_name, callback) { callback(); }, register({ name }, component) {
-      if (name === "sidebar.right.pane.tab") panel = component;
-    } },
+    slots: { inject(_name, callback) { callback(); }, register({ name }, component) { slots.set(name, component); } },
   };
   runInNewContext(source, {
-    window: { __ModuleLoader__: { load({ factory }) { plugin = factory(() => react); } }, matchMedia() {} },
+    window: {
+      __ModuleLoader__: { load({ factory }) { plugin = factory(() => react); } },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+    Date: class extends Date { static now() { return now(); } },
     document: { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } },
     AbortController, URL, crypto, setTimeout: (callback, ms) => setTimeout(callback, ms).unref(), clearTimeout,
     EventSource: class { constructor() { stream = this; } },
+    fetch,
+  });
+  plugin.apply(ctx);
+  const publish = (snapshot) => stream.onmessage({ data: JSON.stringify({ origin, rows: [], ...snapshot }) });
+  const mount = (slot, props) => {
+    const component = typeof slot === "function" ? slot : slots.get(slot);
+    const instance = { index: 0, states: [], subscriptions: new Map(), draw() {
+      rendering = instance;
+      instance.index = 0;
+      return component(props);
+    } };
+    instance.tree = instance.draw();
+    instance.unmount = () => { for (const dispose of instance.subscriptions.values()) dispose?.(); };
+    return instance;
+  };
+  return { publish, mount };
+}
+
+function findElement(node, matches) {
+  if (!node?.children) return;
+  if (matches(node)) return node;
+  return node.children.flat().map((child) => findElement(child, matches)).find(Boolean);
+}
+
+test("the shipped panel remounted before a busy response can retry with the same ID", async () => {
+  let release;
+  const requests = [];
+  const client = await shippedClient({
     fetch(_url, { body }) {
       requests.push(JSON.parse(body));
       return requests.length === 1 ? new Promise((resolve) => { release = resolve; })
         : Promise.resolve(Response.json({ result: "readQueued" }));
     },
   });
-  plugin.apply(ctx);
-  stream.onmessage({ data: JSON.stringify({ auth: "connected", origin, rows: [], unread: 1 }) });
-  const mountPanel = () => {
-    const mount = { index: 0, states: [], subscriptions: new Map(), draw() {
-      rendering = mount;
-      mount.index = 0;
-      return panel({ sessionId: "chat" });
-    } };
-    mount.tree = mount.draw();
-    mount.unmount = () => { for (const dispose of mount.subscriptions.values()) dispose?.(); };
-    return mount;
-  };
-  const findRead = (node) => {
-    if (!node?.children) return;
-    if (node.props?.onClick && node.children.includes("Have the assistant read them")) return node;
-    return node.children.flat().map(findRead).find(Boolean);
-  };
+  client.publish({ auth: "connected", unread: 1 });
+  const mountPanel = () => client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+  const findRead = (tree) => findElement(tree, (node) => node.props?.onClick && node.children.includes("Have the assistant read them"));
   const first = mountPanel();
   const request = findRead(first.tree).props.onClick();
   assert.equal(findRead(first.tree).props.disabled, true);
@@ -350,4 +367,26 @@ test("the shipped panel remounted before a busy response can retry with the same
   assert.equal(requests[0].requestId, requests[1].requestId);
   assert.match(JSON.stringify(reopened.tree), /The assistant is reading your messages/);
   reopened.unmount();
+});
+
+test("the shipped sign-in dialog rounds the server deadline up in both languages", async () => {
+  for (const [language, connect, twenty, seven] of [
+    ["en", "Connect Needwing", "The code expires in 20 minutes", "The code expires in 7 minutes"],
+    ["zh", "连接 Needwing", "代码 20 分钟内有效", "代码 7 分钟内有效"],
+  ]) {
+    let now = 5_000;
+    const expiresAt = 1_200_000;
+    const client = await shippedClient({ language, now: () => now });
+    client.publish({ auth: "pending", signIn: { url: origin + "/activate", code: "TEST-CODE", expiresAt } });
+    const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+    const open = findElement(panel.tree, (node) => node.props?.onClick && node.children.includes(connect));
+    await open.props.onClick();
+    const overlay = client.mount("shell.overlay", {});
+    const dialog = overlay.tree.children[0];
+    const shown = client.mount(dialog.type, {}).tree;
+    const expiry = findElement(shown, ({ props }) => props?.expiresAt === expiresAt);
+    assert.equal(client.mount(expiry.type, expiry.props).tree.children[0], twenty);
+    now = expiresAt - 361_000;
+    assert.equal(client.mount(expiry.type, expiry.props).tree.children[0], seven);
+  }
 });

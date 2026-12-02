@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
-import { PENDING_KEY, accountAgents, activateLink, grantFromToken, readPending, savePending } from "../lib/connect.js";
+import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { serviceSupported } from "../lib/http.js";
@@ -799,6 +799,22 @@ test("browser and chat device authorization send the DSH application label", asy
       }
       assert.deepEqual(requests.authorizationForms.map((form) => form.getAll("app")), [["dsh"]]);
     });
+  }
+});
+
+test("device code lifetime comes from expires_in and defaults only when absent", async (t) => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { expires_in: _old, ...withoutLifetime } = challenge;
+  let body = { ...withoutLifetime, expires_in: 1200 };
+  t.mock.method(globalThis, "fetch", async () => json(body));
+  const signal = new AbortController().signal;
+  assert.equal((await beginChallenge(origin, signal)).expiresAt, now + 1_200_000);
+  body = withoutLifetime;
+  assert.equal((await beginChallenge(origin, signal)).expiresAt, now + 600_000);
+  for (const expires_in of [null, 0, "1200"]) {
+    body = { ...withoutLifetime, expires_in };
+    await assert.rejects(beginChallenge(origin, signal), { copyKey: "unavailable" });
   }
 });
 
