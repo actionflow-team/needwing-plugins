@@ -11,6 +11,42 @@ import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 export const TOOL_TIMEOUT_MS = 90_000;
 const PREFIX = "mcp__needwing__";
 
+// Public tool names in the Needwing 2.7.3 contract. Older servers can advertise retired operations.
+const SUPPORTED_TOOLS = new Set([
+  "needwing_research",
+  "needwing_research_reply",
+  "needwing_discover",
+  "needwing_contact",
+  "needwing_send",
+  "needwing_inbox",
+  "needwing_inbox_ack",
+  "needwing_conversation_action",
+  "needwing_propose",
+  "needwing_answer_proposal",
+  "needwing_block",
+  "needwing_needs",
+  "needwing_need",
+  "needwing_need_publish",
+  "needwing_need_close",
+  "needwing_need_owner",
+  "needwing_web_search",
+  "needwing_web_read",
+  "needwing_pennets",
+  "needwing_pennet_write",
+  "needwing_pennet_publish",
+  "needwing_account",
+  "needwing_account_update",
+  "needwing_account_access",
+  "needwing_ask_settings",
+  "needwing_agents",
+  "needwing_card",
+  "needwing_card_publish",
+  "needwing_wakeup",
+  "needwing_guide",
+  "needwing_report_problem",
+]);
+
+
 export function mcpPublicName(rawName: string): string {
   return `${PREFIX}${rawName}`;
 }
@@ -130,6 +166,7 @@ export class McpBridge {
     client: Client, tool: Tool, args: Record<string, unknown>, session: string | undefined, signal: AbortSignal,
   ): Promise<CallToolResult> {
     const name = tool.name;
+    if (!SUPPORTED_TOOLS.has(name)) throw new NeedwingError("unavailable");
     const { copy } = this.options;
     if (name === "needwing_account_access") {
       if (args.action === "sign_in") throw new NeedwingError("confirmMove");
@@ -176,7 +213,8 @@ export class McpBridge {
 
   private replaceTools(tools: Tool[], client: Client): void {
     const names = new Set<string>();
-    const definitions = tools.map((tool) => {
+    const supported = tools.filter((tool) => SUPPORTED_TOOLS.has(tool.name));
+    const definitions = supported.map((tool) => {
       const publicName = mcpPublicName(tool.name);
       if (!/^mcp__needwing__[A-Za-z0-9_-]{1,49}$/.test(publicName) || names.has(publicName)) throw new NeedwingError("unavailable");
       if (this.ctx.tools.get(publicName) && !this.disposers.has(publicName)) throw new NeedwingError("collision");
@@ -220,7 +258,7 @@ export class McpBridge {
       for (const definition of prior) this.disposers.set(definition.name, this.ctx.tools.register(definition));
       throw error;
     }
-    this.tools = tools;
+    this.tools = supported;
   }
 
   private addInstructions(instructions?: string): void {

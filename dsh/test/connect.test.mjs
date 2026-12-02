@@ -60,7 +60,7 @@ async function fixture(t, locale = "en") {
     command: (input, id = session) => runtime.command(input, id, work, signal),
     model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
-    mock(handle, respondToMcp) {
+    mock(handle, respondToMcp, publishedTools = toolNames) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
         switch (url.pathname) {
           case "/v4/connect/version": return json({ service: "4.1.0" });
@@ -70,7 +70,7 @@ async function fixture(t, locale = "en") {
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
             if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
-            if (rpc.method === "tools/list") result = { tools: toolNames.map((name) =>
+            if (rpc.method === "tools/list") result = { tools: publishedTools.map((name) =>
               name === accountAccess.name ? accountAccess : { name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
             if (rpc.method === "tools/call") {
               const response = respondToMcp?.(rpc, init);
@@ -349,6 +349,22 @@ test("the MCP bridge refreshes once on a bare 401 and retries the call with the 
   const stored = (await state.credentials.readRecord(GRANT_KEY)).payload;
   assert.equal(stored.accessToken, "rotated-access");
   assert.equal(stored.connectionId, grant.connectionId);
+});
+
+test("a legacy v4 tool list cannot expose retired sign-in, sign-up or verification", async (t) => {
+  const state = await fixture(t);
+  const retired = ["needwing_sign_in", "needwing_sign_up", "needwing_verify"];
+  state.mock((url) => {
+    assert.equal(url.pathname, "/v4/auth/trial");
+    return json({ level: "trial", token }, 201);
+  }, undefined, ["needwing_inbox", "needwing_account", ...retired]);
+  await state.command("invite synthetic-code");
+  await until(() => state.tools.has("mcp__needwing__needwing_account"));
+  assert.deepEqual([...state.tools.keys()].sort(), ["mcp__needwing__needwing_account", "mcp__needwing__needwing_inbox"]);
+  for (const name of retired) {
+    await assert.rejects(state.runtime.bridge.call(name, { code: "123456" }, session, new AbortController().signal), { copyKey: "unavailable" });
+  }
+  assert.deepEqual(state.calls, []);
 });
 
 test("connect reports a static MCP collision before authorizing a second copy", async (t) => {
