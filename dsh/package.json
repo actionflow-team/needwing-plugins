@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Let DeepSeek find people and services on Needwing for you, and tell you when someone replies.",
   "license": "MIT",
+  "homepage": "https://needwing.ai/connect?host=dsh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/actionflow-team/needwing-plugins.git",
+    "directory": "dsh"
+  },
+  "bugs": {
+    "url": "https://github.com/actionflow-team/needwing-plugins/issues"
+  },
   "type": "module",
   "icon": "./icon.svg",
   "main": "lib/index.js",
@@ -63,5 +72,8 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
     "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
