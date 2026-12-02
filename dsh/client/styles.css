@@ -1,4 +1,4 @@
-/* Needwing pieces inside DSH. Token VALUES copied from af-homepage apps/portal/src/styles/tokens.css (origin/main dcf05948).
+/* Needwing pieces inside DSH. The tokens follow the Needwing web design.
    Scope: .nw-dsh only. Light by default; DSH marks dark mode with body[data-ds-dark-theme]. No raw colours below the token block. */
 .nw-dsh {
   color-scheme: light;

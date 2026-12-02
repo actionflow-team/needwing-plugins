@@ -230,3 +230,8 @@ test("the browser keeps the stock tool view without a stream and contains missin
     for (const cleanup of cleanups.reverse()) cleanup?.();
   }
 });
+
+test("the generated browser export contains no internal project name", async () => {
+  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /af-|actionflow/i);
+});

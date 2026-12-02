@@ -55,6 +55,7 @@ function verifyTarball(entry, manifest, tarball, scratch) {
   mkdirSync(extracted);
   command("tar", ["-xzf", tarball, "-C", extracted]);
   const problems = [];
+  const client = manifest.exports["./client"].replace(/^\.\//, "");
   for (const file of files) {
     if (file.split("/").some((part) => /^(test|tests|__tests__|control\.json)$/.test(part))) {
       problems.push(`unexpected test file: ${file}`);
@@ -67,6 +68,7 @@ function verifyTarball(entry, manifest, tarball, scratch) {
     if (file.endsWith(".map")) problems.push(`source map: ${file}`);
     if (/\.[cm]?js$|\.d\.ts$/.test(file)) {
       const source = readFileSync(join(extracted, "package", file), "utf8");
+      if (file === client && /af-|actionflow/i.test(source)) problems.push("internal project name in browser export");
       if (/sourceMappingURL\s*=/.test(source)) problems.push(`source map directive: ${file}`);
       if (/control\.json|NEEDWING_BELL_HOLD_AFTER_JOURNAL|\/__test\//.test(source)) {
         problems.push(`test seam in shipped code: ${file}`);
@@ -75,7 +77,7 @@ function verifyTarball(entry, manifest, tarball, scratch) {
   }
 
   const pin = JSON.parse(readFileSync(join(packageRoot, "skill/pin.json"), "utf8"));
-  for (const required of [manifest.main, manifest.exports["./client"].replace(/^\.\//, ""), "dsh.bundle.patch", "skill/pin.json",
+  for (const required of [manifest.main, client, "dsh.bundle.patch", "skill/pin.json",
     ...pin.files.map((file) => `skill/${file}`)]) {
     if (!files.has(required)) problems.push(`missing from tarball: ${required}`);
   }
