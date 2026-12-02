@@ -65,6 +65,7 @@ export async function enqueueFollowup(
   ctx: Context, agent: ResolvedAgent, notice: { text: string; summary: string; renewSignIn?: true },
   messageId: UserMessage["id"] | undefined,
   beforeEnqueue: (id: UserMessage["id"]) => Promise<boolean>,
+  afterAccept?: (id: UserMessage["id"]) => Promise<void>,
 ): Promise<boolean> {
   const found = messageId && agent.session.snapshotEvents().some((event) =>
     (event.type === "user/message" && event.data.id === messageId)
@@ -80,6 +81,9 @@ export async function enqueueFollowup(
     const id = messageId ?? message.id;
     if (!await beforeEnqueue(id)) return false;
     agent.followup(Object.freeze({ ...message, id }));
+    await afterAccept?.(id);
+  } else {
+    await afterAccept?.(messageId!);
   }
   return ctx.sessions.flush(agent.session);
 }

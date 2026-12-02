@@ -57,18 +57,19 @@ export interface GuiAgent {
 }
 
 export type GuiAction =
-  | { action: "connect"; session?: string } | { action: "read"; session: string }
+  | { action: "connect"; session?: string } | { action: "read"; session: string; requestId: string }
   | { action: "alerts"; session?: string; value: boolean } | { action: "autoReply"; session?: string; value: boolean }
   | { action: "agents" }
   | { action: "agent"; session: string; id: string }
   | { action: "disconnect"; confirmed: true };
 
 export function guiAction(input: unknown): GuiAction | undefined {
-  const { action, session, id, value, confirmed } = object(input);
+  const { action, session, id, value, confirmed, requestId } = object(input);
   const chat = typeof session === "string" && /^[a-z\d_-]{1,128}$/i.test(session) ? session : undefined;
   switch (action) {
     case "connect": return session === undefined || chat ? { action, session: chat } : undefined;
-    case "read": return chat ? { action, session: chat } : undefined;
+    case "read": return chat && typeof requestId === "string" && /^[a-f\d]{32}$/.test(requestId)
+      ? { action, session: chat, requestId } : undefined;
     case "alerts":
     case "autoReply": return typeof value === "boolean" && (session === undefined || chat) ? { action, value, session: chat } : undefined;
     case "agents": return { action };

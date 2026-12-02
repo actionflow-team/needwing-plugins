@@ -14,6 +14,7 @@ import {
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
 import { GRANT_KEY, asGrant, connectionId, grantRecord, isAgentAccount, type GrantPayload } from "./grant.js";
+import { clearReadRequests, saveGuiRead } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
 import { pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
@@ -286,6 +287,7 @@ export class NeedwingRuntime {
           throw new NeedwingError("agentRequired");
         }
         const agent = await this.resolveGuiChat(input.session);
+        let result: "readQueued" | "readSaving" | undefined;
         await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
           const current = asGrant(record);
           if (current?.state !== "signed-in" || connectionId(current) !== connectionId(grant)
@@ -293,14 +295,11 @@ export class NeedwingRuntime {
             throw new NeedwingError("reconnectNeeded");
           }
           active.throwIfAborted();
-          const notice = { text: this.copy("guiRead"), summary: this.copy("guiReadSummary") };
-          let queued = false;
-          const flushed = await enqueueFollowup(this.ctx, agent, notice, undefined, async () => { queued = true; return true; });
-          // A failed flush does not undo the host's accepted occurrence.
-          if (!flushed && !queued) throw new NeedwingError("busy");
+          result = await saveGuiRead(this.ctx, this.dir, connectionId(grant), input.session, input.requestId, agent,
+            { text: this.copy("guiRead"), summary: this.copy("guiReadSummary") });
           return undefined;
         });
-        return "";
+        return result ?? "readSaving";
       }
       if (!isAgentAccount(grant.accountLevel)) throw new NeedwingError("agentRequired");
       if (input.action === "agent") await this.resolveGuiChat(input.session);
@@ -1072,7 +1071,10 @@ export class NeedwingRuntime {
       if (attempt && !await this.challengeLease.owns(attempt)) return;
       if (grant.enrollmentId && (await readPending(this.ctx.credentials, this.origin))?.id !== grant.enrollmentId) return;
       prior = raw;
-      if (previous) await clearInbox(this.dir, previous, true);
+      if (previous) {
+        await clearInbox(this.dir, previous, true);
+        await clearReadRequests(this.dir, previous);
+      }
       const connection = connectionId(grant);
       const disk = await readJson<Settings>(this.settingsPath);
       const sameAccount = !!previous && raw?.accountId && raw.accountId === grant.accountId && disk?.connection === previous;
@@ -1160,6 +1162,7 @@ export class NeedwingRuntime {
         if (!current || connectionId(current) !== connectionId(grant) || liveDisconnect(current.disconnecting)) throw new NeedwingError("busy");
         target = current;
         await clearInbox(this.dir, connectionId(current), true);
+        await clearReadRequests(this.dir, connectionId(current));
         await rm(this.settingsPath, { force: true });
         // First fence other hosts. Credential deletion follows this durable tombstone.
         return grantRecord({ ...current, state: "reconnect-needed", disconnecting: operation });

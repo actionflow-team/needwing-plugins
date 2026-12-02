@@ -55,6 +55,7 @@
         expiresIn: 'Code expires in {n} min',
         connectionIssue: 'Needwing is temporarily unavailable.', removed: 'This Agent was removed. Choose another under More settings.',
         readQueued: 'The assistant is reading your messages.',
+        readSaving: 'The assistant started reading. Retry to save the chat.', retrySave: 'Retry saving',
 
       },
       zh: {
@@ -91,6 +92,7 @@
         expiresIn: '代码将在 {n} 分钟后过期',
         connectionIssue: 'Needwing 暂时不可用。', removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
         readQueued: '助手正在读取你的消息。',
+        readSaving: '助手已开始读取。请重试保存对话。', retrySave: '重试保存',
 
       },
     };
@@ -100,6 +102,7 @@
 
     function apply(ctx) {
       const subs = new Set();
+      const pendingReads = new Map();
       let state = { auth: 'loading', rows: [], unread: 0, entryDismissed: browserDismissed(), online: false };
       const store = {
         get: () => state,
@@ -399,7 +402,16 @@
         const [readState, setReadState] = useState();
         const read = async () => {
           setReadState('busy');
-          try { await request('read', { session: chat }); setReadState('readQueued'); }
+          let requestId = pendingReads.get(chat);
+          if (!requestId) {
+            requestId = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+            pendingReads.set(chat, requestId);
+          }
+          try {
+            const status = await request('read', { session: chat, requestId });
+            if (status === 'readQueued') pendingReads.delete(chat);
+            setReadState(status);
+          }
           catch (error) { setReadState(error.message); }
         };
         useEffect(() => { setReadState(undefined); }, [chat, s.unread]);
@@ -432,7 +444,7 @@
           h('section', { className: 'nw-section', 'aria-labelledby': 'nw-new-h' },
             h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-new-h' }, t('newMessages')),
               s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
-            s.unread === 0
+            s.unread === 0 && !pendingReads.has(chat)
               ? h('div', { className: 'nw-group nw-empty' },
                   h('span', { className: 'nw-empty-icon' }, h(Icon, { name: 'inbox', size: 20 })),
                   h('span', { className: 'nw-empty-title' }, t('emptyTitle')),
@@ -441,7 +453,7 @@
                   h('div', { className: 'nw-group' }, s.rows.map((row) => h(MessageRow, { key: row.key, row, t, s }))),
                   h('div', { className: 'nw-read' },
                     h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState === 'busy' || readState === 'readQueued',
-                      onClick: read }, t('readThem')),
+                      onClick: read }, t(readState === 'readSaving' ? 'retrySave' : 'readThem')),
                     h('span', { className: 'nw-meta', role: 'status' }, t(readState === 'busy' ? 'readHelp' : readState || (chat ? 'readHelp' : 'sessionMissing')))))),
           h(SettingsGroup, { t, s, chat, withAgent: !!s.canChooseAgent }),
           h('div', { className: 'nw-panel-foot' },

@@ -82,7 +82,7 @@ test("the GUI route validates bounded, exclusive browser actions", async () => {
     method: "POST", headers: { "content-type": type }, body,
   }), runtime);
   for (const input of [
-    { action: "connect", session: "a-session" }, { action: "connect" }, { action: "read", session: "a-session" },
+    { action: "connect", session: "a-session" }, { action: "connect" }, { action: "read", session: "a-session", requestId: "a".repeat(32) },
     { action: "alerts", value: true }, { action: "autoReply", value: false, session: "a-session" },
     { action: "agents" }, { action: "agent", id: "abc123", session: "a-session" }, { action: "disconnect", confirmed: true },
   ]) {

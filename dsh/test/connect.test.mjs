@@ -1,3 +1,4 @@
+import { handleGui } from "../lib/gui-route.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
@@ -829,15 +830,44 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   assert.equal((await settings()).alerts, true);
   await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
   agent.status = "running";
-  await assert.rejects(act("read", { session: "another-chat" }), /busy/);
+  await assert.rejects(act("read", { session: "another-chat", requestId: "a".repeat(32) }), /busy/);
   agent.status = "idle";
-  await act("read", { session: "another-chat" });
+  await act("read", { session: "another-chat", requestId: "a".repeat(32) });
   assert.equal(messages.length, 1);
   assert.match(messages[0], /^\[Needwing\] Read my new Needwing messages/);
   assert.deepEqual(sources[0], { kind: "needwing", form: "notice", summary: "Read new Needwing messages" });
   await act("disconnect", { confirmed: true });
   await until(() => browser?.auth === "signed_out");
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+});
+
+test("read retries save the accepted notice after flush throws or a response is lost", async (t) => {
+  const state = await fixture(t);
+  const { agent, messages } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }],
+  });
+  const controller = new AbortController();
+  await state.runtime.guiAction({ action: "connect", session }, controller.signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  agent.status = "idle";
+  const post = (id) => handleGui(new Request(origin + "/api/needwing/gui", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "read", session, requestId: id.repeat(32) }),
+  }), state.runtime);
+  let flushes = 0;
+  state.ctx.sessions.flush = async () => {
+    if (++flushes === 1) throw new Error("temporary session storage failure");
+    return true;
+  };
+  assert.deepEqual(await (await post("a")).json(), { result: "readSaving" });
+  assert.equal(messages.length, 1);
+  assert.deepEqual(await (await post("a")).json(), { result: "readQueued" });
+  assert.equal(messages.length, 1);
+  assert.equal(flushes, 2);
+  await post("b"); // The request reached the host, but the caller lost its response.
+  assert.deepEqual(await (await post("b")).json(), { result: "readQueued" });
+  assert.equal(messages.length, 2);
+  assert.equal(flushes, 3);
 });
 
 test("a running second host takes over the same pending sign-in when the first stops", async (t) => {
