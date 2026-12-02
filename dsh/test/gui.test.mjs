@@ -423,6 +423,57 @@ test("the shipped panel keeps an uncertain read's request ID on retry", async ()
   panel.unmount();
 });
 
+test("a newer inbox can queue a fresh read after a saved receipt becomes uncertain", async (t) => {
+  const { dir } = await scratch(t);
+  const { saveGuiRead } = await import("../lib/gui-read.js");
+  const requests = [], results = [], delivered = [];
+  let events = [];
+  const ctx = { sessions: { async flush() { return true; } } };
+  const agent = {
+    status: "idle",
+    session: { snapshotEvents: () => events },
+    followup(message) {
+      delivered.push(message.id);
+      events.push({ type: "agent/inbox/spliced", data: { inserted: [message] } });
+    },
+  };
+  const client = await shippedClient({
+    async fetch(_url, { body }) {
+      const { session, requestId } = JSON.parse(body);
+      requests.push(requestId);
+      const result = await saveGuiRead(ctx, dir, "connection", session, requestId, agent, { text: "Read", summary: "Read" });
+      results.push(result);
+      if (requests.length === 1) throw new Error("response lost");
+      return Response.json({ result });
+    },
+  });
+  const publish = (...keys) => client.publish({
+    auth: "connected", unread: keys.length, rows: keys.map((key) => ({ key, kind: "message" })),
+  });
+  publish("A");
+  const mountPanel = () => client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+  const first = mountPanel();
+  await findRead(first.tree).props.onClick();
+  events = []; // The receipt was saved, but the restored session lacks its event.
+  await findRead(first.tree).props.onClick();
+  assert.deepEqual(results, ["readQueued", "readUncertain"]);
+  assert.equal(requests[1], requests[0]);
+  assert.equal(delivered.length, 1);
+  first.unmount();
+
+  publish("B", "A");
+  const reopened = mountPanel();
+  assert.match(JSON.stringify(reopened.tree), /Not sure the request went through/);
+  const readNew = findRead(reopened.tree);
+  assert.ok(!readNew.props.disabled);
+  await readNew.props.onClick();
+  assert.notEqual(requests[2], requests[0]);
+  assert.equal(results[2], "readQueued");
+  assert.equal(delivered.length, 2);
+  assert.match(JSON.stringify(reopened.tree), /The assistant is reading your messages/);
+  reopened.unmount();
+});
+
 test("the shipped sign-in dialog rounds the server deadline up in both languages", async () => {
   for (const [language, connect, twenty, seven] of [
     ["en", "Connect Needwing", "The code expires in 20 minutes", "The code expires in 7 minutes"],

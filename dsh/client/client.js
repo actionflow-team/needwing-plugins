@@ -127,10 +127,13 @@
         const { reads, inboxRevision } = store.get();
         const prior = reads.get(chat);
         if (prior?.inFlight || prior?.status === 'readQueued') return;
-        const id = prior?.id ?? [...crypto.getRandomValues(new Uint8Array(16))]
+        const superseded = prior?.revision !== inboxRevision
+          && (prior?.status === 'readBusy' || prior?.status === 'readUncertain');
+        const retry = superseded ? undefined : prior;
+        const id = retry?.id ?? [...crypto.getRandomValues(new Uint8Array(16))]
           .map(byte => byte.toString(16).padStart(2, '0')).join('');
         // A retry can recover an earlier acceptance of the same request.
-        const revision = prior?.revision ?? inboxRevision;
+        const revision = retry?.revision ?? inboxRevision;
         const pending = { id, revision, inFlight: true };
         setRead(chat, pending);
         let status;
