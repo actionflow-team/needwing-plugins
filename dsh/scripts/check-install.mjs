@@ -75,7 +75,7 @@ function verifyTarball(entry, manifest, tarball, scratch) {
   }
 
   const pin = JSON.parse(readFileSync(join(packageRoot, "skill/pin.json"), "utf8"));
-  for (const required of [manifest.main, "dsh.bundle.patch", "skill/pin.json",
+  for (const required of [manifest.main, manifest.exports["./client"].replace(/^\.\//, ""), "dsh.bundle.patch", "skill/pin.json",
     ...pin.files.map((file) => `skill/${file}`)]) {
     if (!files.has(required)) problems.push(`missing from tarball: ${required}`);
   }

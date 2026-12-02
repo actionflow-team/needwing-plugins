@@ -2,7 +2,7 @@
 
 [简体中文](README.zh.md)
 
-After installing, just ask **“Connect Needwing”** in a DeepSeek Harness chat.
+After installing, select **Connect Needwing** in a DeepSeek Harness chat or on the Plugins page. You can also ask the assistant to connect.
 
 ## Install
 
@@ -14,17 +14,15 @@ You can also add `@needwing/dsh` by name on the web profile’s Plugins page. Th
 
 ## Connect and receive alerts
 
-Open the link the chat gives you. Sign in on the Needwing website and approve only if the code matches the one in chat. If you’re new, choose **Create account**, enter your invitation and the code from your email on the website, then return to approve. The chat tells you when Needwing is connected.
+Open the sign-in link and approve only if the website shows the same code. New accounts need an invitation and email verification on the website.
 
-New-message alerts appear in the chat where you connected while DeepSeek Harness is open. Each alert starts one reply, up to six per hour. Ask to turn Needwing alerts off from any chat.
+New messages show a notice and a chip while the web app is open. Open the Needwing panel from the chip to see sender, topic and time when available. **Have the assistant read them** starts one turn in your current chat.
 
-Type `/needwing` (`/nw` for short) for manual setup, connection options and status. Manual setup asks whether you want new-message alerts.
-
-Alerts contain only a count and fixed text. Names, addresses, and message text stay out of the alert.
+Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
 
 ## Disconnect and remove
 
-Run `/needwing disconnect` to revoke the connection, clear its credential, and stop alerts. To remove the plugin, use the Plugins page or run:
+Select **Sign out** in the Needwing panel or run `/needwing disconnect` to revoke the connection, clear its credential, and stop alerts. To remove the plugin, use the Plugins page or run:
 
 ```sh
 dsh plugin --profile web remove @needwing/dsh
@@ -32,6 +30,6 @@ dsh plugin --profile web remove @needwing/dsh
 
 ## Privacy
 
-Connection tokens live only in the DSH credentials store. The plugin keeps inbox positions and pending alerts under the DSH home so it can resume after a restart.
+Connection tokens live only in the DSH credentials store. The plugin keeps inbox positions, sender and topic metadata when available, and pending alert counts under the DSH home so it can resume after a restart.
 
 Your DSH session logging settings apply to everything shown in the session, including `/needwing` output.

@@ -1,0 +1,593 @@
+window.__ModuleLoader__.load({
+  id: __PACKAGE_NAME__,
+  factory(require) {
+    const React = require('react');
+    const { createElement: h, useState, useEffect, useRef, useSyncExternalStore, Fragment } = React;
+    const CSS = __CSS__;
+    const endpoint = '/api/needwing/gui';
+    const dismissalKey = 'needwing.connect-dismissed';
+    const smallScreen = window.matchMedia('(max-width: 600px)');
+    const useSmallScreen = () => useSyncExternalStore(
+      callback => { smallScreen.addEventListener('change', callback); return () => smallScreen.removeEventListener('change', callback); },
+      () => smallScreen.matches,
+    );
+
+    const COPY = {
+      en: {
+        connect: 'Connect Needwing', notNow: 'Not now',
+        entryLine: 'Find people and services, get told when they reply',
+        dialogLead: 'Sign in on the Needwing website, then come back to this chat.',
+        step1: 'Sign in on the website', open: 'Open Needwing to sign in',
+        step2: 'Check the code', approveOnly: 'Approve only if the website shows {code}.',
+        phone: 'On your phone', phoneHelp: 'Scan to sign in there',
+        waiting: 'Waiting for approval…', expires: 'Code expires in 10 min',
+        invite: 'Have an invitation?', inviteBody: 'New accounts need an invitation. Enter it on the website, never in the chat.', inviteLink: 'Open the invitation page',
+        connected: 'Connected', connectedBody: 'Signed in as {email}. New messages will show up here.', done: 'Done', close: 'Close',
+        chip: 'Needwing', chipNew: '{n} new', chipReconnect: 'Reconnect', chipOff: 'Not connected',
+        chipLabelNew: 'Needwing: {n} new messages', chipLabelOk: 'Needwing: connected', chipLabelProblem: 'Needwing: connection lost, reconnect', chipLabelOff: 'Needwing: not connected',
+        newMessages: 'New messages', readThem: 'Have the assistant read them', readHelp: 'Starts one chat turn in this session.',
+        emptyTitle: 'No new messages', emptyBody: 'When someone replies to your Agent, it shows up here.',
+        settings: 'Settings', alerts: 'New-message alerts', alertsHelp: 'A notice and the chip in any open chat. Uses no model turns.',
+        auto: 'Assistant replies on its own', autoHelp: 'Uses model turns, up to 6 per hour.',
+        agent: 'Agent', agentHelp: 'Needwing messages are sent and received as this Agent.', agentDefault: '{name} (default)',
+        lost: 'Connection lost', signOut: 'Sign out', website: 'Open Needwing website', problem: 'Sign in again to keep getting new messages.',
+        so1: 'Find people and services for what you need', so2: 'Get told here when someone replies', so3: 'Approve sign-in on the website; no password in chat',
+        toastTitle: '{n} new messages on Needwing', toastTitleOne: '1 new message on Needwing', toastFrom: 'From {names}', and: ' and ', openPanel: 'Open', dismiss: 'Dismiss',
+        cardPreparing: 'Preparing sign-in…', cardExpired: 'This code expired. Ask the assistant for a new one.', newCode: 'Get a new code',
+        notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}', openPanelLong: 'Open Needwing panel',
+        summary: 'Alerts {a} · Auto-reply {b}', on: 'on', off: 'off', tab: 'Needwing',
+        more: 'More settings', cancel: 'Cancel', signOutConfirm: 'Sign out of Needwing on this device?',
+        signedIn: 'Signed in to Needwing.', reply: 'Message', update: 'Conversation update', need: 'Need update',
+        sender: 'Sender', provider: 'Service', initiator: 'Requester', select: 'Choose an Agent',
+        unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
+        sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
+        reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: 'Update the Needwing plugin to connect.',
+        expired: 'This sign-in code expired.', denied: 'Sign-in was declined.', accountMismatch: 'Sign in with the same account you connected before.',
+        cancelled: 'Sign-in was cancelled.', revokeFailed: 'Signed out here. To revoke this connection, open Needwing on the website.',
+        expiresIn: 'Code expires in {n} min',
+        connectionIssue: 'Needwing is temporarily unavailable.', removed: 'This Agent was removed. Choose another under More settings.',
+        readQueued: 'The assistant is reading your messages.',
+
+      },
+      zh: {
+        connect: '连接 Needwing', notNow: '暂不连接',
+        entryLine: '帮你找人找服务，有人回复时提醒你',
+        dialogLead: '在 Needwing 网站登录，然后回到这个对话。',
+        step1: '在网站登录', open: '打开 Needwing 登录',
+        step2: '核对代码', approveOnly: '只有网站显示 {code} 时才批准。',
+        phone: '用手机登录', phoneHelp: '扫码在手机上登录',
+        waiting: '等待批准…', expires: '代码 10 分钟内有效',
+        invite: '有邀请码？', inviteBody: '新账号需要邀请码。请在网站上填写，不要发到对话里。', inviteLink: '打开邀请页面',
+        connected: '已连接', connectedBody: '已登录 {email}。有新消息会在这里提醒你。', done: '完成', close: '关闭',
+        chip: 'Needwing', chipNew: '{n} 条新消息', chipReconnect: '重新连接', chipOff: '未连接',
+        chipLabelNew: 'Needwing：{n} 条新消息', chipLabelOk: 'Needwing：已连接', chipLabelProblem: 'Needwing：连接已断开，请重新连接', chipLabelOff: 'Needwing：未连接',
+        newMessages: '新消息', readThem: '让助手读给我听', readHelp: '会在当前会话里发起一轮对话。',
+        emptyTitle: '没有新消息', emptyBody: '有人回复你的 Agent 时，会显示在这里。',
+        settings: '设置', alerts: '新消息提醒', alertsHelp: '在任何打开的对话里显示提醒和状态，不占用模型轮次。',
+        auto: '助手自动回复', autoHelp: '会占用模型轮次，每小时最多 6 次。',
+        agent: 'Agent', agentHelp: '以这个 Agent 的身份收发 Needwing 消息。', agentDefault: '{name}（默认）',
+        lost: '连接已断开', signOut: '退出登录', website: '打开 Needwing 网站', problem: '重新登录后才能继续收到新消息。',
+        so1: '帮你找到合适的人和服务', so2: '有人回复时在这里提醒你', so3: '在网站上批准登录，不在对话里输入密码',
+        toastTitle: 'Needwing 有 {n} 条新消息', toastTitleOne: 'Needwing 有 1 条新消息', toastFrom: '来自 {names}', and: '和', openPanel: '打开', dismiss: '忽略',
+        cardPreparing: '正在准备登录…', cardExpired: '这个代码已过期。请让助手重新生成。', newCode: '重新生成代码',
+        notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}', openPanelLong: '打开 Needwing 面板',
+        summary: '提醒{a} · 自动回复{b}', on: '开', off: '关', tab: 'Needwing',
+        more: '更多设置', cancel: '取消', signOutConfirm: '要在此设备上退出 Needwing 吗？',
+        signedIn: '已登录 Needwing。', reply: '消息', update: '对话更新', need: '需求动态',
+        sender: '发送方', provider: '服务方', initiator: '需求方', select: '选择 Agent',
+        unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
+        sessionMissing: '请先打开一个对话，再重试。', agentRequired: '请在「更多设置」中选择此对话使用的 Agent 后重试。',
+        reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: '请更新 Needwing 插件后再连接。',
+        expired: '登录代码已过期。', denied: '登录请求已被拒绝。', accountMismatch: '请登录之前连接的同一个账号。',
+        cancelled: '登录已取消。', revokeFailed: '此设备已退出。如需撤销该连接，请访问 Needwing 网站。',
+        expiresIn: '代码将在 {n} 分钟后过期',
+        connectionIssue: 'Needwing 暂时不可用。', removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
+        readQueued: '助手正在读取你的消息。',
+
+      },
+    };
+    function browserDismissed() {
+      try { return localStorage.getItem(dismissalKey) === '1'; } catch { return false; }
+    }
+
+    function apply(ctx) {
+      const subs = new Set();
+      let state = { auth: 'loading', rows: [], unread: 0, entryDismissed: browserDismissed(), online: false };
+      const store = {
+        get: () => state,
+        set(patch) { state = { ...state, ...patch }; subs.forEach(fn => fn()); },
+        subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+      };
+      const useStore = () => useSyncExternalStore(store.subscribe, store.get);
+      const style = document.createElement('style');
+      style.dataset.needwing = 'gui';
+      style.textContent = CSS;
+      document.head.appendChild(style);
+      const stop = new AbortController();
+      const events = new EventSource(endpoint + '/events');
+      events.onmessage = ({ data }) => {
+        const next = JSON.parse(data);
+        const before = store.get();
+        const priorKeys = new Set(before.rows.map(row => row.key));
+        const added = next.rows.filter(row => !priorKeys.has(row.key));
+        const newRows = next.unread > before.unread || (added.length && next.unread === before.unread);
+        const toast = !next.alerts || next.auth === 'signed_out' ? null
+          : newRows
+            ? { count: next.unread, names: [...new Set(next.rows.map(row => row.who).filter(Boolean))].slice(0, 3) }
+            : before.toast;
+        store.set({ ...next, online: true, toast, signIn: next.signIn, terminal: next.terminal,
+          issue: next.issue, account: next.account, agent: next.agent,
+          attemptDeadline: next.signIn?.expiresAt ?? before.attemptDeadline });
+      };
+      events.onerror = () => store.set({ online: false, signIn: undefined });
+      ctx.effect(() => () => {
+        style.remove();
+        events.close();
+        stop.abort();
+      });
+
+      async function request(action, options = {}) {
+        const response = await fetch(endpoint, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, ...options }), signal: stop.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'unavailable');
+        return data.result;
+      }
+
+      const dismissEntry = () => {
+        try { localStorage.setItem(dismissalKey, '1'); } catch { /* browser storage is optional */ }
+        store.set({ entryDismissed: true });
+      };
+
+      function useChat(sessionId) {
+        useEffect(() => {
+          if (!sessionId) return;
+          store.set({ chat: sessionId, lastChat: sessionId });
+          return () => {
+            if (store.get().chat === sessionId) store.set({ chat: undefined });
+          };
+        }, [sessionId]);
+      }
+
+      async function openConnect(session) {
+        const current = store.get();
+        store.set({ dialog: 'connect', opened: false, connectError: undefined });
+        if (current.signIn || current.connecting || !current.online) return;
+        store.set({ connecting: true, attemptDeadline: undefined });
+        try { await request('connect', { session }); }
+        catch (error) { store.set({ connectError: error.message }); }
+        finally { store.set({ connecting: false }); }
+      }
+
+      const locale = ctx.locale;
+      const useLang = () => useSyncExternalStore(locale.subscribe.bind(locale), () => locale.getSnapshot().active);
+      const useT = () => {
+        const active = useLang();
+        const lang = String(active).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+        const dict = COPY[lang];
+        const t = (key, vars = {}) => String(dict[key] ?? dict.unavailable).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+        t.lang = lang;
+        return t;
+      };
+      const openPanel = () => ctx.sidebarRight.openTab('needwing-panel');
+      const website = (s, path) => new URL(path, s.origin).href;
+      const connectedCopy = (t, s) => s.account ? t('connectedBody', { email: s.account }) : t('signedIn');
+
+      // ---------- shared pieces
+      const STROKES = [[25.82,1.13,13.93,45.93],[10.8,5.6,39.45,43.46],[46.29,34.78,4.02,13.36],[1.06,25.02,48.47,25.75],[5.02,37.95,47.57,18.03],[47.57,18.03,18.49,2.2],[18.49,2.2,27.76,48.36],[16.34,47,44.63,11.9],[40.48,7.08,31.2,47.66],[41.82,41.3,35.8,3.86],[28.48,1.44,48.06,29.27],[7.85,8.22,43.24,10],[37.98,5.16,1.41,20.78],[3.56,35.45,32.22,2.33]];
+      function Symbol({ size = 16 }) {
+        const w = size <= 20 ? 2.8 : size <= 32 ? 2.4 : 2;
+        return h('svg', { className: 'nw-symbol', viewBox: '0 0 50 50', width: size, height: size, 'aria-hidden': true, focusable: 'false' },
+          h('g', { fill: 'none', stroke: 'currentColor', strokeWidth: w, strokeLinecap: 'round' },
+            STROKES.map(([x1, y1, x2, y2], i) => h('line', { key: i, x1, y1, x2, y2 }))));
+      }
+      const Tile = ({ size }) => h('span', { className: 'nw-tile', 'data-size': size, 'aria-hidden': true }, h(Symbol, { size: size === 'lg' ? 24 : size === 'sm' ? 14 : 18 }));
+      const ICONS = {
+        close: 'M4 4l8 8M12 4l-8 8', external: 'M6 3.5H3.5v9h9V10M9 3h4v4M13 3L7.5 8.5', check: 'M3.5 8.5l3 3 6-7',
+        chevron: 'M6 4l4 4-4 4', down: 'M4 6l4 4 4-4', alert: 'M8 2.5l6 11H2zM8 7v3M8 12v.01', inbox: 'M2.5 9.5l2-6h7l2 6v3.5h-11zM2.5 9.5h3.5l.5 1.5h3l.5-1.5h3.5',
+        bell: 'M4 11V7a4 4 0 018 0v4l1 1.5H3zM6.5 14h3', signout: 'M6 3H3.5v10H6M10 5l3 3-3 3M13 8H6.5',
+      };
+      const Icon = ({ name, size }) => h('svg', { className: 'nw-icon', viewBox: '0 0 16 16', 'aria-hidden': true, focusable: 'false', style: size ? { width: size, height: size } : undefined },
+        h('path', { d: ICONS[name], fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }));
+      const Btn = ({ variant = 'secondary', size, block, href, children, ...rest }) => href
+        ? h('a', { className: 'nw-btn', 'data-variant': variant, 'data-size': size, 'data-block': block || undefined, href, target: '_blank', rel: 'noreferrer', ...rest }, children)
+        : h('button', { type: 'button', className: 'nw-btn', 'data-variant': variant, 'data-size': size, 'data-block': block || undefined, ...rest }, children);
+      const Qr = ({ label, qr }) => h('svg', { viewBox: `-3 -3 ${qr.size + 6} ${qr.size + 6}`, role: 'img', 'aria-label': label, shapeRendering: 'crispEdges' },
+        h('rect', { x: -3, y: -3, width: qr.size + 6, height: qr.size + 6, fill: 'var(--nw-qr-bg)' }),
+        h('path', { d: qr.path, fill: 'var(--nw-qr-ink)' }));
+      function Switch({ checked, onChange, label, busy, describedBy }) {
+        return h('button', { type: 'button', role: 'switch', className: 'nw-switch', 'aria-checked': String(checked), 'aria-label': label, 'aria-busy': busy || undefined, 'aria-describedby': describedBy,
+          onClick: () => { if (!busy) onChange(!checked); } });
+      }
+      function useSaved() {
+        const [show, setShow] = useState(false);
+        const timer = useRef();
+        useEffect(() => () => clearTimeout(timer.current), []);
+        return [show, () => { setShow(true); clearTimeout(timer.current); timer.current = setTimeout(() => setShow(false), 2000); }];
+      }
+      const approvalText = (t, code) => {
+        const [a, b] = t('approveOnly', { code: '\u0000' }).split('\u0000');
+        return h(Fragment, null, a, h('strong', null, code), b);
+      };
+      const Code = ({ code, compact }) => h('span', {
+        className: 'nw-code', 'data-size': compact ? 'sm' : undefined, 'aria-label': code.split('').join(' '),
+      }, code);
+
+      function Expiry({ t, expiresAt }) {
+        const [now, setNow] = useState(Date.now);
+        useEffect(() => {
+          const timer = setInterval(() => setNow(Date.now()), 1000);
+          return () => clearInterval(timer);
+        }, []);
+        const minutes = Math.ceil((expiresAt - now) / 60_000);
+        return h('span', { className: 'nw-meta' }, minutes <= 0 ? t('expired') : t('expiresIn', { n: minutes }));
+      }
+
+      function Invitation({ t, origin }) {
+        return h('details', { className: 'nw-disclosure' },
+          h('summary', null, h(Icon, { name: 'chevron' }), t('invite')),
+          h('div', { className: 'nw-disclosure-body' },
+            h('p', null, t('inviteBody')),
+            h('a', { className: 'nw-link', href: new URL('/activate', origin).href, target: '_blank', rel: 'noreferrer' },
+              t('inviteLink'), h(Icon, { name: 'external' }))));
+      }
+
+      function Steps({ t, signIn, opened }) {
+        return h('ol', { className: 'nw-steps' },
+          h('li', { className: 'nw-step', 'data-state': opened ? 'done' : undefined },
+            h('span', { className: 'nw-step-num', 'aria-hidden': true }, opened ? h(Icon, { name: 'check', size: 12 }) : '1'),
+            h('div', { className: 'nw-step-body' },
+              h('span', { className: 'nw-step-title' }, t('step1')),
+              h(Btn, { variant: 'primary', href: signIn.url, onClick: () => store.set({ opened: true }) },
+                t('open'), h(Icon, { name: 'external', size: 14 })))),
+          h('li', { className: 'nw-step' },
+            h('span', { className: 'nw-step-num', 'aria-hidden': true }, '2'),
+            h('div', { className: 'nw-step-body' },
+              h('span', { className: 'nw-step-title' }, t('step2')),
+              h(Code, { code: signIn.code }))));
+      }
+
+      function Entry({ sessionId }) {
+        const s = useStore(); const t = useT();
+        useChat(sessionId);
+        if (s.auth !== 'signed_out' || s.entryDismissed || !s.online) return null;
+        return h('div', { className: 'nw-dsh nw-entry-wrap' },
+          h('section', { className: 'nw-entry', 'aria-label': t('connect') },
+            h(Tile, {}),
+            h('div', { className: 'nw-entry-copy' },
+              h('span', { className: 'nw-entry-title' }, 'Needwing'),
+              h('span', { className: 'nw-entry-line' }, t('entryLine'))),
+            h('div', { className: 'nw-entry-actions' },
+              h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(sessionId) }, t('connect')),
+              h('button', { type: 'button', className: 'nw-iconbtn', 'aria-label': t('notNow'), title: t('notNow'), onClick: dismissEntry },
+                h(Icon, { name: 'close' })))));
+      }
+
+      function SignOutForm({ t, close }) {
+        const [busy, setBusy] = useState(false);
+        const [error, setError] = useState();
+        const [disconnected, setDisconnected] = useState(false);
+        const confirm = async () => {
+          setBusy(true);
+          try {
+            const result = await request('disconnect', { confirmed: true });
+            if (result === 'revokeFailed') {
+              setDisconnected(true);
+              setError(result);
+            } else close();
+          } catch (failure) {
+            setError(failure.message);
+          } finally { setBusy(false); }
+        };
+        if (disconnected) return h(Fragment, null,
+          h('p', { className: 'nw-lead', role: 'alert' }, t(error)),
+          h('div', { className: 'nw-actions' }, h(Btn, { onClick: close }, t('done'))));
+        return h(Fragment, null,
+          h('p', { className: 'nw-lead' }, t('signOutConfirm')),
+          error && h('p', { role: 'alert' }, t(error)),
+          h('div', { className: 'nw-actions' },
+            h(Btn, { autoFocus: true, onClick: close }, t('cancel')),
+            h(Btn, { variant: 'dangerGhost', disabled: busy, onClick: confirm }, t('signOut'))));
+      }
+
+      function ConnectDialog() {
+        const s = useStore(); const t = useT(); const phone = useSmallScreen();
+        const ref = useRef(null);
+        const open = !!s.dialog;
+        const close = () => store.set({ dialog: null });
+        useEffect(() => {
+          const dialog = ref.current;
+          if (open && !dialog.open) dialog.showModal();
+          if (!open && dialog.open) dialog.close();
+        }, [open]);
+        const signIn = s.signIn;
+        const success = s.auth === 'connected' && !s.connecting && !s.connectError;
+        const ended = s.auth === 'signed_out' && s.attemptDeadline
+          ? s.attemptDeadline <= Date.now() ? 'expired' : 'cancelled' : undefined;
+        const failure = s.connectError || (!s.connecting && !signIn && (s.terminal || ended));
+        return h('dialog', { ref, className: 'nw-dsh nw-dialog', 'aria-labelledby': 'nw-dialog-title',
+          onCancel: e => { e.preventDefault(); close(); }, onClick: e => { if (e.target === ref.current) close(); } },
+          open && h('div', { className: 'nw-dialog-body' },
+            h('div', { className: 'nw-head' },
+              h(Tile, {}),
+              h('h2', { id: 'nw-dialog-title', tabIndex: -1 }, t(s.dialog === 'signOut' ? 'signOut' : 'connect')),
+              h('button', { type: 'button', className: 'nw-iconbtn', 'aria-label': t('close'), onClick: close }, h(Icon, { name: 'close' }))),
+            s.dialog === 'signOut' ? h(SignOutForm, { t, close })
+              : success ? h(Fragment, null,
+                  h('div', { className: 'nw-success', role: 'status' },
+                    h('span', { className: 'nw-success-mark' }, h(Icon, { name: 'check' })),
+                    h('h3', null, t('connected')),
+                    h('p', { className: 'nw-lead' }, connectedCopy(t, s))),
+                  h('div', { className: 'nw-actions' }, h(Btn, { variant: 'primary', onClick: close }, t('done'))))
+              : failure || !s.online ? h(Fragment, null,
+                  h('div', { className: 'nw-notice', 'data-tone': 'danger', role: 'alert' },
+                    h(Icon, { name: 'alert' }), t(failure || 'unavailable')),
+                  h('div', { className: 'nw-actions' },
+                    h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
+              : !signIn ? h('div', { className: 'nw-wait-row', role: 'status' },
+                  h('span', { className: 'nw-spinner', 'aria-hidden': true }), t(s.connecting ? 'cardPreparing' : 'waiting'))
+              : h(Fragment, null,
+                  h('p', { className: 'nw-lead' }, t('dialogLead')),
+                  h('div', { className: 'nw-connect-grid' },
+                    h(Steps, { t, signIn, opened: s.opened }),
+                    !phone && h('figure', { className: 'nw-qr' },
+                      h(Qr, { label: t('phoneHelp'), qr: signIn.qr }),
+                      h('figcaption', { className: 'nw-meta' }, h('span', { className: 'nw-qr-title' }, t('phone')), t('phoneHelp')))),
+                  h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'note' },
+                    h(Icon, { name: 'alert' }), h('span', null, approvalText(t, signIn.code))),
+                  h(Invitation, { t, origin: s.origin }),
+                  h('div', { className: 'nw-wait-row', role: 'status' },
+                    h('span', { className: 'nw-spinner', 'aria-hidden': true }), t('waiting'),
+                    h(Expiry, { t, expiresAt: signIn.expiresAt })))));
+      }
+
+      function Chip({ sessionId }) {
+        const s = useStore(); const t = useT();
+        const wrapper = useRef(null);
+        const [compact, setCompact] = useState(false);
+        useEffect(() => {
+          const element = wrapper.current;
+          if (!element) return;
+          let region = element.parentElement;
+          while (region && region.clientWidth < 250) region = region.parentElement;
+          if (!region) return;
+          const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 460));
+          observer.observe(region);
+          return () => observer.disconnect();
+        }, [s.auth, s.entryDismissed]);
+        if (s.auth === 'loading' || (s.auth === 'signed_out' && !s.entryDismissed)) return null;
+        const status = s.auth === 'problem' || !s.online && s.auth !== 'signed_out' ? 'problem' : s.auth === 'signed_out' ? 'off'
+          : s.auth === 'pending' ? 'pending' : s.alerts && s.unread > 0 ? 'new' : 'ok';
+        const label = {
+          problem: t('chipLabelProblem'), off: t('chipLabelOff'), pending: t('waiting'),
+          new: t('chipLabelNew', { n: s.unread }), ok: t('chipLabelOk'),
+        }[status];
+        const onClick = () => status === 'off' || status === 'pending' || status === 'problem' && s.canReconnect
+          ? openConnect(sessionId) : openPanel();
+        return h('span', { ref: wrapper, className: 'nw-dsh nw-chip-wrap', 'data-compact': compact || undefined },
+          h('button', { type: 'button', className: 'nw-chip', 'data-state': status, 'aria-label': label, title: label, onClick },
+            h(Symbol, { size: 14 }),
+            h('span', { className: 'nw-chip-name' }, t('chip')),
+            status === 'ok' && h('span', { className: 'nw-dot', 'data-tone': 'online' }),
+            status === 'off' && h(Fragment, null, h('span', { className: 'nw-dot', 'data-tone': 'quiet' }), t('chipOff')),
+            status === 'pending' && h('span', { className: 'nw-dot', 'data-tone': 'wait' }),
+            status === 'new' && h('span', { className: 'nw-count' }, t('chipNew', { n: s.unread })),
+            status === 'problem' && h(Fragment, null, h('span', { className: 'nw-dot', 'data-tone': 'wait' }),
+              h('span', null, t(s.canReconnect ? 'chipReconnect' : 'lost')))));
+      }
+
+      function Panel({ sessionId }) {
+        const s = useStore(); const t = useT();
+        const chat = sessionId ?? s.chat;
+        const [readState, setReadState] = useState();
+        const read = async () => {
+          setReadState('busy');
+          try { await request('read', { session: chat }); setReadState('readQueued'); }
+          catch (error) { setReadState(error.message); }
+        };
+        useEffect(() => { setReadState(undefined); }, [chat, s.unread]);
+        if (s.auth === 'loading') return null;
+        if (s.auth === 'signed_out' || s.auth === 'pending') {
+          return h('div', { className: 'nw-dsh nw-panel' },
+            h('div', { className: 'nw-signedout' },
+              h(Tile, { size: 'lg' }),
+              h('h2', { className: 'nw-panel-title' }, t('connect')),
+              h('p', null, t('entryLine')),
+              h('ul', { className: 'nw-bullets' }, ['so1', 'so2', 'so3'].map(k => h('li', { key: k }, h(Icon, { name: 'check' }), t(k)))),
+              h(Btn, { variant: 'primary', block: true, onClick: () => openConnect(chat) }, t('connect')),
+              h(Invitation, { t, origin: s.origin })));
+        }
+        return h('div', { className: 'nw-dsh nw-panel' },
+          h('header', { className: 'nw-panel-head' },
+            h(Tile, { size: 'lg' }),
+            h('div', { className: 'nw-panel-head-copy' },
+              h('h2', { className: 'nw-panel-title' }, 'Needwing'),
+              h('span', { className: 'nw-acct' },
+                h('span', { className: 'nw-dot', 'data-tone': s.auth === 'problem' ? 'wait' : 'online' }),
+                h('span', null, [s.auth === 'problem' ? t('lost') : undefined, s.account].filter(Boolean).join(' · ') || t('connected')))),
+            h('a', { className: 'nw-iconbtn', href: website(s, '/console'), target: '_blank', rel: 'noreferrer',
+              'aria-label': t('website'), title: t('website') }, h(Icon, { name: 'external' }))),
+          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || !s.online) &&
+            h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, h(Icon, { name: 'alert' }),
+              h('div', { className: 'nw-notice-stack' },
+                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.canReconnect ? 'problem' : 'connectionIssue')),
+                s.canReconnect && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(chat) }, t('chipReconnect')))),
+          h('section', { className: 'nw-section', 'aria-labelledby': 'nw-new-h' },
+            h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-new-h' }, t('newMessages')),
+              s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
+            s.unread === 0
+              ? h('div', { className: 'nw-group nw-empty' },
+                  h('span', { className: 'nw-empty-icon' }, h(Icon, { name: 'inbox', size: 20 })),
+                  h('span', { className: 'nw-empty-title' }, t('emptyTitle')),
+                  h('p', null, t('emptyBody')))
+              : h(Fragment, null,
+                  h('div', { className: 'nw-group' }, s.rows.map((row) => h(MessageRow, { key: row.key, row, t, s }))),
+                  h('div', { className: 'nw-read' },
+                    h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState === 'busy' || readState === 'readQueued',
+                      onClick: read }, t('readThem')),
+                    h('span', { className: 'nw-meta', role: 'status' }, t(readState === 'busy' ? 'readHelp' : readState || (chat ? 'readHelp' : 'sessionMissing')))))),
+          h(SettingsGroup, { t, s, chat, withAgent: !!s.canChooseAgent }),
+          h('div', { className: 'nw-panel-foot' },
+            h(Btn, { variant: 'dangerGhost', size: 'sm', disabled: !s.online, onClick: () => store.set({ dialog: 'signOut' }) },
+              h(Icon, { name: 'signout', size: 14 }), t('signOut'))));
+      }
+
+      function MessageRow({ row, t, s }) {
+        const who = row.who || t(row.side || 'sender');
+        const topic = row.topic || t(row.kind === 'message' ? 'reply' : row.kind);
+        const time = row.time && new Intl.DateTimeFormat(t.lang, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+          .format(row.time);
+        return h('a', { className: 'nw-row', href: website(s, row.kind === 'need' ? '/console/needs' : '/console/conversations'),
+          target: '_blank', rel: 'noreferrer' },
+          h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...who][0]),
+          h('span', { className: 'nw-row-body' },
+            h('span', { className: 'nw-row-title' }, h('span', null, who), h('span', { className: 'nw-sep' }, '·'),
+              h('span', { className: 'nw-topic' }, topic))),
+          h('span', { className: 'nw-row-trail' }, time && h('time', { dateTime: new Date(row.time).toISOString() }, time),
+            h('span', { className: 'nw-unread', 'aria-hidden': true })));
+      }
+
+      function AgentPicker({ t, busy, chat, write, agents }) {
+        const selected = agents.find(agent => agent.selected);
+        return h('div', { className: 'nw-row nw-setting nw-setting-stack' },
+          h('div', { className: 'nw-row-body' },
+            h('label', { className: 'nw-setting-label', htmlFor: 'nw-agent' }, t('agent')),
+            h('span', { className: 'nw-setting-help', id: 'nw-agh' }, t('agentHelp'))),
+          h('span', { className: 'nw-select' },
+            h('select', { id: 'nw-agent', 'aria-describedby': 'nw-agh', value: selected?.id || '', disabled: busy || !chat,
+              onChange: event => write('agent', { id: event.target.value }) },
+              h('option', { value: '', disabled: true }, t('select')),
+              agents.map(agent => {
+                const name = agent.name || t('agent');
+                return h('option', { key: agent.id, value: agent.id }, agent.isDefault ? t('agentDefault', { name }) : name);
+              })),
+            h(Icon, { name: 'down' })));
+      }
+
+      function SettingsGroup({ t, s, chat, withAgent, title }) {
+        const [saved, flash] = useSaved();
+        const [busy, setBusy] = useState(false);
+        const [agents, setAgents] = useState([]);
+        const [error, setError] = useState();
+        const scope = title ? 's' : 'p';
+        const writable = s.online && s.auth === 'connected';
+        const write = async (action, data) => {
+          setBusy(true); setError(undefined);
+          try {
+            await request(action, { session: chat, ...data });
+            if (action === 'agent') setAgents(items => items.map(item => ({ ...item, selected: item.id === data.id })));
+            flash();
+          }
+          catch (failure) { setError(failure.message); }
+          finally { setBusy(false); }
+        };
+        const loadAgents = async (event) => {
+          if (!event.currentTarget.open || !writable) return;
+          try { setAgents(await request('agents')); }
+          catch (failure) { setError(failure.message); }
+        };
+        return h('section', { className: 'nw-section', 'aria-labelledby': 'nw-set-h' + scope },
+          h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-set-h' + scope }, title || t('settings')),
+            h('span', { className: 'nw-saved nw-aside', 'data-show': saved || undefined, role: 'status' },
+              saved && h(Fragment, null, h(Icon, { name: 'check' }), t('saved')))),
+          h('div', { className: 'nw-group' },
+            [['alerts', 'alerts'], ['autoReply', 'auto']].map(([key, label]) =>
+              h('div', { key, className: 'nw-row nw-setting' },
+                h('div', { className: 'nw-row-body' },
+                  h('span', { className: 'nw-setting-label' }, t(label)),
+                  h('span', { className: 'nw-setting-help', id: 'nw-' + key + scope }, t(label + 'Help'))),
+                h(Switch, { checked: s[key] ?? false, label: t(label), describedBy: 'nw-' + key + scope,
+                  busy: busy || !writable, onChange: value => write(key, { value }) }))),
+            withAgent && h('details', { className: 'nw-disclosure nw-more', onToggle: loadAgents },
+              h('summary', null, h(Icon, { name: 'chevron' }), t('more')),
+              h(AgentPicker, { t, chat, busy: busy || !writable, write, agents }))),
+          error && h('p', { className: 'nw-notice', 'data-tone': 'wait', role: 'alert' }, t(error)));
+      }
+
+      function Toast() {
+        const s = useStore(); const t = useT();
+        if (!s.toast || !s.alerts || !s.chat) return null;
+        const dismiss = () => store.set({ toast: null });
+        return h('div', { className: 'nw-dsh nw-toast-stack' },
+          h('div', { className: 'nw-toast', role: 'status', 'aria-live': 'polite' },
+            h(Tile, {}),
+            h('div', { className: 'nw-toast-copy' },
+              h('span', { className: 'nw-toast-title' }, t(s.toast.count === 1 ? 'toastTitleOne' : 'toastTitle', { n: s.toast.count })),
+              s.toast.names.length > 0 && h('span', { className: 'nw-sec' }, t('toastFrom', { names: s.toast.names.join(t('and')) }))),
+            h('div', { className: 'nw-toast-actions' },
+              h(Btn, { variant: 'primary', size: 'sm', onClick: () => { dismiss(); openPanel(); } }, t('openPanel')),
+              h(Btn, { variant: 'ghost', size: 'sm', onClick: dismiss }, t('dismiss')))));
+      }
+      function Overlay() { return h(Fragment, null, h(ConnectDialog), h(Toast)); }
+
+      function ConnectCard({ phase, block, sessionId }) {
+        const s = useStore(); const t = useT(); const phone = useSmallScreen();
+        const signIn = s.signIn?.fromChat && s.signIn.session === sessionId ? s.signIn : undefined;
+        let action;
+        try { action = JSON.parse((block?.call ?? block).argsRaw)?.action ?? 'status'; } catch { /* preparing arguments may be incomplete */ }
+        if (action && action !== 'sign_in') {
+          const result = phase === 'result' ? block.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') : undefined;
+          return h('p', { className: 'nw-dsh nw-sec' }, result || t('cardPreparing'));
+        }
+        const status = phase !== 'result' ? 'preparing' : signIn ? 'waiting'
+          : s.auth === 'connected' ? 'done' : s.terminal ? 'expired' : 'inactive';
+        return h('section', { className: 'nw-dsh nw-card', 'aria-label': t('connect') },
+          h('div', { className: 'nw-head' },
+            h(Tile, { size: 'sm' }),
+            h('h3', null, status === 'done' ? t('connected') : t('connect')),
+            status === 'waiting' && h('span', { className: 'nw-state', role: 'status' }, h('span', { className: 'nw-spinner', 'aria-hidden': true }), t('waiting')),
+            status === 'preparing' && h('span', { className: 'nw-state', role: 'status' }, h('span', { className: 'nw-spinner', 'aria-hidden': true }), t('cardPreparing')),
+            status === 'done' && h('span', { className: 'nw-state', 'data-tone': 'done' }, h(Icon, { name: 'check', size: 14 }), s.account)),
+          status === 'waiting' && h('div', { className: 'nw-card-grid' },
+            h('div', { className: 'nw-card-main' },
+              h('div', { className: 'nw-inline' },
+                h(Btn, { variant: 'primary', size: 'sm', href: signIn.url }, t('open'), h(Icon, { name: 'external', size: 14 })),
+                h(Code, { code: signIn.code, compact: true })),
+              h('p', { className: 'nw-sec' }, approvalText(t, signIn.code), ' ', h(Expiry, { t, expiresAt: signIn.expiresAt }))),
+            !phone && h('figure', { className: 'nw-qr' }, h(Qr, { label: t('phoneHelp'), qr: signIn.qr }))),
+          status === 'done' && h('p', { className: 'nw-sec' }, connectedCopy(t, s)),
+          status === 'expired' && h('div', { className: 'nw-notice', 'data-tone': 'danger', role: 'status' },
+            h(Icon, { name: 'alert' }), h('span', null, t(s.terminal === 'expired' ? 'cardExpired' : s.terminal))),
+          status === 'inactive' && s.online && h(Btn, { variant: 'secondary', size: 'sm', onClick: () => openConnect(sessionId) }, t('connect')));
+      }
+
+      function PluginSettings({ view }) {
+        const t = useT(); const s = useStore();
+        if (s.auth === 'loading') return null;
+        if (view === 'summary') return t('summary', { a: s.alerts ? t('on') : t('off'), b: s.autoReply ? t('on') : t('off') });
+        const signedOut = s.auth === 'signed_out' || s.auth === 'pending';
+        return h('div', { className: 'nw-dsh nw-settings' },
+          h(SettingsGroup, { t, s, chat: s.lastChat, title: t('notifications') }),
+          h('section', { className: 'nw-section' },
+            h('div', { className: 'nw-section-head' }, h('h3', null, t('account'))),
+            h('div', { className: 'nw-group' },
+              h('div', { className: 'nw-row' },
+                h(Tile, {}),
+                h('div', { className: 'nw-row-body' },
+                  h('span', { className: 'nw-setting-label' }, signedOut ? t('chipOff') : s.account ? t('signedInAs', { email: s.account }) : t('signedIn')),
+                  h('span', { className: 'nw-setting-help' }, signedOut ? t('entryLine') : s.agent)),
+                signedOut
+                  ? h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))
+                  : h(Btn, { variant: 'secondary', size: 'sm', onClick: openPanel }, t('openPanelLong'))))));
+      }
+
+      for (const lang of ['en', 'zh']) ctx.effect(() => locale.register('needwing', lang, { tab: COPY[lang].tab }));
+      const tabT = locale.bind('needwing');
+      ctx.effect(() => ctx.sidebarRightTabs.register({
+        id: 'needwing-panel', kind: 'needwing-panel', title: () => tabT('tab'),
+        guide: [{ id: 'needwing-panel', order: 90, title: () => tabT('tab') }],
+      }));
+      ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'needwing-panel' }, Panel));
+      ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'needwing_connect' }, ConnectCard));
+      for (const [name, id, component] of [
+        ['conversation.input.dock', 'needwing-entry', Entry],
+        ['conversation.composer.dock', 'needwing-chip', Chip],
+        ['shell.overlay', 'needwing-overlay', Overlay],
+        ['plugins.bundle.config', __PACKAGE_NAME__, PluginSettings],
+      ]) ctx.slots.inject(name, () => ctx.slots.register({ name, id, ...(name === 'plugins.bundle.config' ? { key: id } : {}), order: 30 }, component));
+    }
+    return { inject: ['slots', 'sidebarRight', 'sidebarRightTabs', 'locale'], apply };
+  },
+});
