@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { InboxProjection } from "../lib/inbox-index.js";
 import { runInNewContext } from "node:vm";
-import { readJson } from "../lib/state.js";
+import { readJson, writeJson } from "../lib/state.js";
 import { handleGui } from "../lib/gui-route.js";
 import { guiAuth, inboxRows, qrFor } from "../lib/gui-state.js";
-import { acknowledgeInbox, BellJournal, clearInbox, unreadInbox } from "../lib/bell.js";
+import { acknowledgeInbox, BellJournal, clearInbox, migrateUnreadInbox, unreadInbox } from "../lib/bell.js";
 import { parsePage } from "../lib/waiter.js";
 import { scratch } from "./support/fixture.mjs";
 import { join } from "node:path";
@@ -73,6 +75,58 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   await clearInbox(dir, "connection", true);
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 0);
   await journal.stop();
+});
+
+test("many waiter pages retain 100 display rows, exact sparse receipts and a cached snapshot", async (t) => {
+  const { dir } = await scratch(t);
+  const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
+  const journal = new BellJournal({ logger: { warn() {} } }, dir, () => "", target,
+    { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} });
+  const reader = new InboxProjection(dir);
+  t.after(() => reader.close());
+  for (let offset = 0; offset < 4_000; offset += 100) {
+    const rows = Array.from({ length: 100 }, (_, index) => ({
+      pos: String((offset + index + 1) * 3), time: offset + index, kind: "message", topic: String(offset + index),
+    }));
+    const page = { cursor: { since: Number(rows.at(-1).pos), need: {} }, count: rows.length, rows, more: false };
+    await journal.record(page);
+    if (offset === 3_900) await journal.record(page);
+  }
+  const snapshot = reader.read("connection", "agent");
+  assert.equal(snapshot.unread, 4_000);
+  assert.equal(snapshot.rows.length, 100);
+  assert.equal(snapshot.rows[0].topic, "3999");
+  for (let check = 0; check < 50; check++) assert.strictEqual(reader.read("connection", "agent"), snapshot);
+  assert.ok((await stat(join(dir, "inbox.json"))).size < 1024);
+  const db = new DatabaseSync(join(dir, "inbox-index.sqlite"), { readOnly: true });
+  try {
+    assert.equal(db.prepare("SELECT count(*) AS count FROM display").get().count, 100);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM receipt").get().count, 4_000);
+  } finally { db.close(); }
+  await acknowledgeInbox(dir, "connection", "agent", {}, { pos: 6_001 });
+  const partial = reader.read("connection", "agent");
+  assert.equal(partial.unread, 2_000);
+  assert.equal(partial.rows.length, 100);
+  assert.strictEqual(reader.read("connection", "agent"), partial);
+  await journal.reseed();
+  assert.equal(reader.read("connection", "agent").unread, 0);
+  await journal.stop();
+});
+
+test("legacy inbox rows, watermarks and cursors migrate without losing receipts or reimporting rows", async (t) => {
+  const { dir } = await scratch(t);
+  const path = join(dir, "inbox.json");
+  const key = JSON.stringify(["connection", "agent", ""]);
+  const cursors = { [key]: { since: 5, need: {} } };
+  const old = { cursors, sent: [], unread: { [key]: [{ pos: "4", kind: "message" }, { pos: "5", kind: "message" }] },
+    acknowledged: { [JSON.stringify([key, null])]: "4" } };
+  await writeJson(path, old);
+  await migrateUnreadInbox(dir);
+  assert.deepEqual(await readJson(path), { cursors, sent: [] });
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
+  await writeJson(path, old); // Interruption after committing the index, before replacing the JSON.
+  await migrateUnreadInbox(dir);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
 });
 
 test("the GUI route validates bounded, exclusive browser actions", async () => {

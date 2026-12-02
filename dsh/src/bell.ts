@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
@@ -6,6 +5,7 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
 import type { InboxRow } from "./gui-state.js";
+import { clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexInboxPage, migrateInboxIndex } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
@@ -98,7 +98,7 @@ export class BellJournal {
 
   constructor(
     private readonly ctx: Context,
-    dir: string,
+    private readonly dir: string,
     private readonly copy: Copy,
     private readonly target: BellTarget,
     private readonly options: BellOptions,
@@ -132,14 +132,7 @@ export class BellJournal {
       const changed = JSON.stringify(prior) !== JSON.stringify(page.cursor);
       if (!changed && !page.count && !recovered) return;
       file.cursors[key] = page.cursor;
-      if (page.rows?.length) {
-        const rows = new Map((file.unread?.[key] ?? []).map((row) => [rowKey(row), row]));
-        for (const row of page.rows) {
-          const watermark = file.acknowledged?.[ackKey(key, row.lane)];
-          if (!watermark || BigInt(row.pos) > BigInt(watermark)) rows.set(rowKey(row), row);
-        }
-        (file.unread ??= {})[key] = [...rows.values()];
-      }
+      if (page.rows?.length) indexInboxPage(this.dir, this.target.connection, this.target.agent, mailbox, page.rows);
       if (page.count && this.options.autoReply !== false) {
         if (!sameTarget(file.pending?.target, this.target)) file.pending = { target: this.target, queue: 0 };
         const pending = file.pending!;
@@ -156,10 +149,7 @@ export class BellJournal {
       const file = await this.load();
       const key = this.cursorKey(mailbox);
       delete file.cursors[key];
-      if (file.unread) delete file.unread[key];
-      for (const id of Object.keys(file.acknowledged ?? {})) {
-        if (JSON.parse(id)[0] === key) delete file.acknowledged![id];
-      }
+      clearIndexMailbox(this.dir, this.target.connection, this.target.agent, mailbox);
       await this.save(file);
     }));
   }
@@ -282,16 +272,12 @@ export class BellJournal {
 export async function clearInbox(dir: string, connection: string, clearCursors: boolean): Promise<void> {
   const path = join(dir, "inbox.json");
   const file = await readJson<Journal>(path);
+  if (clearCursors) clearIndexConnection(dir, connection);
   if (!file) return;
   if (file.pending?.target.connection === connection) delete file.pending;
   if (clearCursors) {
-    for (const keys of [file.cursors, file.unread ?? {}]) {
-      for (const key of Object.keys(keys)) {
-        if (JSON.parse(key)[0] === connection) delete keys[key];
-      }
-    }
-    for (const key of Object.keys(file.acknowledged ?? {})) {
-      if (JSON.parse(JSON.parse(key)[0])[0] === connection) delete file.acknowledged![key];
+    for (const key of Object.keys(file.cursors)) {
+      if (JSON.parse(key)[0] === connection) delete file.cursors[key];
     }
   }
   await writeJson(path, file, true);
@@ -305,23 +291,20 @@ function inboxKey(connection: string, agent?: string, mailbox?: string): string 
   return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
 }
 
-function rowKey(row: InboxRow): string { return JSON.stringify([row.lane, row.pos]); }
-
-function ackKey(inbox: string, lane?: InboxRow["lane"]): string { return JSON.stringify([inbox, lane]); }
+/** Import legacy unread metadata once under the grant lock. */
+export async function migrateUnreadInbox(dir: string): Promise<void> {
+  const path = join(dir, "inbox.json");
+  const old = await readJson<Journal>(path);
+  if (!old || (!old.unread && !old.acknowledged)) return;
+  const { unread, acknowledged, ...journal } = old;
+  migrateInboxIndex(dir, unread ?? {}, acknowledged ?? {});
+  await writeJson(path, journal, true);
+}
 
 export async function unreadInbox(dir: string, connection: string, agent?: string) {
-  const file = await readJson<Journal>(join(dir, "inbox.json"));
-  const rows = Object.entries(file?.unread ?? {}).flatMap(([key, entries]) => {
-    const [owner, acting] = JSON.parse(key);
-    if (owner !== connection || acting !== (agent ?? "")) return [];
-    return entries.map(({ pos, lane, ...row }) => ({
-      ...row,
-      // Stable only within this connection and mailbox. No service identifiers leave the host.
-      key: createHash("sha256").update(JSON.stringify([key, lane, pos])).digest("hex").slice(0, 24),
-    }));
-  });
-  rows.sort((a, b) => (b.time ?? 0) - (a.time ?? 0) || a.key.localeCompare(b.key));
-  return { unread: rows.length, rows: rows.slice(0, 100) };
+  const reader = new InboxProjection(dir);
+  try { return reader.read(connection, agent); }
+  finally { reader.close(); }
 }
 
 /** Called under the grant lock when the server accepts an acknowledgment. */
@@ -333,16 +316,5 @@ export async function acknowledgeInbox(
   if (lane ? typeof pos !== "string" || !/^\d{1,19}$/.test(pos)
     : typeof pos !== "number" || !Number.isSafeInteger(pos) || pos < 0) return;
   const mailbox = typeof args.provider_external_id === "string" ? args.provider_external_id : undefined;
-  const path = join(dir, "inbox.json");
-  const file = await readJson<Journal>(path) ?? { cursors: {}, sent: [] };
-  const key = inboxKey(connection, agent, mailbox);
-  const watermark = ackKey(key, lane);
-  const receipts = file.acknowledged ??= {};
-  const accepted = String(pos);
-  if (receipts[watermark] && BigInt(receipts[watermark]) >= BigInt(accepted)) return;
-  receipts[watermark] = accepted;
-  if (file.unread?.[key]) {
-    file.unread[key] = file.unread[key].filter((row) => row.lane !== lane || BigInt(row.pos) > BigInt(accepted));
-  }
-  await writeJson(path, file, true);
+  indexAcknowledgment(dir, connection, agent, mailbox, lane, String(pos));
 }

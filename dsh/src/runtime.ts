@@ -7,7 +7,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { acknowledgeInbox, BellJournal, clearInbox, enqueueFollowup, unreadInbox, type BellTarget } from "./bell.js";
+import { acknowledgeInbox, BellJournal, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
@@ -20,8 +20,11 @@ import { pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
 import { McpBridge, mcpPublicName } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
+import { InboxProjection } from "./inbox-index.js";
 import { pluginStateDir, privateDirectory, readJson, testNumber, writeJson } from "./state.js";
 import { runWaiter } from "./waiter.js";
+
+const emptyInbox = { unread: 0, rows: [] };
 
 interface BoundAgent { id: string; name?: string }
 
@@ -59,6 +62,7 @@ interface SignInFollowup {
 export class NeedwingRuntime {
   readonly copy: Copy;
   private readonly dir = resolve(pluginStateDir());
+  private readonly inboxProjection = new InboxProjection(this.dir);
   private readonly abort = new AbortController();
   private readonly lease: WaiterLease;
   private readonly challengeLease: WaiterLease;
@@ -83,6 +87,7 @@ export class NeedwingRuntime {
   private refreshNext = 0;
   private guiListeners = new Set<(snapshot: string | undefined) => void>();
   private guiSnapshot?: string;
+  private guiParts?: { header: string; inbox: ReturnType<InboxProjection["read"]> };
   private guiUpdate = 0;
 
   constructor(private readonly ctx: Context, private readonly origin: string, private readonly locale: Locale) {
@@ -120,6 +125,7 @@ export class NeedwingRuntime {
     const stopping = this.stopBackground();
     await this.bridge.close();
     await Promise.allSettled([this.ready, this.loop, this.challengeTask, this.commandTask, this.reconcileTask, stopping]);
+    this.inboxProjection.close();
     this.state = "pluginDisabled";
   }
 
@@ -221,6 +227,7 @@ export class NeedwingRuntime {
       this.guiListeners.delete(listener);
       if (!this.guiListeners.size) {
         this.guiSnapshot = undefined;
+        this.guiParts = undefined;
         this.guiUpdate++;
       }
     };
@@ -229,10 +236,13 @@ export class NeedwingRuntime {
   private publishGui(): void {
     if (!this.guiListeners.size || this.abort.signal.aborted) return;
     const update = ++this.guiUpdate;
-    void this.getGuiState().then((state) => {
+    void this.getGuiState().then(({ inbox, ...state }) => {
       if (update !== this.guiUpdate || this.abort.signal.aborted) return;
-      const next = JSON.stringify(state);
-      if (next === this.guiSnapshot) return;
+      const header = JSON.stringify(state);
+      if (this.guiParts?.header === header && this.guiParts.inbox === inbox) return;
+      const { signIn } = state;
+      const next = JSON.stringify({ ...state, ...inbox, signIn: signIn && { ...signIn, qr: qrFor(signIn.url) } });
+      this.guiParts = { header, inbox };
       this.guiSnapshot = next;
       for (const listener of this.guiListeners) listener(next);
     }).catch(() => this.ctx.logger.warn("Could not update Needwing browser state"));
@@ -242,11 +252,10 @@ export class NeedwingRuntime {
     await this.ready;
     const settings = this.settings;
     const state = guiAuth(this.origin, this.state, this.issue, this.notice, this.pending);
-    const { signIn } = state;
     const agent = settings && boundAgent(settings, settings.session);
-    const inbox = settings ? await unreadInbox(this.dir, settings.connection, agent?.id) : { unread: 0, rows: [] };
+    const inbox = settings ? this.inboxProjection.read(settings.connection, agent?.id) : emptyInbox;
     return {
-      ...state, ...inbox, signIn: signIn && { ...signIn, qr: qrFor(signIn.url) },
+      ...state, inbox,
       origin: this.origin, version: pluginVersion, account: maskEmail(this.account?.email) ?? settings?.maskedAccount,
       alerts: alertsEnabled(settings), autoReply: settings?.bell === "on",
       agent: displayLabel(agent?.name),
@@ -344,6 +353,10 @@ export class NeedwingRuntime {
 
   private async initialize(): Promise<void> {
     await privateDirectory(this.dir);
+    await this.ctx.credentials.modifyRecord(GRANT_KEY, async () => {
+      await migrateUnreadInbox(this.dir);
+      return undefined;
+    });
     // Remove predecessor spike files that may have held input or codes. The
     // plugin v0.1 stores outstanding authorization data through credentials.
     for (const name of ["device.json", "trial-request.json", "status.json"]) {
