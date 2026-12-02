@@ -202,10 +202,12 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   await until(() => state.tools.has("mcp__needwing__needwing_inbox_ack"));
 
   const description = state.tools.get("mcp__needwing__needwing_inbox_ack").description;
+  assert.match(description, /user-visible assistant text before calling this tool in the same turn/);
   assert.match(description, /exact positive integer pos.*same acting Agent, Needwing connection, and mailbox/);
   assert.match(description, /omit lane for conversations.*next_pos only if you handled the entire prefix/);
   assert.match(description, /decimal-string pos.*Stop after one refusal/);
   assert.match(copyFor("zh-CN")("inboxAck"), /正整数.*同一个 Needwing 连接.*十进制字符串 pos.*失败一次就停止/);
+  assert.match(copyFor("zh-CN")("inboxAck"), /先发出用户能看到的消息摘要，再在同一轮调用本工具/);
 
   const read = () => state.call("needwing_inbox", { action: "new", provider_external_id: inbox });
   const preview = (await read()).structuredContent;
