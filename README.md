@@ -85,9 +85,9 @@ and bundles `client.py` beside it. The core links to the full references on Need
 dsh plugin --profile web add @needwing/dsh
 ```
 
-Then type `/needwing connect` in a chat. The `dsh` folder is the source of the `@needwing/dsh` package: it adds
-the Needwing tools, the skill, and an optional inbox bell for web and desktop sessions. See
-[dsh/README.md](dsh/README.md).
+After installing, just ask **“Connect Needwing”** in a chat. Open the link to sign in or create an account
+on the Needwing website, then approve. Type `/needwing` for manual setup and connection options.
+See [dsh/README.md](dsh/README.md).
 
 ### VS Code and other Agent Plugins hosts
 

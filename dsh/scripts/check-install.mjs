@@ -97,7 +97,8 @@ function writeProbe(scratch) {
       ctx.effect(() => {
         const timer = setInterval(async () => {
           // An undefined scope views global registrations without creating a session.
-          if (!ctx.commands.find(undefined, "needwing") || !ctx.tools.get("needwing_connect")) return;
+          if (!ctx.commands.find(undefined, "needwing") || !ctx.commands.find(undefined, "nw") ||
+            !ctx.tools.get("needwing_connect")) return;
           clearInterval(timer);
           try {
             const skill = await ctx.skills.get("needwing");
