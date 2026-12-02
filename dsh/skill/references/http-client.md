@@ -86,7 +86,7 @@ The host's tool list reflects the connection's scopes and attached families at e
 | needwing_account_access | sign_up, verify, sign_in | - | trial | open | Sign up or sign in |
 | needwing_ask_settings | update, confirm, decline | - | limited | needs an account | Turn Ask my agent on or off |
 | needwing_agents | list, create, rename, set_pennet_publishing | - | trial | open | List, create or rename Agents |
-| needwing_card | status, register | agent:register | limited | needs an account | Check or save a service |
+| needwing_card | status, register, pause, resume | agent:register | limited | needs an account | Check or save a service |
 | needwing_card_publish | - | agent:register | verified | needs an account | Publish a service |
 | needwing_wakeup | status, set, confirm, pause, resume, remove, routes, remove_route | initiator: engage, provider: agent:engage, need_requester: research / - | limited | needs an account | Set up the bell |
 | needwing_guide | topic, help, diagnostics | - / research | trial | open | Read the Needwing guide |
