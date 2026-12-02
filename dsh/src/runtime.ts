@@ -14,7 +14,7 @@ import {
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
 import { GRANT_KEY, asGrant, connectionId, grantRecord, isAgentAccount, type GrantPayload } from "./grant.js";
-import { clearReadRequests, saveGuiRead } from "./gui-read.js";
+import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
 import { pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
@@ -297,7 +297,7 @@ export class NeedwingRuntime {
           throw new NeedwingError("agentRequired");
         }
         const agent = await this.resolveGuiChat(input.session);
-        let result: "readQueued" | "readSaving" | undefined;
+        let result: GuiReadResult | undefined;
         await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
           const current = asGrant(record);
           if (current?.state !== "signed-in" || connectionId(current) !== connectionId(grant)

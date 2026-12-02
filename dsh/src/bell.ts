@@ -60,6 +60,13 @@ interface BellOptions {
 
 type ResolvedAgent = Extract<Awaited<ReturnType<Context["sessionController"]["resolveAgent"]>>, { agent: unknown }>["agent"];
 
+export function hasFollowup(agent: ResolvedAgent, messageId: UserMessage["id"]): boolean {
+  return agent.session.snapshotEvents().some((event) =>
+    (event.type === "user/message" && event.data.id === messageId)
+    || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === messageId)),
+  );
+}
+
 /** Return true once this follow-up is durably queued, including on retry. */
 export async function enqueueFollowup(
   ctx: Context, agent: ResolvedAgent, notice: { text: string; summary: string; renewSignIn?: true },
@@ -67,10 +74,7 @@ export async function enqueueFollowup(
   beforeEnqueue: (id: UserMessage["id"]) => Promise<boolean>,
   afterAccept?: (id: UserMessage["id"]) => Promise<void>,
 ): Promise<boolean> {
-  const found = messageId && agent.session.snapshotEvents().some((event) =>
-    (event.type === "user/message" && event.data.id === messageId)
-    || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === messageId)),
-  );
+  const found = messageId && hasFollowup(agent, messageId);
   if (!found) {
     if (agent.status === "running") return false;
     const { text, summary, renewSignIn } = notice;

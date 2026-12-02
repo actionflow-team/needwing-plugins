@@ -57,6 +57,7 @@
         connectionIssue: 'Needwing is temporarily unavailable.', removed: 'This Agent was removed. Choose another under More settings.',
         readQueued: 'The assistant is reading your messages.',
         readSaving: 'The assistant started reading. Retry to save the chat.', retrySave: 'Retry saving',
+        readUncertain: 'Not sure the request went through. Check the chat before trying again.',
 
       },
       zh: {
@@ -95,6 +96,7 @@
         connectionIssue: 'Needwing 暂时不可用。', removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
         readQueued: '助手正在读取你的消息。',
         readSaving: '助手已开始读取。请重试保存对话。', retrySave: '重试保存',
+        readUncertain: '不确定请求是否已发出，请先看看对话再重试。',
 
       },
     };
@@ -409,7 +411,7 @@
         const [readState, setReadState] = useState(() => pendingReads.get(chat)?.status);
         const read = async () => {
           let pending = pendingReads.get(chat);
-          if (!pending) {
+          if (!pending || pending.status === 'readUncertain') {
             const id = [...crypto.getRandomValues(new Uint8Array(16))]
               .map(byte => byte.toString(16).padStart(2, '0')).join('');
             pending = { id };

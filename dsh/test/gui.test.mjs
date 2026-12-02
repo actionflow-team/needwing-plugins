@@ -235,3 +235,41 @@ test("the generated browser export contains no internal project name", async () 
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /af-|actionflow/i);
 });
+
+test("a recovered session requeues a lost accepted notice once and reports uncertain execution", async (t) => {
+  const { dir } = await scratch(t);
+  const { saveGuiRead } = await import("../lib/gui-read.js");
+  let failFlush = true, events = [];
+  const delivered = [];
+  const ctx = { sessions: { async flush() {
+    if (failFlush) throw Error("storage unavailable");
+    return true;
+  } } };
+  const agent = () => ({
+    status: "idle",
+    session: { snapshotEvents: () => events },
+    followup(message) {
+      delivered.push(message.id);
+      events.push({ type: "agent/inbox/spliced", data: { inserted: [message] } });
+    },
+  });
+  const read = (id) => saveGuiRead(ctx, dir, "connection", "chat", id.repeat(32), agent(), { text: "Read", summary: "Read" });
+  assert.equal(await read("a"), "readSaving");
+  events = []; // The accepted event was in memory when the session was lost.
+  failFlush = false;
+  assert.equal(await read("a"), "readQueued");
+  assert.equal(events.length, 1);
+  assert.equal(delivered[0], delivered[1]);
+  assert.equal(await read("a"), "readQueued");
+  assert.equal(delivered.length, 2);
+  events = []; // A previously saved message might already have run.
+  assert.equal(await read("a"), "readUncertain");
+  assert.equal(delivered.length, 2);
+  failFlush = true;
+  assert.equal(await read("b"), "readSaving");
+  events = [];
+  assert.equal(await read("b"), "readSaving");
+  events = [];
+  assert.equal(await read("b"), "readUncertain");
+  assert.equal(delivered.length, 4);
+});
