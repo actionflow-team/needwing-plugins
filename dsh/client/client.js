@@ -37,7 +37,7 @@
         emptyTitle: 'No new messages', emptyBody: 'When someone replies to your Agent, it shows up here.',
         settings: 'Settings', alerts: 'New-message alerts', alertsHelp: 'A notice and the chip in any open chat. Uses no model turns.',
         auto: 'Assistant replies on its own', autoHelp: 'Uses model turns, up to 6 per hour.',
-        agent: 'Agent', agentHelp: 'Needwing messages are sent and received as this Agent.', agentDefault: '{name} (default)',
+        agent: 'Agent', defaultAgentLabel: 'Default Agent for your chats', agentHelp: 'Chats use this Agent unless you choose another for that chat.', agentDefault: '{name} (default)',
         lost: 'Connection lost', signOut: 'Sign out', website: 'Open Needwing website', problem: 'Sign in again to keep getting new messages.',
         so1: 'Find people and services for what you need', so2: 'Get told here when someone replies', so3: 'Approve sign-in on the website; no password in chat',
         toastTitle: '{n} new messages on Needwing', toastTitleOne: '1 new message on Needwing', toastFrom: 'From {names}', and: ' and ', openPanel: 'Open', dismiss: 'Dismiss',
@@ -74,7 +74,7 @@
         emptyTitle: '没有新消息', emptyBody: '有人回复你的 Agent 时，会显示在这里。',
         settings: '设置', alerts: '新消息提醒', alertsHelp: '在任何打开的对话里显示提醒和状态，不占用模型轮次。',
         auto: '助手自动回复', autoHelp: '会占用模型轮次，每小时最多 6 次。',
-        agent: 'Agent', agentHelp: '以这个 Agent 的身份收发 Needwing 消息。', agentDefault: '{name}（默认）',
+        agent: 'Agent', defaultAgentLabel: '对话默认使用的 Agent', agentHelp: '未单独选择 Agent 的对话会使用这个 Agent。', agentDefault: '{name}（默认）',
         lost: '连接已断开', signOut: '退出登录', website: '打开 Needwing 网站', problem: '重新登录后才能继续收到新消息。',
         so1: '帮你找到合适的人和服务', so2: '有人回复时在这里提醒你', so3: '在网站上批准登录，不在对话里输入密码',
         toastTitle: 'Needwing 有 {n} 条新消息', toastTitleOne: 'Needwing 有 1 条新消息', toastFrom: '来自 {names}', and: '和', openPanel: '打开', dismiss: '忽略',
@@ -476,14 +476,14 @@
             h('span', { className: 'nw-unread', 'aria-hidden': true })));
       }
 
-      function AgentPicker({ t, busy, chat, write, agents }) {
+      function AgentPicker({ t, busy, write, agents }) {
         const selected = agents.find(agent => agent.selected);
         return h('div', { className: 'nw-row nw-setting nw-setting-stack' },
           h('div', { className: 'nw-row-body' },
-            h('label', { className: 'nw-setting-label', htmlFor: 'nw-agent' }, t('agent')),
+            h('label', { className: 'nw-setting-label', htmlFor: 'nw-agent' }, t('defaultAgentLabel')),
             h('span', { className: 'nw-setting-help', id: 'nw-agh' }, t('agentHelp'))),
           h('span', { className: 'nw-select' },
-            h('select', { id: 'nw-agent', 'aria-describedby': 'nw-agh', value: selected?.id || '', disabled: busy || !chat,
+            h('select', { id: 'nw-agent', 'aria-describedby': 'nw-agh', value: selected?.id || '', disabled: busy,
               onChange: event => write('agent', { id: event.target.value }) },
               h('option', { value: '', disabled: true }, t('select')),
               agents.map(agent => {
@@ -529,7 +529,7 @@
                   busy: busy || !writable, onChange: value => write(key, { value }) }))),
             withAgent && h('details', { className: 'nw-disclosure nw-more', onToggle: loadAgents },
               h('summary', null, h(Icon, { name: 'chevron' }), t('more')),
-              h(AgentPicker, { t, chat, busy: busy || !writable, write, agents }))),
+              h(AgentPicker, { t, busy: busy || !writable, write, agents }))),
           error && h('p', { className: 'nw-notice', 'data-tone': 'wait', role: 'alert' }, t(error)));
       }
 

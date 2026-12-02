@@ -841,6 +841,36 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
 });
 
+test("the browser default Agent preserves two explicit chat bindings and the alert destination", async (t) => {
+  const state = await fixture(t);
+  const personal = "fedcba9876543210";
+  const fallback = "1122334455667788";
+  mockModelSignIn(state, { agents: [
+    { id: selected, name: "Work", is_default: true },
+    { id: personal, name: "Personal" },
+    { id: fallback, name: "Default for other chats" },
+  ] });
+  const signal = new AbortController().signal;
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  await state.command("agent " + selected, session);
+  await state.command("agent " + personal, "other-chat");
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  const before = await settings();
+  await state.runtime.guiAction({ action: "agent", id: fallback }, signal);
+  const after = await settings();
+  assert.deepEqual(after.agents, before.agents);
+  assert.equal(after.session, session);
+  assert.equal(after.generation, before.generation);
+  assert.equal(after.defaultAgent.id, fallback);
+  const picker = await state.runtime.guiAction({ action: "agents" }, signal);
+  assert.equal(picker.find(({ selected }) => selected).id, fallback);
+  await state.call("needwing_inbox", {}, session);
+  await state.call("needwing_send", {}, "other-chat");
+  await state.call("needwing_inbox", {}, "unbound-chat");
+  assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.agent), [selected, personal, fallback]);
+});
+
 test("read retries save the accepted notice after flush throws or a response is lost", async (t) => {
   const state = await fixture(t);
   const { agent, messages } = mockModelSignIn(state, {

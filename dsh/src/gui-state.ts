@@ -60,7 +60,7 @@ export type GuiAction =
   | { action: "connect"; session?: string } | { action: "read"; session: string; requestId: string }
   | { action: "alerts"; session?: string; value: boolean } | { action: "autoReply"; session?: string; value: boolean }
   | { action: "agents" }
-  | { action: "agent"; session: string; id: string }
+  | { action: "agent"; id: string }
   | { action: "disconnect"; confirmed: true };
 
 export function guiAction(input: unknown): GuiAction | undefined {
@@ -73,7 +73,7 @@ export function guiAction(input: unknown): GuiAction | undefined {
     case "alerts":
     case "autoReply": return typeof value === "boolean" && (session === undefined || chat) ? { action, value, session: chat } : undefined;
     case "agents": return { action };
-    case "agent": return chat && typeof id === "string" && /^[a-f\d-]{4,64}$/i.test(id) ? { action, session: chat, id } : undefined;
+    case "agent": return typeof id === "string" && /^[a-f\d-]{4,64}$/i.test(id) ? { action, id } : undefined;
     case "disconnect": return confirmed === true ? { action, confirmed } : undefined;
     default: return undefined;
   }

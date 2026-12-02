@@ -258,7 +258,7 @@ export class NeedwingRuntime {
       ...state, inbox,
       origin: this.origin, version: pluginVersion, account: maskEmail(this.account?.email) ?? settings?.maskedAccount,
       alerts: alertsEnabled(settings), autoReply: settings?.bell === "on",
-      agent: displayLabel(agent?.name),
+      agent: displayLabel(settings?.defaultAgent?.name),
       canChooseAgent: isAgentAccount(this.state) || this.issue === "agentRemoved",
       canReconnect: !!state.problem,
     };
@@ -311,16 +311,19 @@ export class NeedwingRuntime {
         return result ?? "readSaving";
       }
       if (!isAgentAccount(grant.accountLevel)) throw new NeedwingError("agentRequired");
-      if (input.action === "agent") await this.resolveGuiChat(input.session);
       const agents = await accountAgents(grant, active);
       if (input.action === "agents") {
-        const chosen = bellAgent(this.settings, grant);
+        const chosen = this.settings?.defaultAgent?.id;
         return agents.sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
           .map(({ id, name, isDefault }) => ({ id, name: displayLabel(name), isDefault, selected: id === chosen }));
       }
       const selected = agents.find(({ id }) => id === input.id);
       if (!selected) throw new NeedwingError("agentRequired");
-      await this.selectAgent(grant, input.session, selected, true);
+      await this.saveSettings(grant, (settings, active) => {
+        if (!isAgentAccount(active.accountLevel)) throw new NeedwingError("busy");
+        const { agentChoiceRequired: _choice, ...binding } = settings;
+        return { ...binding, defaultAgent: { id: selected.id, name: selected.name } };
+      });
       return "";
     });
   }
@@ -693,13 +696,11 @@ export class NeedwingRuntime {
   }
 
   private async selectAgent(
-    grant: GrantPayload, session: string, selected: BoundAgent, useForAlerts = false,
+    grant: GrantPayload, session: string, selected: BoundAgent,
   ): Promise<void> {
     await this.saveSettings(grant, (settings, active) => {
       if (!isAgentAccount(active.accountLevel)) throw new NeedwingError("busy");
-      const agents = { ...settings.agents, [session]: selected };
-      if (useForAlerts && settings.session) agents[settings.session] = selected;
-      return { ...settings, agents, ...(useForAlerts ? { defaultAgent: selected } : {}) };
+      return { ...settings, agents: { ...settings.agents, [session]: selected } };
     });
     if (this.issue === "agentRemoved") this.issue = undefined;
   }

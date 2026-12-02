@@ -138,7 +138,7 @@ test("the GUI route validates bounded, exclusive browser actions", async () => {
   for (const input of [
     { action: "connect", session: "a-session" }, { action: "connect" }, { action: "read", session: "a-session", requestId: "a".repeat(32) },
     { action: "alerts", value: true }, { action: "autoReply", value: false, session: "a-session" },
-    { action: "agents" }, { action: "agent", id: "abc123", session: "a-session" }, { action: "disconnect", confirmed: true },
+    { action: "agents" }, { action: "agent", id: "abc123" }, { action: "disconnect", confirmed: true },
   ]) {
     const reply = await submit(JSON.stringify({ ...input, text: "untrusted extra field" }));
     assert.equal(reply.status, 200);
