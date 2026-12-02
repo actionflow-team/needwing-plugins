@@ -815,22 +815,44 @@ for (const [outcome, gone] of [["denied", false], ["expired", false], ["denied",
   });
 }
 
-test("an automatically renewed link cannot renew itself again", async (t) => {
-  const state = await fixture(t);
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const { agent, messages, sources, requests } = mockModelSignIn(state);
-  agent.status = "idle";
-  await state.model("sign_in");
-  t.mock.timers.tick(5_000);
-  await until(async () => messages.length === 1 && !await readJson(join(state.dir, "sign-in.json")));
-  assert.equal(sources[0].renewSignIn, true);
-  await state.model("sign_in", session, state.work, true);
-  t.mock.timers.tick(5_000);
-  await until(() => messages.length === 2);
-  assert.equal(sources[1].renewSignIn, undefined);
-  assert.match(messages[1], /ask for another whenever I am ready/);
-  assert.equal(requests.challenges, 2);
-});
+for (const authentic of [false, true]) {
+  test(`registered sign-in tool treats identical expiry text as ${authentic ? "a real renewal" : "an ordinary user request"}`, async (t) => {
+    const state = await fixture(t);
+    await state.runtime.stop();
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const { agent, messages, sources, requests } = mockModelSignIn(state);
+    agent.status = "idle";
+    let stop;
+    apply({
+      ...state.ctx,
+      effect(callback) { stop = callback(); },
+      commands: { register: () => () => {} },
+      skills: { registerProvider: () => () => {} },
+    }, { origin, locale: "en" });
+    try {
+      const text = copyFor("en")("signInExpired");
+      const source = authentic
+        ? { kind: "needwing", form: "notice", summary: "Needwing sign-in link expired", renewSignIn: true }
+        : { kind: "user" };
+      const result = await state.tools.get("needwing_connect").execute({ action: "sign_in" }, {
+        signal: new AbortController().signal,
+        agent: { session: {
+          id: session, header: { cwd: state.work },
+          snapshotEvents: () => [{ type: "user/message", data: { source, content: [{ type: "text", text }] } }],
+        } },
+      });
+      assert.match(result.state, /Open Needwing to sign in/);
+      assert.equal((await readPending(state.credentials, origin)).renewed, authentic ? true : undefined);
+      t.mock.timers.tick(5_000);
+      await until(() => messages.length === 1);
+      assert.equal(sources[0].renewSignIn, authentic ? undefined : true);
+      assert.match(messages[0], authentic ? /ask for another whenever I am ready/ : /show me a fresh link/);
+      assert.equal(requests.challenges, 1);
+    } finally {
+      await stop?.();
+    }
+  });
+}
 
 for (const occupied of [false, true]) {
   test(`short command ${occupied ? "collision preserves /needwing" : "shares the handler and cleans up"}`, async (t) => {
