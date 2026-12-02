@@ -841,6 +841,19 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
 });
 
+test("a model cancel cannot retire browser sign-in in the same chat", async (t) => {
+  const state = await fixture(t);
+  mockModelSignIn(state);
+  await state.runtime.guiAction({ action: "connect", session }, new AbortController().signal);
+  const read = () => readPending(state.credentials, origin);
+  const pending = await read();
+  assert.equal(pending.fromGui, true);
+  assert.match(await state.model("cancel"), /browser dialog/);
+  assert.equal((await read()).id, pending.id);
+  await state.command("cancel");
+  assert.equal(await read(), undefined);
+});
+
 test("the browser default Agent preserves two explicit chat bindings and the alert destination", async (t) => {
   const state = await fixture(t);
   const personal = "fedcba9876543210";

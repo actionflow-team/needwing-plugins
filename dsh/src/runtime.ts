@@ -788,6 +788,7 @@ export class NeedwingRuntime {
   private async cancelSignInFromChat(session: string): Promise<string> {
     const pending = await readPending(this.ctx.credentials, this.origin);
     if (!pending) return this.copy("nothingToCancel");
+    if (pending.fromGui) return this.copy("signInBrowser");
     if (pending.session !== session || pending.previous || pending.operation.kind !== "device") {
       return this.copy("signInInProgress");
     }
