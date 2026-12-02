@@ -168,6 +168,11 @@ test("an expired trial email code gets code guidance from the private command", 
 
 test("inbox previews preserve receipts and acknowledging a handled prefix leaves the next arrival unread", async (t) => {
   const state = await fixture(t);
+  let instructions;
+  state.ctx.get = (name) => name === "systemPrompt" ? {
+    getSectionOrder: () => 0,
+    section(config) { instructions = config.text(); return () => {}; },
+  } : undefined;
   const rows = [{ pos: 11, seq: 3 }, { pos: 17, seq: 4 }];
   const inbox = "service-mailbox";
   let bookmark = 0;
@@ -203,11 +208,21 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
 
   const description = state.tools.get("mcp__needwing__needwing_inbox_ack").description;
   assert.match(description, /user-visible assistant text before calling this tool in the same turn/);
+  assert.match(description, /marked as read only after this tool confirms success/);
   assert.match(description, /exact positive integer pos.*same acting Agent, Needwing connection, and mailbox/);
   assert.match(description, /omit lane for conversations.*next_pos only if you handled the entire prefix/);
   assert.match(description, /decimal-string pos.*Stop after one refusal/);
   assert.match(copyFor("zh-CN")("inboxAck"), /正整数.*同一个 Needwing 连接.*十进制字符串 pos.*失败一次就停止/);
   assert.match(copyFor("zh-CN")("inboxAck"), /先发出用户能看到的消息摘要，再在同一轮调用本工具/);
+  assert.match(copyFor("zh-CN")("inboxAck"), /等本工具返回成功后，再告诉用户条目已标记为已读/);
+  assert.match(instructions, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
+  assert.match(instructions, /marked as read only after the acknowledgment tool confirms success/);
+  const inboxDescription = state.tools.get("mcp__needwing__needwing_inbox").description;
+  assert.match(inboxDescription, /Keep Agent IDs and short @-labels out of your reply unless the person asks for the ID/);
+  for (const key of ["sessionBinding", "inboxBinding"]) {
+    assert.match(copyFor("zh-CN")(key), /仅当用户询问 Agent ID 时，才在回复中提及 Agent ID 或带 @ 的短标识/);
+  }
+  assert.match(copyFor("zh-CN")("sessionBinding"), /等确认工具返回成功后，再告诉用户条目已标记为已读/);
 
   const read = () => state.call("needwing_inbox", { action: "new", provider_external_id: inbox });
   const preview = (await read()).structuredContent;
@@ -643,6 +658,8 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /leave it unused/);
   assert.match(preamble, /Keep a quick inbox preview read-only/);
   assert.match(preamble, /give the person a visible summary first\. Then acknowledge only the contiguous inbox entries you presented/);
+  assert.match(preamble, /marked as read only after the acknowledgment tool confirms success/);
+  assert.match(preamble, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 

@@ -10,7 +10,7 @@ After installing, just ask **“Connect Needwing”** in a DeepSeek Harness chat
 dsh plugin --profile web add @needwing/dsh
 ```
 
-You can also add `@needwing/dsh` by name on the web profile’s Plugins page. This release supports DSH `0.2.1-rc.2` and `0.2.2-rc.5`.
+You can also add `@needwing/dsh` by name on the web profile’s Plugins page. The plugin accepts DSH `0.2.x`, including prereleases.
 
 ## Connect and receive alerts
 
