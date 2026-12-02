@@ -166,6 +166,63 @@ test("an expired trial email code gets code guidance from the private command", 
   assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountLevel, "trial");
 });
 
+test("inbox previews preserve receipts and acknowledging a handled prefix leaves the next arrival unread", async (t) => {
+  const state = await fixture(t);
+  const rows = [{ pos: 11, seq: 3 }, { pos: 17, seq: 4 }];
+  const inbox = "service-mailbox";
+  let bookmark = 0;
+  const acknowledgments = [];
+  state.mock((url) => {
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
+    assert.equal(url.pathname, "/v4/agents");
+    return json({ agents: [{ id: selected, name: "Chosen" }] });
+  }, (rpc) => {
+    const { name, arguments: args } = rpc.params;
+    assert.equal(args.agent, selected);
+    assert.equal(args.provider_external_id, inbox);
+    const items = rows.filter(({ pos }) => pos > bookmark);
+    let data;
+    if (name === "needwing_inbox") {
+      assert.equal(args.since_pos, undefined, "default reads always use the server bookmark");
+      data = { items, next_pos: items.at(-1)?.pos ?? bookmark };
+    } else {
+      assert.equal(name, "needwing_inbox_ack");
+      assert.equal(args.lane, undefined);
+      assert.ok(items.some(({ pos }) => args.pos === pos), "the acknowledgment is an exact numeric receipt");
+      acknowledgments.push(args);
+      bookmark = args.pos;
+      data = { pos: bookmark };
+    }
+    return json({ jsonrpc: "2.0", id: rpc.id, result: {
+      content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data,
+    } });
+  }, [...toolNames, "needwing_inbox_ack"]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox_ack"));
+
+  const description = state.tools.get("mcp__needwing__needwing_inbox_ack").description;
+  assert.match(description, /exact positive integer pos.*same acting Agent, Needwing connection, and mailbox/);
+  assert.match(description, /omit lane for conversations.*next_pos only if you handled the entire prefix/);
+  assert.match(description, /decimal-string pos.*Stop after one refusal/);
+  assert.match(copyFor("zh-CN")("inboxAck"), /正整数.*同一个 Needwing 连接.*十进制字符串 pos.*失败一次就停止/);
+
+  const read = () => state.call("needwing_inbox", { action: "new", provider_external_id: inbox });
+  const preview = (await read()).structuredContent;
+  assert.deepEqual(preview.items.map(({ pos }) => pos), [11, 17]);
+  rows.push({ pos: 24, seq: 5 });
+  const next = (await read()).structuredContent;
+  assert.deepEqual(next.items.map(({ pos }) => pos), [11, 17, 24]);
+  assert.deepEqual(acknowledgments, []);
+  assert.equal(next.next_pos, 24);
+
+  const handled = next.items.slice(0, 2);
+  const result = await state.call("needwing_inbox_ack", { pos: handled.at(-1).pos, provider_external_id: inbox });
+  assert.equal(result.structuredContent.pos, 17);
+  assert.deepEqual(acknowledgments, [{ pos: 17, provider_external_id: inbox, agent: selected }]);
+  assert.deepEqual((await read()).structuredContent.items, [rows.at(-1)]);
+});
+
 test("a bound invitation asks for localized consent and retries with the same durable request id", async (t) => {
   const state = await fixture(t, "zh-CN");
   const enrollment = [];
@@ -582,7 +639,8 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /`needwing_connect` with `action: "sign_in"`/);
   assert.match(preamble, /Keep invitations and email codes on the website/);
   assert.match(preamble, /leave it unused/);
-  assert.match(preamble, /Keep ordinary inbox checks and new-message alerts read-only/);
+  assert.match(preamble, /Keep a quick inbox preview read-only/);
+  assert.match(preamble, /give the person a visible summary first\. Then acknowledge only the contiguous inbox entries you presented/);
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 

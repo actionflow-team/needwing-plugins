@@ -234,6 +234,7 @@ export class McpBridge {
           properties: { ...properties, action: { type: "string", enum: ["sign_up"] } }, required: ["action", "email"] };
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
+      if (tool.name === "needwing_inbox_ack") description = copy("inboxAck");
       const definition = createMcpToolDefinition(this.ctx, {
         name: publicName,
         rawName: tool.name,
