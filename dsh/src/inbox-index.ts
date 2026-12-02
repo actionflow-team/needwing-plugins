@@ -34,7 +34,7 @@ const SCHEMA = `
   ) WITHOUT ROWID;
 `;
 
-function write(dir: string, operation: (db: DatabaseSync) => void): void {
+function write<T>(dir: string, operation: (db: DatabaseSync) => T): T {
   const path = filename(dir);
   closeSync(openSync(path, "a", 0o600));
   const db = new DatabaseSync(path);
@@ -42,8 +42,9 @@ function write(dir: string, operation: (db: DatabaseSync) => void): void {
     db.exec("PRAGMA busy_timeout=2000; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE");
     try {
       db.exec(SCHEMA);
-      operation(db);
+      const result = operation(db);
       db.exec("COMMIT");
+      return result;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -67,7 +68,7 @@ function addTotal(db: DatabaseSync, connection: string, agent: string, delta: nu
   `).run(connection, agent, delta);
 }
 
-function append(db: DatabaseSync, connection: string, agent: string, mailbox: string, entries: InboxRow[]): void {
+function append(db: DatabaseSync, connection: string, agent: string, mailbox: string, entries: InboxRow[]): number {
   const buckets = new Map<string, Bucket>();
   const addReceipt = db.prepare("INSERT OR IGNORE INTO receipt VALUES (?, ?)");
   const addDisplay = db.prepare("INSERT INTO display VALUES (?, ?, ?, ?, ?, ?)");
@@ -92,10 +93,11 @@ function append(db: DatabaseSync, connection: string, agent: string, mailbox: st
       ORDER BY time DESC, pos DESC, bucket DESC LIMIT -1 OFFSET ?
     )
   `).run(connection, agent, DISPLAY_LIMIT);
+  return added;
 }
 
-export function indexInboxPage(dir: string, connection: string, agent: string | undefined, mailbox: string | undefined, rows: InboxRow[]): void {
-  if (rows.length) write(dir, (db) => append(db, connection, agent ?? "", mailbox ?? "", rows));
+export function indexInboxPage(dir: string, connection: string, agent: string | undefined, mailbox: string | undefined, rows: InboxRow[]): number {
+  return rows.length ? write(dir, (db) => append(db, connection, agent ?? "", mailbox ?? "", rows)) : 0;
 }
 
 function acknowledge(db: DatabaseSync, connection: string, agent: string, mailbox: string, lane: string, pos: string): void {

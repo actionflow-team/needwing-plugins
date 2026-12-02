@@ -7,7 +7,10 @@ import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
 
 const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
-const page = (since, count = 1) => ({ cursor: { since, need: {} }, count, more: false });
+const page = (since, count = 1) => ({
+  cursor: { since, need: {} }, count, more: false,
+  rows: Array.from({ length: count }, (_, index) => ({ pos: String(since - count + index + 1), kind: "message" })),
+});
 
 async function setup(t) {
   const { dir } = await scratch(t);
@@ -115,6 +118,21 @@ test("a receipt accepted while the bell resolves its chat survives delivery and 
   assert.equal((await unread()).unread, 0);
 });
 
+test("a replay spends no automatic turn and an overlapping page counts only its new receipt", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  await journal.record(page(1));
+  await until(async () => (await fixture.file()).sent.length === 1);
+  await journal.record(page(1));
+  assert.equal((await fixture.file()).pending, undefined);
+  assert.equal(fixture.messages.length, 1);
+  await journal.record(page(2, 2));
+  await until(async () => (await fixture.file()).sent.length === 2);
+  await journal.stop();
+  assert.equal(fixture.messages.length, 2);
+  assert.match(fixture.messages[1].content[0].text, /1 new message\./);
+});
+
 test("the hourly cap includes every lane and releases a single summary at reset", async (t) => {
   const fixture = await setup(t);
   const journal = fixture.make();
@@ -123,7 +141,7 @@ test("the hourly cap includes every lane and releases a single summary at reset"
     await until(async () => (await fixture.file()).sent.length === i);
     fixture.advance(1);
   }
-  await journal.record(page(7, 2));
+  await journal.record(page(8, 2));
   await journal.record(page(3, 3), "provider-mailbox");
   assert.equal((await fixture.file()).pending.queue, 5);
   assert.equal(fixture.messages.length, 6);

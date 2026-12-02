@@ -134,14 +134,14 @@ export class BellJournal {
       const key = this.cursorKey(mailbox);
       const prior = file.cursors[key];
       const changed = JSON.stringify(prior) !== JSON.stringify(page.cursor);
-      if (!changed && !page.count && !recovered) return;
+      const added = indexInboxPage(this.dir, this.target.connection, this.target.agent, mailbox, page.rows ?? []);
+      if (!changed && !added && !recovered) return;
       file.cursors[key] = page.cursor;
-      if (page.rows?.length) indexInboxPage(this.dir, this.target.connection, this.target.agent, mailbox, page.rows);
-      if (page.count && this.options.autoReply !== false) {
+      if (added && this.options.autoReply !== false) {
         if (!sameTarget(file.pending?.target, this.target)) file.pending = { target: this.target, queue: 0 };
         const pending = file.pending!;
-        if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += page.count;
-        else pending.queue += page.count;
+        if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += added;
+        else pending.queue += added;
       }
       await this.save(file);
       this.resume();

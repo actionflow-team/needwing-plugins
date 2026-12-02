@@ -707,6 +707,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   const settings = () => readJson(join(state.dir, "connection.json"));
   mockModelSignIn(state, { agents: [{ id: selected, name: "Default", is_default: true }] });
   await state.model("sign_in");
+  await until(() => state.credentials.readRecord(GRANT_KEY));
   const original = await until(settings);
   assert.match(await state.model("bell_on"), /Use the Needwing panel/);
   assert.deepEqual(await settings(), original);
