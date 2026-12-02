@@ -15,6 +15,7 @@ export interface Challenge {
   deviceCode?: string;
   userCode: string;
   url: string;
+  completeUrl?: string;
   intervalSeconds: number;
   expiresAt: number;
 }
@@ -39,6 +40,7 @@ export interface Pending {
   previous?: string;
   expectedAccount?: string;
   switchAccount?: true;
+  fromChat?: true;
   id: string;
   approved?: GrantPayload;
   operation: TrialRequest | Challenge;
@@ -60,7 +62,37 @@ function pendingRecord(pending: Pending): CredentialRecord {
 }
 
 export async function savePending(credentials: CredentialProvider, pending: Pending): Promise<void> {
-  await credentials.modifyRecord(PENDING_KEY, async () => pendingRecord(pending));
+  await credentials.modifyRecord(PENDING_KEY, async (record) => {
+    if (asPending(record, pending.origin)) throw new NeedwingError("busy");
+    return pendingRecord(pending);
+  });
+}
+
+export async function reuseOrStartSignIn(
+  credentials: CredentialProvider,
+  origin: string,
+  start: () => Promise<Pending>,
+): Promise<Pending> {
+  const record = await credentials.modifyRecord(PENDING_KEY, async (current) =>
+    asPending(current, origin) ? undefined : pendingRecord(await start()),
+  );
+  return asPending(record, origin)!;
+}
+
+export async function retirePending(
+  credentials: CredentialProvider,
+  origin: string,
+  matches: (pending: Pending) => boolean,
+): Promise<boolean> {
+  let retired = false;
+  await credentials.modifyRecord(PENDING_KEY, async (record) => {
+    const active = asPending(record, origin);
+    if (!active || !matches(active)) return;
+    retired = true;
+    // A conditional write avoids deleting a newer request from another host.
+    return { kind: "grant", payload: {} };
+  });
+  return retired;
 }
 
 export async function requestTrial(
@@ -158,9 +190,22 @@ export async function beginChallenge(origin: string, signal: AbortSignal, trial?
     ...(typeof deviceCode === "string" ? { deviceCode } : {}),
     userCode,
     url,
+    ...(!trial ? { completeUrl: activateLink(origin, userCode, body.verification_uri_complete) } : {}),
     intervalSeconds: positiveInteger(interval, 5),
     expiresAt: Date.now() + positiveInteger(expiresIn, 600) * 1000,
   };
+}
+
+export function activateLink(origin: string, userCode: string, complete?: unknown): string {
+  const linked = linkedUrl(complete, origin);
+  const url = new URL(linked ?? "/activate", origin);
+  if (url.pathname !== "/activate" || url.searchParams.size !== 1
+    || url.searchParams.get("code") !== userCode || url.hash) {
+    const fallback = new URL("/activate", origin);
+    fallback.searchParams.set("code", userCode);
+    return fallback.href;
+  }
+  return url.href;
 }
 
 /** Save redeemed tokens before doing any other network or state work. */
@@ -253,22 +298,37 @@ function accountIdentity(value: unknown): string | undefined {
 export interface AccountAgent {
   id: string;
   name: string;
+  isDefault: boolean;
 }
 
-export async function accountAgents(grant: GrantPayload, signal: AbortSignal, name?: string): Promise<AccountAgent[]> {
-  const response = await accountFetch(grant, "/v4/agents", name === undefined ? { signal } : {
+export async function accountAgents(grant: GrantPayload, signal: AbortSignal, name?: string, requestId?: string): Promise<AccountAgent[]> {
+  const create = (body: Record<string, unknown>) => accountFetch(grant, "/v4/agents", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(body),
     signal,
   });
+  let response = name === undefined ? await accountFetch(grant, "/v4/agents", { signal })
+    : await create({ name, client_request_id: requestId });
+  if (name !== undefined && response.status === 422) {
+    const error = object(object(await response.json()).error);
+    const { issues } = object(error.details);
+    const unknown = (field: string) => Array.isArray(issues) && issues.some((entry) => {
+      const { path, code } = object(entry);
+      return path === field && code === "unknown_property";
+    });
+    // Current apps create unnamed Agents. Older services accept the local default name.
+    if (unknown("/name")) response = await create({ client_request_id: requestId });
+    else if (requestId && unknown("/client_request_id")) response = await create({ name });
+  }
   if (!response.ok) throw new NeedwingError("unavailable");
   const body = await response.json() as JsonObject;
-  const rows = name === undefined && Array.isArray(body.agents) ? body.agents : [body.agent ?? body];
+  if (name === undefined && !Array.isArray(body.agents)) throw new NeedwingError("unavailable");
+  const rows = name === undefined ? body.agents as unknown[] : [body.agent ?? body];
   return rows.flatMap((row: unknown) => {
-    const { id, name: agentName } = object(row);
+    const { id, name: agentName, is_default: isDefault } = object(row);
     return typeof id === "string" && /^[a-f\d]{16}$/i.test(id) && typeof agentName === "string"
-      ? [{ id, name: displayText(agentName, 80) }]
+      ? [{ id, name: displayText(agentName, 80), isDefault: isDefault === true }]
       : [];
   });
 }

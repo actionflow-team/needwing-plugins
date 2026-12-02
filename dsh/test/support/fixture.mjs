@@ -3,9 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
-export async function scratch(t) {
+export async function scratch(t, beforeCleanup) {
   const root = await mkdtemp(join(tmpdir(), "needwing-unit-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  t.after(async () => {
+    try { await beforeCleanup?.(); }
+    finally { await rm(root, { force: true, recursive: true }); }
+  });
   const work = join(root, "work");
   const dir = join(root, "state");
   await Promise.all([mkdir(work), mkdir(dir, { mode: 0o700 })]);
@@ -15,12 +18,12 @@ export async function scratch(t) {
 export const json = (value, status = 200, headers = {}) => Response.json(value, { status, headers });
 
 export async function until(read, timeout = 4_000) {
-  const expires = Date.now() + timeout;
+  const expires = performance.now() + timeout;
   do {
     const value = await read();
     if (value) return value;
     await wait(10);
-  } while (Date.now() < expires);
+  } while (performance.now() < expires);
   throw new Error("Timed out waiting for the expected test state");
 }
 

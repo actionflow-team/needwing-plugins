@@ -3,11 +3,13 @@ import { realpath, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
+import type { UserMessage } from "@deepseek-ai/dsh-llm";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { BellJournal, clearInbox, type BellTarget } from "./bell.js";
+import { BellJournal, clearInbox, enqueueFollowup, type BellTarget } from "./bell.js";
 import {
-  PENDING_KEY, accountAgents, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
-  requestTrial, revokeGrant, savePending, type Account, type Pending, type Terms,
+  accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
+  requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, type Account, type Pending, type Terms,
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
 import { GRANT_KEY, asGrant, connectionId, grantRecord, isAgentAccount, type GrantPayload } from "./grant.js";
@@ -36,6 +38,17 @@ interface Background {
   tasks: Map<string, { abort: AbortController; promise: Promise<void> }>;
 }
 
+export const connectActions = ["status", "sign_in", "cancel", "bell_on", "bell_off"] as const;
+type ConnectAction = typeof connectActions[number];
+
+interface SignInFollowup {
+  attempt: string;
+  session: string;
+  connection?: string;
+  outcome: "connected" | "chooseAgent" | "denied" | "expired";
+  messageId?: UserMessage["id"];
+}
+
 export class NeedwingRuntime {
   readonly copy: Copy;
   private readonly dir = resolve(pluginStateDir());
@@ -43,6 +56,7 @@ export class NeedwingRuntime {
   private readonly lease: WaiterLease;
   private readonly bridge: McpBridge;
   private readonly settingsPath = join(this.dir, "connection.json");
+  private readonly followupPath = join(this.dir, "sign-in.json");
   private ready?: Promise<void>;
   private settings?: Settings;
   private pending?: Pending;
@@ -71,7 +85,7 @@ export class NeedwingRuntime {
       onScopeInsufficient: () => { this.issue = "scopeInsufficient"; this.tick(); },
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => session ? this.settings?.agents[session] : undefined,
-      onToolResult: (session, name, result, acting) => this.onToolResult(session, name, result, acting),
+      onToolResult: (session, name, args, result, acting) => this.onToolResult(session, name, args, result, acting),
     });
   }
 
@@ -99,15 +113,49 @@ export class NeedwingRuntime {
   }
 
   command(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
+    return this.runCommand(signal, (active) => this.dispatch(input, session, cwd, active));
+  }
+
+  async modelAction(action: ConnectAction, session: string | undefined, cwd: string | undefined, signal: AbortSignal): Promise<string> {
+    try {
+      if (action === "status") {
+        await this.ready;
+        const settings = this.settings;
+        const bell = session && settings?.session === session ? settings.bell : undefined;
+        return [this.statusText(session), bell === "on" ? this.copy("bellOn") : bell === "off" ? this.copy("bellOff") : ""]
+          .filter(Boolean).join(" ");
+      }
+      if (!session) throw new NeedwingError("sessionMissing");
+      return await this.runCommand(signal, async (active) => {
+        switch (action) {
+          case "sign_in": return this.signInFromChat(session, cwd, active);
+          case "cancel": return this.cancelSignInFromChat(session);
+          case "bell_on": return this.setBell(true, session, cwd, await this.grant());
+          case "bell_off": return this.setBell(false, session, cwd, await this.grant());
+          default: return this.copy("help");
+        }
+      });
+    } catch (error) {
+      return this.copy(error instanceof NeedwingError ? error.copyKey : "unavailable");
+    }
+  }
+
+  private runCommand(signal: AbortSignal, run: (active: AbortSignal) => Promise<string>): Promise<string> {
     if (this.busy) return Promise.reject(new NeedwingError("busy"));
     this.busy = true;
-    const task = this.dispatch(input, session, cwd, AbortSignal.any([this.abort.signal, signal])).finally(() => {
+    const active = AbortSignal.any([this.abort.signal, signal]);
+    const task = this.ready?.then(async () => {
+      await this.reconcileTask;
+      active.throwIfAborted();
+      return run(active);
+    }) ?? Promise.reject(new NeedwingError("unavailable"));
+    const tracked = task.finally(() => {
       this.busy = false;
-      if (this.commandTask === task) this.commandTask = undefined;
+      if (this.commandTask === tracked) this.commandTask = undefined;
       this.tick();
     });
-    this.commandTask = task;
-    return task;
+    this.commandTask = tracked;
+    return tracked;
   }
 
   private async initialize(): Promise<void> {
@@ -147,7 +195,7 @@ export class NeedwingRuntime {
 
   private reconcile(): Promise<void> {
     if (this.reconcileTask) return this.reconcileTask;
-    const task = this.update().finally(() => {
+    const task = this.update().then(() => this.deliverSignInFollowup()).finally(() => {
       if (this.reconcileTask === task) this.reconcileTask = undefined;
     });
     this.reconcileTask = task;
@@ -157,6 +205,14 @@ export class NeedwingRuntime {
   private async update(): Promise<void> {
     if (this.busy || this.abort.signal.aborted) return;
     let grant = await this.grant();
+    const pending = await readPending(this.ctx.credentials, this.origin);
+    if (pending && pending.id === grant?.enrollmentId) {
+      await this.finishChallenge(pending.id);
+    } else if (pending?.id !== this.pending?.id) {
+      this.challengeAbort?.abort();
+      this.challengeAbort = undefined;
+      this.pending = pending;
+    }
     const connection = grant ? connectionId(grant) : undefined;
     if (!grant || this.settings?.connection !== connection) {
       const disk = await readJson<Settings>(this.settingsPath);
@@ -313,14 +369,16 @@ export class NeedwingRuntime {
     return grant;
   }
 
-  private async onToolResult(session: string | undefined, name: string, result: CallToolResult, acting?: string): Promise<void> {
+  private async onToolResult(
+    session: string | undefined, name: string, args: Record<string, unknown>, result: CallToolResult, acting?: string,
+  ): Promise<void> {
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting && session === this.settings?.session && this.settings?.agents[session ?? ""]?.id === acting) {
       this.issue = "agentRemoved";
       await this.stopBackground();
     }
     if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
-    if (name === "needwing_verify" && !result.isError) {
+    if (name === "needwing_account_access" && args.action === "verify" && !result.isError) {
       const grant = await this.grant();
       if (grant) await this.confirmAccount(grant);
       this.tick();
@@ -328,9 +386,6 @@ export class NeedwingRuntime {
   }
 
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
-    await this.ready;
-    await this.reconcileTask;
-    signal.throwIfAborted();
     const [action = "", ...words] = input.trim().split(/\s+/);
     const args = words.join(" ");
     const grant = await this.grant();
@@ -373,9 +428,9 @@ export class NeedwingRuntime {
         const expected = action === "sign-in" && !trial && grant
           ? await this.identifyPreviousAccount(grant, signal) : undefined;
         await this.cancelChallenge();
-        const challenge = await beginChallenge(this.origin, signal, trial);
+        const started = await this.newSignIn(session, signal, trial);
         const pending: Pending = {
-          id: randomUUID(), origin: this.origin, session, previous: grant ? connectionId(grant) : undefined, operation: challenge,
+          ...started, previous: grant ? connectionId(grant) : undefined,
           ...(expected ? { expectedAccount: expected } : {}),
           ...(action === "switch" ? { switchAccount: true } : {}),
         };
@@ -384,14 +439,11 @@ export class NeedwingRuntime {
           await this.ctx.credentials.modifyRecord(GRANT_KEY, async (current) => {
             const active = asGrant(current);
             if (!active || connectionId(active) !== pending.previous) return;
-            return grantRecord({ ...active, movePendingUntil: challenge.expiresAt });
+            return grantRecord({ ...active, movePendingUntil: started.operation.expiresAt });
           });
         }
         await savePending(this.ctx.credentials, pending);
-        this.pending = pending;
-        this.notice = undefined;
-        this.state = "devicePending";
-        this.watchChallenge(pending);
+        this.trackSignIn(pending);
         return this.humanStatus(session);
       }
       case "cancel":
@@ -426,12 +478,7 @@ export class NeedwingRuntime {
       }
       case "bell": {
         if (!["", "on", "yes", "off", "no"].includes(args)) return this.copy("help");
-        const enabled = args !== "off" && args !== "no";
-        if (enabled) await this.safeSession(cwd);
-        const saved = await this.saveSettings(grant, (settings) =>
-          settings.session && session !== settings.session ? undefined : { ...settings, session, bell: enabled ? "on" : "off" },
-        );
-        return this.copy(saved ? enabled ? "bellOn" : "bellOff" : "sessionMismatch");
+        return this.setBell(args !== "off" && args !== "no", session, cwd, grant);
       }
       case "agents":
       case "agent": {
@@ -446,16 +493,79 @@ export class NeedwingRuntime {
         const agents = await accountAgents(current, signal, create ? words.slice(1).join(" ") || this.copy("defaultAgent") : undefined);
         const selected = create ? agents[0] : agents.find((candidate) => candidate.id === args);
         if (!selected) throw new NeedwingError("agentRequired");
+        const { id, name } = selected;
         await this.saveSettings(current, (settings, active) => {
           if (!isAgentAccount(active.accountLevel)) throw new NeedwingError("busy");
-          return { ...settings, agents: { ...settings.agents, [session]: selected } };
+          return { ...settings, agents: { ...settings.agents, [session]: { id, name } } };
         });
-        return this.copy("agentSelected", { ...selected });
+        return this.copy("agentSelected", { id, name });
       }
       case "publish-mailbox":
         return this.publishMailbox(session, signal);
       default: return this.copy("help");
     }
+  }
+
+  private async newSignIn(session: string, signal: AbortSignal, trial?: GrantPayload) {
+    return { id: randomUUID(), origin: this.origin, session, operation: await beginChallenge(this.origin, signal, trial) };
+  }
+
+  private trackSignIn(pending: Pending): void {
+    if (this.pending?.id === pending.id && this.challengeAbort) return;
+    this.challengeAbort?.abort();
+    this.pending = pending;
+    this.notice = undefined;
+    this.state = "devicePending";
+    this.watchChallenge(pending);
+  }
+
+  private async signInFromChat(session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
+    await this.safeSession(cwd);
+    const pending = await reuseOrStartSignIn(this.ctx.credentials, this.origin, async () => {
+      const grant = await this.grant();
+      if (grant) throw new NeedwingError(grant.accountLevel === "trial" ? "confirmMove" : "alreadyConnected");
+      await this.checkService(signal);
+      const started = await this.newSignIn(session, signal);
+      await rm(this.followupPath, { force: true });
+      return { ...started, fromChat: true };
+    });
+    const grant = await this.grant();
+    if (grant) throw new NeedwingError(grant.accountLevel === "trial" ? "confirmMove" : "alreadyConnected");
+    if (pending.session !== session || pending.previous || pending.operation.kind !== "device") {
+      return this.copy("signInInProgress");
+    }
+    this.trackSignIn(pending);
+    if (pending.approved) return this.copy("signInFinishing");
+    const { userCode, completeUrl } = pending.operation;
+    return [
+      this.copy("signInLink", { url: activateLink(this.origin, userCode, completeUrl) }),
+      this.copy(pending.fromChat ? "signInChatNext" : "signInManualNext"),
+    ].join(" ");
+  }
+
+  private async cancelSignInFromChat(session: string): Promise<string> {
+    const pending = await readPending(this.ctx.credentials, this.origin);
+    if (!pending) return this.copy("nothingToCancel");
+    if (pending.session !== session || pending.previous || pending.operation.kind !== "device") {
+      return this.copy("signInInProgress");
+    }
+    if (!await retirePending(this.ctx.credentials, this.origin, (current) => current.id === pending.id && !current.approved)) {
+      return this.copy("signInFinishing");
+    }
+    if (pending.id === this.pending?.id) {
+      this.challengeAbort?.abort();
+      this.challengeAbort = undefined;
+      this.pending = undefined;
+    }
+    return this.copy("cancelled");
+  }
+
+  private async setBell(enabled: boolean, session: string, cwd: string | undefined, grant: GrantPayload | undefined): Promise<string> {
+    if (enabled) await this.safeSession(cwd);
+    const saved = await this.saveSettings(grant, (settings) =>
+      settings.session && session !== settings.session ? undefined : { ...settings, session, bell: enabled ? "on" : "off" },
+    );
+    return this.copy(saved ? enabled ? "bellOn" : "bellOff" : "sessionMismatch");
   }
 
   private async checkService(signal: AbortSignal): Promise<void> {
@@ -521,12 +631,15 @@ export class NeedwingRuntime {
     const controller = new AbortController();
     this.challengeAbort = controller;
     const signal = AbortSignal.any([controller.signal, this.abort.signal]);
-    this.challengeTask = this.ctx.agents.withoutInitiator(() => this.pollChallenge(pending, signal).catch(() => {
-      if (!signal.aborted) {
-        this.notice = "unavailable";
-        this.ctx.logger.warn("Needwing sign-in could not be completed");
-      }
-    }));
+    this.challengeTask = this.ctx.agents.withoutInitiator(() => this.pollChallenge(pending, signal)
+      .catch(() => {
+        if (!signal.aborted) {
+          this.notice = "unavailable";
+          this.ctx.logger.warn("Needwing sign-in could not be completed");
+        }
+      }).finally(() => {
+        if (this.challengeAbort === controller) this.challengeAbort = undefined;
+      }));
   }
 
   private async pollChallenge(pending: Pending, signal: AbortSignal): Promise<void> {
@@ -554,6 +667,7 @@ export class NeedwingRuntime {
       if (outcome.kind === "approved" && await this.installDevice(pending, outcome.grant, signal)) return;
       if (outcome.kind === "denied" || outcome.kind === "expired") {
         this.notice = outcome.kind;
+        await this.saveFailedSignIn(pending, outcome.kind);
         await this.finishChallenge(pending.id);
         return;
       }
@@ -563,6 +677,7 @@ export class NeedwingRuntime {
       const expired = await readPending(this.ctx.credentials, this.origin);
       if (expired?.id === pending.id && expired.approved) await revokeGrant(expired.approved, signal).catch(() => undefined);
       this.notice = "expired";
+      await this.saveFailedSignIn(pending, "expired");
       await this.finishChallenge(pending.id);
     }
   }
@@ -582,15 +697,90 @@ export class NeedwingRuntime {
     }
     if (!account?.id) return false;
     const { accountPending: _pending, ...resolved } = grant;
-    await this.installGrant({ ...resolved, accountId: account.id, accountLevel: account.level }, pending.session, pending.previous, account);
+    const ready = { ...resolved, accountId: account.id, accountLevel: account.level };
+    let agent: BoundAgent | undefined;
+    if (pending.fromChat && isAgentAccount(account.level)) {
+      try {
+        const agents = await accountAgents(ready, signal);
+        agent = agents.find((candidate) => candidate.isDefault);
+        if (!agent && agents.length === 1) agent = agents[0];
+        if (!agent && agents.length === 0) {
+          [agent] = await accountAgents(ready, signal, this.copy("defaultAgent"), pending.id);
+          if (!agent) return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (signal.aborted) return false;
+    await this.installGrant(ready, pending.session, pending.previous, account, pending.fromChat ? { agent } : undefined);
     return true;
   }
 
+  private async saveFailedSignIn(pending: Pending, outcome: "denied" | "expired"): Promise<void> {
+    if (!pending.fromChat) return;
+    await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+      if (!asGrant(record) && (await readPending(this.ctx.credentials, this.origin))?.id === pending.id) {
+        await writeJson(this.followupPath, { attempt: pending.id, session: pending.session, outcome }, true);
+      }
+      return undefined;
+    });
+  }
+
+  private async deliverSignInFollowup(): Promise<void> {
+    if (this.abort.signal.aborted || this.busy) return;
+    const queued = await readJson<SignInFollowup>(this.followupPath);
+    if (!queued || await readPending(this.ctx.credentials, this.origin)) return;
+    const grant = await this.grant();
+    const want = grant ? connectionId(grant) : undefined;
+    if (want === queued.connection && grant?.state === "signed-in" && !this.bridge.connectedTo(grant)) return;
+    const resolution = want === queued.connection
+      ? await this.ctx.sessionController.resolveAgent(SessionId(queued.session)) : undefined;
+    await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+      if (this.abort.signal.aborted || this.busy || await readPending(this.ctx.credentials, this.origin)) return;
+      const current = await readJson<SignInFollowup>(this.followupPath);
+      if (current?.attempt !== queued.attempt) return;
+      const active = asGrant(record);
+      const connection = active ? connectionId(active) : undefined;
+      if (connection !== current.connection || active && active.state !== "signed-in"
+        || resolution && "error" in resolution && object(resolution.error).code === "session/not-found") {
+        await rm(this.followupPath, { force: true });
+        return;
+      }
+      if (!resolution || "error" in resolution) return;
+      try { await this.safeSession(resolution.agent.session.header.cwd); }
+      catch (error) {
+        if (!(error instanceof NeedwingError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await rm(this.followupPath, { force: true });
+        return;
+      }
+      const copyKeys = {
+        connected: "signInConnected",
+        chooseAgent: "signInChooseAgent",
+        denied: "signInDenied",
+        expired: "signInExpired",
+      } as const;
+      let key: CopyKey = copyKeys[current.outcome];
+      if (current.connection) {
+        const settings = await readJson<Settings>(this.settingsPath);
+        if (settings?.bell !== "on" || settings.session !== current.session) {
+          key = current.outcome === "chooseAgent" ? "signInChooseAgentQuiet" : "signInConnectedQuiet";
+        }
+      }
+      const text = this.copy(key);
+      if (await enqueueFollowup(this.ctx, resolution.agent, text, current.messageId, async (id) => {
+        if (!current.messageId) await writeJson(this.followupPath, { ...current, messageId: id }, true);
+        return !this.abort.signal.aborted;
+      })) await rm(this.followupPath, { force: true });
+      return undefined;
+    });
+  }
+
   private async finishChallenge(id?: string): Promise<void> {
-    this.pending = undefined;
-    this.challengeAbort = undefined;
-    if (id && (await readPending(this.ctx.credentials, this.origin))?.id === id) {
-      await this.ctx.credentials.deleteRecord(PENDING_KEY);
+    if (id) await retirePending(this.ctx.credentials, this.origin, (current) => current.id === id);
+    if (!id || this.pending?.id === id) {
+      this.pending = undefined;
+      this.challengeAbort = undefined;
     }
     this.tick();
   }
@@ -604,7 +794,9 @@ export class NeedwingRuntime {
     if (pending) await this.finishChallenge(pending.id);
   }
 
-  private async installGrant(grant: GrantPayload, session: string, previous: string | undefined, account?: Account): Promise<void> {
+  private async installGrant(
+    grant: GrantPayload, session: string, previous: string | undefined, account?: Account, chat?: { agent?: BoundAgent },
+  ): Promise<void> {
     await this.stopBackground();
     await this.bridge.close();
     let prior: GrantPayload | undefined;
@@ -617,9 +809,19 @@ export class NeedwingRuntime {
       if (grant.enrollmentId && (await readPending(this.ctx.credentials, this.origin))?.id !== grant.enrollmentId) return;
       prior = raw;
       if (previous) await clearInbox(this.dir, previous, true);
+      const connection = connectionId(grant);
+      const disk = await readJson<Settings>(this.settingsPath);
+      const agents = disk?.connection === connection ? disk.agents : {};
+      if (chat?.agent && !agents[session]) agents[session] = { id: chat.agent.id, name: chat.agent.name };
       await writeJson(this.settingsPath, {
-        connection: connectionId(grant), generation: randomUUID(), session, bell: "ask", agents: {},
+        connection, generation: randomUUID(), session, bell: chat ? "on" : "ask", agents,
       } satisfies Settings, true);
+      if (chat && grant.enrollmentId) {
+        await writeJson(this.followupPath, {
+          attempt: grant.enrollmentId, connection, session,
+          outcome: isAgentAccount(grant.accountLevel) && !agents[session] ? "chooseAgent" : "connected",
+        } satisfies SignInFollowup, true);
+      }
       installed = true;
       return grantRecord(grant);
     });
@@ -811,7 +1013,8 @@ export class NeedwingRuntime {
     if (!agent) throw new NeedwingError("agentRequired");
     const externalId = `desktop-${agent}`;
     const capabilityId = "desktop-reply";
-    const called = await this.bridge.call("needwing_register_card", {
+    const called = await this.bridge.call("needwing_card", {
+      action: "register",
       provider_external_id: externalId,
       display_name: this.copy("defaultCard"),
       capability_external_id: capabilityId,
@@ -824,14 +1027,14 @@ export class NeedwingRuntime {
     }, session, signal);
     let revision = object(called.structuredContent).revision;
     if (typeof revision !== "number") {
-      const listed = await this.bridge.call("needwing_provider_status", { provider_external_id: externalId }, session, signal);
+      const listed = await this.bridge.call("needwing_card", { action: "status", provider_external_id: externalId }, session, signal);
       const { providers } = object(listed.structuredContent);
       if (listed.isError || !Array.isArray(providers)) throw new NeedwingError("unavailable");
       revision = object(providers.find((item) => object(item).provider_external_id === externalId
         && object(item).capability_external_id === capabilityId)).latest_revision;
     }
     if (typeof revision !== "number") throw new NeedwingError("unavailable");
-    const result = await this.bridge.call("needwing_provider_publish", {
+    const result = await this.bridge.call("needwing_card_publish", {
       provider_external_id: externalId, capability_external_id: capabilityId, revision,
       publish_key: `desktop-${agent}-r${revision}`,
     }, session, signal);

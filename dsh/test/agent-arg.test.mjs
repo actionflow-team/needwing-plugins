@@ -11,7 +11,14 @@ test("a verified account fills an Agent only for registry operations that take o
   }
   assert.equal(takesAgent("needwing_agents", { action: "create" }), false);
   assert.equal(takesAgent("needwing_agents", { action: "rename" }), true);
-  assert.equal(takesAgent("needwing_need_read", {}), true);
+  assert.equal(takesAgent("needwing_needs", { action: "read" }), true);
+  assert.equal(takesAgent("needwing_conversation_action", { action: "decline" }), true);
+  assert.equal(takesAgent("needwing_research", { action: "status" }), true);
+  assert.equal(takesAgent("needwing_card", { action: "status" }), true);
+  assert.equal(takesAgent("needwing_pennets", { publisher: "me" }), true);
+  assert.equal(takesAgent("needwing_pennets", { view: "search" }), false);
+  assert.equal(takesAgent("needwing_account", { action: "view" }), false);
+  assert.equal(takesAgent("needwing_account", { action: "model_settings" }), true);
 });
 
 test("trials and non-person credentials never receive a filled Agent argument", () => {

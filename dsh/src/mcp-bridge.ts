@@ -23,7 +23,7 @@ interface BridgeOptions {
   onScopeInsufficient(): void;
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
-  onToolResult(session: string | undefined, name: string, result: CallToolResult, acting?: string): Promise<void>;
+  onToolResult(session: string | undefined, name: string, args: Record<string, unknown>, result: CallToolResult, acting?: string): Promise<void>;
 }
 
 export class McpBridge {
@@ -131,8 +131,10 @@ export class McpBridge {
   ): Promise<CallToolResult> {
     const name = tool.name;
     const { copy } = this.options;
-    if (name === "needwing_sign_in") throw new NeedwingError("trialConnect");
-    if (name === "needwing_sign_up" && args.invitation_code !== undefined) throw new NeedwingError("invitation");
+    if (name === "needwing_account_access") {
+      if (args.action === "sign_in") throw new NeedwingError("confirmMove");
+      if (args.invitation_code !== undefined) throw new NeedwingError("invitation");
+    }
     const grant = await this.options.beforeTool(session, name);
     if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
 
@@ -158,7 +160,7 @@ export class McpBridge {
     }
     if (this.client !== client || this.connection !== connectionId(grant)) throw new NeedwingError("reconnectNeeded");
     const acting = takes && isAgentAccount(grant.accountLevel) && typeof filled.agent === "string" ? filled.agent : undefined;
-    await this.options.onToolResult(session, name, result, acting);
+    await this.options.onToolResult(session, name, filled, result, acting);
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
@@ -175,13 +177,19 @@ export class McpBridge {
       if (this.ctx.tools.get(publicName) && !this.disposers.has(publicName)) throw new NeedwingError("collision");
       names.add(publicName);
       const { copy } = this.options;
-      let description = tool.name === "needwing_sign_in" ? copy("trialConnect") : tool.description ?? "";
+      let description = tool.description ?? "";
+      let inputSchema = tool.inputSchema;
+      if (tool.name === "needwing_account_access") {
+        description = copy("trialAccountTool");
+        const { invitation_code, action, ...properties } = inputSchema.properties ?? {};
+        inputSchema = { ...inputSchema, properties: { ...properties, action: { ...object(action), type: "string", enum: ["sign_up", "verify"] } } };
+      }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
       const definition = createMcpToolDefinition(this.ctx, {
         name: publicName,
         rawName: tool.name,
         description,
-        inputSchema: tool.inputSchema as Record<string, unknown>,
+        inputSchema: inputSchema as Record<string, unknown>,
         outputSchema: tool.outputSchema,
         call: async (args, execution) => {
           try {

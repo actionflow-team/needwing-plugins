@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
-import { PENDING_KEY, grantFromToken, savePending } from "../lib/connect.js";
+import { PENDING_KEY, accountAgents, activateLink, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { readJson, writeJson } from "../lib/state.js";
@@ -16,10 +16,11 @@ const code = "BCDF-GHJK";
 const selected = "0123456789abcdef";
 const token = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_in: 3600 };
 const challenge = { device_code: "synthetic-device", user_code: code, verification_uri: origin + "/activate", interval: 1, expires_in: 3 };
-const toolNames = ["needwing_account", "needwing_send", "needwing_verify", "needwing_sign_in", "needwing_inbox"];
+const toolNames = ["needwing_account", "needwing_send", "needwing_account_access", "needwing_inbox"];
 
 async function fixture(t, locale = "en") {
-  const { dir, work } = await scratch(t);
+  let runtime;
+  const { dir, work } = await scratch(t, () => runtime?.stop());
   process.env.NODE_ENV = "test";
   process.env.NEEDWING_TEST_MODE = "1";
   process.env.NEEDWING_STATE_DIR = dir;
@@ -39,12 +40,12 @@ async function fixture(t, locale = "en") {
     },
     get: () => undefined,
   };
-  const runtime = new NeedwingRuntime(ctx, origin, locale);
+  runtime = new NeedwingRuntime(ctx, origin, locale);
   runtime.start();
-  t.after(() => runtime.stop());
   return {
     ctx, runtime, credentials, tools, work, dir, calls, logs,
     command: (input, id = session) => runtime.command(input, id, work, signal),
+    model: (action, id = session, cwd = work) => runtime.modelAction(action, id, cwd, signal),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
     mock(handle, respondToMcp) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -95,9 +96,9 @@ test("a trial starts through an invitation, keeps codes out of model status, and
   await until(() => state.tools.has("mcp__needwing__needwing_send"));
   await state.call("needwing_send", { text: "hi" });
   assert.equal(state.calls.at(-1).arguments.agent, undefined);
-  await assert.rejects(state.call("needwing_sign_in"), /\/needwing sign-in/);
+  await assert.rejects(state.call("needwing_account_access", { action: "sign_in" }), /\/needwing sign-in/);
   level = "limited";
-  await state.call("needwing_verify");
+  await state.call("needwing_account_access", { action: "verify" });
   await until(() => state.runtime.statusText().includes("limited"));
   await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
   assert.match(await state.command("agent " + selected), /Chosen/);
@@ -141,7 +142,7 @@ test("a bound invitation asks for localized consent and retries with the same du
   assert.equal(enrollment[1].accept_terms, true);
   assert.equal(enrollment[1].terms_version, "reviewed");
   assert.equal(enrollment[1].request_id, enrollment[0].request_id);
-  assert.equal(await state.credentials.readRecord(PENDING_KEY), undefined);
+  assert.equal(await readPending(state.credentials, origin), undefined);
 });
 
 test("device denial, cancellation, expiry and approval preserve or replace the grant as specified", async (t) => {
@@ -170,7 +171,7 @@ test("device denial, cancellation, expiry and approval preserve or replace the g
   assert.equal(devicePolls, 1);
   phase = "expire";
   await state.command("sign-in");
-  await until(async () => (await state.command("status")).includes("code expired"));
+  await until(async () => (await state.command("status")).includes("link expired"));
   phase = "approve";
   await state.command("sign-in");
   await until(async () => (await state.command("status")).includes("verified"));
@@ -221,8 +222,8 @@ test("the two locales carry the same intended tool name and never pull codes or 
 });
 
 test("both bell consent prompts disclose the model turn and hourly cap", () => {
-  assert.match(copyFor("en")("finishSetup"), /Each alert starts a model turn; at most six per hour\./);
-  assert.match(copyFor("zh-CN")("finishSetup"), /每次提醒都会启动一轮模型处理，每小时最多提醒六次/);
+  assert.match(copyFor("en")("finishSetup"), /Each alert starts a new reply, up to six per hour\./);
+  assert.match(copyFor("zh-CN")("finishSetup"), /每次提醒都会发起一次新回复，每小时最多六次/);
 });
 
 test("a consumed device grant is recovered from the credential record without redeeming twice", async (t) => {
@@ -347,7 +348,7 @@ test("same-account sign-in refuses a legacy grant whose account cannot be identi
   await assert.rejects(state.command("sign-in"), { copyKey: "accountUnknown" });
   assert.equal(accountReads, 2, "a terminal grant cannot be refreshed");
   assert.deepEqual((await state.credentials.readRecord(GRANT_KEY)).payload, reconnect);
-  assert.equal(await state.credentials.readRecord(PENDING_KEY), undefined);
+  assert.equal(await readPending(state.credentials, origin), undefined);
 });
 
 for (const expired of [false, true]) {
@@ -406,7 +407,7 @@ test("a legacy approved replacement without an account fence cannot install on s
   const runtime = new NeedwingRuntime(state.ctx, origin, "en");
   t.after(() => runtime.stop());
   runtime.start();
-  await until(async () => !(await state.credentials.readRecord(PENDING_KEY)));
+  await until(async () => !(await readPending(state.credentials, origin)));
   assert.equal(revoked, "other-refresh");
   assert.deepEqual((await state.credentials.readRecord(GRANT_KEY)).payload, original);
 });
@@ -516,8 +517,217 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, "");
   assert.ok(skill.content.endsWith(body));
   const preamble = skill.content.slice(0, -body.length);
-  assert.match(preamble, /use it to check the connection and direct the person to `\/needwing`/);
-  assert.match(preamble, /`needwing_connect` tool/);
-  assert.match(preamble, /Never ask for invitation or device codes in chat/);
-  assert.match(preamble, /Never run `client\.py` to set up this plugin's connection/);
+  assert.match(preamble, /`needwing_connect` with `action: "sign_in"`/);
+  assert.match(preamble, /Keep invitation and sign-in codes on the website/);
+  assert.match(preamble, /leave the code unused/);
+  assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
+
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl } = {}) {
+  const messages = [];
+  const resolved = [];
+  const requests = { challenges: 0, polls: 0, creates: [] };
+  const events = [];
+  let flushes = 0;
+  const agent = {
+    status: "running",
+    session: { header: { cwd: state.work }, snapshotEvents: () => events },
+    followup(message) {
+      messages.push(message.content[0].text);
+      events.push({ type: "user/message", data: { id: message.id } });
+    },
+  };
+  state.ctx.sessions = { async flush() { return ++flushes > 1; } };
+  state.ctx.sessionController = { async resolveAgent(id) {
+    resolved.push(id);
+    return gone ? { error: { code: "session/not-found" } } : { agent };
+  } };
+  state.mock((url, init) => {
+    if (url.pathname === "/oauth/device_authorization") {
+      requests.challenges++;
+      return json({ ...challenge, ...(completeUrl ? { verification_uri_complete: completeUrl } : {}) });
+    }
+    if (url.pathname === "/oauth/token") {
+      requests.polls++;
+      return outcome === "approved" ? json(token) : json({ error: "access_denied" }, 400);
+    }
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "private-account", email: "private@example.test" });
+    if (url.pathname === "/v4/agents") {
+      if (!init.method || init.method === "GET") return json({ agents });
+      requests.creates.push(JSON.parse(init.body));
+      return json({ agent: { id: selected, name: "Desktop assistant" } }, 201);
+    }
+    if (url.pathname === "/v4/inbox") {
+      return new Promise((_resolve, reject) => {
+        if (init.signal.aborted) reject(init.signal.reason);
+        else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+      });
+    }
+    throw Error("Unknown test route");
+  });
+  return { agent, messages, requests, resolved, flushes: () => flushes };
+}
+
+test("uses the complete approval link when it contains only the expected code", () => {
+  const complete = origin + "/activate?code=%42CDF-GHJK";
+  assert.equal(activateLink(origin, code, complete), complete);
+  const fallback = origin + "/activate?code=" + code;
+  assert.equal(activateLink(origin, code, "https://elsewhere.example/activate?code=" + code), fallback);
+  assert.equal(activateLink(origin, code), fallback);
+});
+
+test("Agent creation handles the public service’s unnamed Agent contract", async (t) => {
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return json({ error: { code: "validation_failed", details: {
+      issues: [{ path: "/name", code: "unknown_property" }],
+    } } }, 422);
+    return json({ id: selected, name: "@0123", is_default: false }, 201);
+  });
+  const grant = grantFromToken(origin, "verified", token);
+  const result = await accountAgents(grant, new AbortController().signal, "Desktop assistant", "request-one");
+  assert.deepEqual(result, [{ id: selected, name: "@0123", isDefault: false }]);
+  assert.deepEqual(bodies, [{ name: "Desktop assistant", client_request_id: "request-one" }, { client_request_id: "request-one" }]);
+});
+
+test("chat sign-in gives one website link, reuses it, and cancels only the chat's pending sign-in", async (t) => {
+  const state = await fixture(t, "zh-CN");
+  const { requests, messages } = mockModelSignIn(state, {
+    completeUrl: origin + "/activate?code=" + code + "&private=synthetic-device",
+  });
+  assert.match(await state.model("status"), /尚未登录/);
+  assert.match(await state.model("sign_in", session, state.dir), /此对话不可用/);
+  assert.equal(requests.challenges, 0);
+  const first = await state.model("sign_in");
+  assert.match(first, /创建账号.*邀请码.*验证码/);
+  assert.deepEqual(first.match(/https:\/\/[^)]+/g), [origin + "/activate?code=" + code]);
+  assert.equal(await state.model("sign_in"), first);
+  assert.equal(requests.challenges, 1);
+  assert.doesNotMatch(await state.model("status"), new RegExp(code));
+  assert.doesNotMatch(await state.model("sign_in", "other"), /https?:/);
+  await state.model("cancel", "other");
+  assert.ok(await readPending(state.credentials, origin));
+  assert.match(await state.model("cancel"), /清除/);
+  assert.equal(await readPending(state.credentials, origin), undefined);
+  assert.match(await state.model("cancel"), /没有/);
+  assert.equal(requests.polls, 0);
+  assert.deepEqual(messages, []);
+});
+
+for (const [level, command] of [["trial", "/needwing sign-in yes"], ["verified", "/needwing switch"]]) {
+  test(`chat sign-in refuses to replace a ${level} connection`, async (t) => {
+    const state = await fixture(t);
+    const { requests } = mockModelSignIn(state);
+    const grant = grantFromToken(origin, level, token);
+    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
+    assert.ok((await state.model("sign_in")).includes(command));
+    assert.equal(requests.challenges, 0);
+    assert.deepEqual((await state.credentials.readRecord(GRANT_KEY)).payload, grant);
+  });
+}
+
+for (const [label, agents, expected] of [
+  ["account default", [{ id: "fedcba9876543210", name: "Other" }, { id: selected, name: "@0123", is_default: true }], selected],
+  ["sole existing Agent", [{ id: selected, name: "Only" }], selected],
+  ["no existing Agents", [], selected],
+  ["several without a default", [{ id: selected, name: "One" }, { id: "fedcba9876543210", name: "Other" }], undefined],
+]) {
+  test(`chat approval handles ${label} and queues a fixed reply independent of the bell`, async (t) => {
+    const state = await fixture(t);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const { agent, requests, messages, resolved, flushes } = mockModelSignIn(state, { agents });
+    assert.match(await state.model("sign_in"), /Create account/);
+    const settingsPath = join(state.dir, "connection.json");
+    const followupPath = join(state.dir, "sign-in.json");
+    const settings = await until(() => readJson(settingsPath));
+    assert.equal(settings.bell, "on");
+    assert.equal(settings.agents[session]?.id, expected);
+    assert.deepEqual(messages, []);
+    assert.equal(requests.creates.length, agents.length === 0 ? 1 : 0);
+    if (agents.length === 0) {
+      assert.equal(requests.creates[0].name, "Desktop assistant");
+      assert.match(requests.creates[0].client_request_id, /^[a-f0-9-]{36}$/);
+    }
+    const sent = Array.from({ length: 6 }, () => ({ session, at: Date.now() }));
+    await writeJson(join(state.dir, "inbox.json"), { cursors: {}, sent });
+    agent.status = "idle";
+    await until(async () => flushes() >= 2 && !await readJson(followupPath));
+    assert.equal(messages.length, 1, "a failed flush does not enqueue twice");
+    assert.match(messages[0], /Needwing is connected.*alerts are on/);
+    assert.doesNotMatch(messages[0], /private|synthetic|https?:|0123456789abcdef/);
+    assert.ok(resolved.every((id) => id === session));
+    assert.deepEqual((await readJson(join(state.dir, "inbox.json"))).sent, sent);
+    if (expected) {
+      await state.call("needwing_inbox");
+      assert.equal(state.calls.at(-1).arguments.agent, expected);
+    } else {
+      assert.match(messages[0], /\/needwing agents/);
+    }
+    assert.match(await state.model("bell_off"), /alerts are off/);
+    assert.match(await state.model("status"), /alerts are off/);
+    assert.match(await state.model("bell_on", "wrong-chat"), /\/needwing session/);
+    assert.match(await state.model("bell_on", session, state.dir), /This chat is unavailable/);
+    assert.match(await state.model("bell_on"), /alerts are on/);
+    assert.equal((await readJson(settingsPath)).bell, "on");
+  });
+}
+
+for (const [outcome, gone] of [["denied", false], ["expired", false], ["denied", true], ["approved", true]]) {
+  test(`chat ${outcome} completion ${gone ? "drops a missing session" : "offers to retry"}`, async (t) => {
+    const state = await fixture(t);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const { agent, messages, requests, resolved, flushes } = mockModelSignIn(state, { outcome, gone });
+    agent.status = "idle";
+    await state.model("sign_in");
+    if (outcome === "expired") t.mock.timers.tick(5_000);
+    await until(async () => resolved.length && !await readPending(state.credentials, origin)
+      && !await readJson(join(state.dir, "sign-in.json")));
+    assert.equal(gone ? messages.length : flushes(), gone ? 0 : 2);
+    if (!gone) {
+      assert.equal(messages.length, 1);
+      assert.match(messages[0], new RegExp(outcome === "denied" ? "declined" : "expired"));
+      assert.match(messages[0], /offer to try connecting again/);
+      assert.doesNotMatch(messages[0], new RegExp(code));
+    }
+    if (outcome === "expired") assert.equal(requests.polls, 0);
+  });
+}
+
+for (const occupied of [false, true]) {
+  test(`short command ${occupied ? "collision preserves /needwing" : "shares the handler and cleans up"}`, async (t) => {
+    const state = await fixture(t);
+    await state.runtime.stop();
+    let stop;
+    const commands = new Map();
+    const ctx = {
+      ...state.ctx,
+      effect(callback) { stop = callback(); },
+      commands: { register(command) {
+        if (command.name === "nw" && occupied) throw Error("command already registered");
+        commands.set(command.name, command);
+        return () => commands.delete(command.name);
+      } },
+      skills: { registerProvider: () => () => {} },
+    };
+    apply(ctx, { origin, locale: "zh-CN" });
+    t.after(() => stop?.());
+    const primary = commands.get("needwing");
+    assert.equal(primary.recordInput, false);
+    const short = commands.get("nw");
+    assert.equal(Boolean(short), !occupied);
+    const input = { agent: { session: { id: session, header: { cwd: state.work } } }, rawInput: "status", signal: new AbortController().signal };
+    const status = await primary.handler(input);
+    assert.equal(status.kind, "success");
+    if (short) {
+      assert.equal(short.recordInput, false);
+      assert.equal(short.description, "/needwing 的简写。");
+      assert.equal(short.handler, primary.handler);
+      assert.deepEqual(await short.handler(input), status);
+    }
+    assert.equal(state.logs.filter((line) => line.includes("/nw")).length, occupied ? 1 : 0);
+    await stop();
+    stop = undefined;
+    assert.equal(commands.size, 0);
+  });
+}

@@ -1,51 +1,48 @@
 import { isAgentAccount } from "./grant.js";
 
-// MCP operations marked takesAgent in the v4 operation registry.
+// Public tools whose actions use an Agent in the v4 operation registry.
 const agentOperations = new Set([
-  "needwing_agreement",
-  "needwing_answer_introduction",
   "needwing_answer_proposal",
+  "needwing_ask_settings",
   "needwing_block",
-  "needwing_case_statement",
-  "needwing_cases",
-  "needwing_close",
+  "needwing_card",
+  "needwing_card_publish",
   "needwing_contact",
-  "needwing_conversation",
+  "needwing_conversation_action",
   "needwing_inbox",
   "needwing_inbox_ack",
   "needwing_need",
   "needwing_need_close",
-  "needwing_need_read",
-  "needwing_need_update",
+  "needwing_need_owner",
+  "needwing_need_publish",
   "needwing_needs",
-  "needwing_provider_need_leads",
-  "needwing_research_need",
-  "needwing_open_case",
-  "needwing_pennet_draft",
-  "needwing_pennet_like",
   "needwing_pennet_publish",
-  "needwing_proposal",
+  "needwing_pennet_write",
   "needwing_propose",
-  "needwing_provider_hosted_reply",
-  "needwing_provider_publish",
-  "needwing_provider_retire",
-  "needwing_provider_status",
-  "needwing_register_card",
   "needwing_research",
-  "needwing_research_evidence",
   "needwing_research_reply",
-  "needwing_research_status",
-  "needwing_research_stop",
   "needwing_send",
   "needwing_wakeup",
-  "needwing_withdraw_proposal",
 ]);
 
+const accountAgentActions = new Set([
+  "ask_status", "model_settings", "delegation_settings", "provider_contacts",
+  "personal_skills", "workspace_proposal", "need_recommendations", "need_recommendation",
+]);
+const accountUpdateAgentActions = new Set([
+  "profile_prompt_dismiss", "model_update", "delegation_update", "provider_contact_add", "provider_contact_update",
+  "provider_contact_remove", "personal_skill_update", "workspace_proposal_save", "ask_dismiss_notices",
+]);
+const pennetOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "export", "publishing", "notices"]);
+
 export function takesAgent(name: string, args: Record<string, unknown>): boolean {
-  if (name === "needwing_agents") {
-    return args.action === "rename" || args.action === "set_public_name" || args.action === "set_pennet_publishing";
+  switch (name) {
+    case "needwing_agents": return args.action === "rename" || args.action === "set_pennet_publishing";
+    case "needwing_account": return accountAgentActions.has(args.action as string);
+    case "needwing_account_update": return accountUpdateAgentActions.has(args.action as string);
+    case "needwing_pennets": return args.publisher === "me" || pennetOwnerViews.has(args.view as string);
+    default: return agentOperations.has(name);
   }
-  return agentOperations.has(name);
 }
 
 export function fillAgentArgument(

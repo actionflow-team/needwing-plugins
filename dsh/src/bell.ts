@@ -48,6 +48,27 @@ interface BellOptions {
   now?: () => number;
 }
 
+type ResolvedAgent = Extract<Awaited<ReturnType<Context["sessionController"]["resolveAgent"]>>, { agent: unknown }>["agent"];
+
+/** Return true once this follow-up is durably queued, including on retry. */
+export async function enqueueFollowup(
+  ctx: Context, agent: ResolvedAgent, text: string, messageId: UserMessage["id"] | undefined,
+  beforeEnqueue: (id: UserMessage["id"]) => Promise<boolean>,
+): Promise<boolean> {
+  const found = messageId && agent.session.snapshotEvents().some((event) =>
+    (event.type === "user/message" && event.data.id === messageId)
+    || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === messageId)),
+  );
+  if (!found) {
+    if (agent.status === "running") return false;
+    const message = createUserMessage({ content: [{ type: "text", text }], source: { kind: "user" } });
+    const id = messageId ?? message.id;
+    if (!await beforeEnqueue(id)) return false;
+    agent.followup(Object.freeze({ ...message, id }));
+  }
+  return ctx.sessions.flush(agent.session);
+}
+
 export class BellJournal {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly path: string;
@@ -162,26 +183,17 @@ export class BellJournal {
     }
     await this.withinFence(async () => {
       const { agent } = resolution;
-      const found = delivery.messageId && agent.session.snapshotEvents().some((event) =>
-        (event.type === "user/message" && event.data.id === delivery.messageId)
-        || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === delivery.messageId)),
-      );
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
-      if (!found && agent.status === "running") { this.schedule(RETRY_MS); return; }
-      if (!found) {
-        const message = createUserMessage({
-          content: [{ type: "text", text: this.copy("bell", { count: delivery.count, tool: mcpPublicName("needwing_inbox") }) }],
-          source: { kind: "user" },
-        });
+      const text = this.copy("bell", { count: delivery.count, tool: mcpPublicName("needwing_inbox") });
+      const flushed = await enqueueFollowup(this.ctx, agent, text, delivery.messageId, async (id) => {
         if (!delivery.messageId) {
-          delivery.messageId = message.id;
+          delivery.messageId = id;
           await this.save(file);
         }
-        if (!await this.options.valid(target)) return;
-        agent.followup(Object.freeze({ ...message, id: delivery.messageId }));
-      }
-      if (!await this.ctx.sessions.flush(agent.session)) { this.schedule(RETRY_MS); return; }
+        return this.options.valid(target);
+      });
+      if (!flushed) { this.schedule(RETRY_MS); return; }
       file.sent.push({ session: target.session, at: this.clock() });
       delete pending.delivery;
       if (!pending.queue) delete file.pending;
