@@ -34,6 +34,7 @@
         chip: 'Needwing', chipNew: '{n} new', chipReconnect: 'Reconnect', chipOff: 'Not connected',
         chipLabelNew: 'Needwing: {n} new messages', chipLabelOk: 'Needwing: connected', chipLabelProblem: 'Needwing: connection lost, reconnect', chipLabelOff: 'Needwing: not connected',
         newMessages: 'New messages', readThem: 'Have the assistant read them', readHelp: 'Starts one chat turn in this session.',
+        chooseAgentForMessages: 'Choose an Agent under More settings to receive messages',
         emptyTitle: 'No new messages', emptyBody: 'When someone replies to your Agent, it shows up here.',
         settings: 'Settings', alerts: 'New-message alerts', alertsHelp: 'A notice and the chip in any open chat. Uses no model turns.',
         auto: 'Assistant replies on its own', autoHelp: 'Uses model turns, up to 6 per hour.',
@@ -71,6 +72,7 @@
         chip: 'Needwing', chipNew: '{n} 条新消息', chipReconnect: '重新连接', chipOff: '未连接',
         chipLabelNew: 'Needwing：{n} 条新消息', chipLabelOk: 'Needwing：已连接', chipLabelProblem: 'Needwing：连接已断开，请重新连接', chipLabelOff: 'Needwing：未连接',
         newMessages: '新消息', readThem: '让助手读给我听', readHelp: '会在当前会话里发起一轮对话。',
+        chooseAgentForMessages: '请在「更多设置」中选择一个 Agent，才能接收消息。',
         emptyTitle: '没有新消息', emptyBody: '有人回复你的 Agent 时，会显示在这里。',
         settings: '设置', alerts: '新消息提醒', alertsHelp: '在任何打开的对话里显示提醒和状态，不占用模型轮次。',
         auto: '助手自动回复', autoHelp: '会占用模型轮次，每小时最多 6 次。',
@@ -193,7 +195,11 @@
       };
       const openPanel = () => guarded(() => ctx.sidebarRight.openTab('needwing-panel'));
       const website = (s, path) => new URL(path, s.origin).href;
-      const connectedCopy = (t, s) => s.account ? t('connectedBody', { email: s.account }) : t('signedIn');
+      const connectedCopy = (t, s) => {
+        const signedIn = s.account ? t('signedInAs', { email: s.account }) : t('signedIn');
+        if (s.needsAgent) return h(Fragment, null, signedIn, ' ', t('chooseAgentForMessages'));
+        return s.account ? t('connectedBody', { email: s.account }) : signedIn;
+      };
 
       // ---------- shared pieces
       const STROKES = [[25.82,1.13,13.93,45.93],[10.8,5.6,39.45,43.46],[46.29,34.78,4.02,13.36],[1.06,25.02,48.47,25.75],[5.02,37.95,47.57,18.03],[47.57,18.03,18.49,2.2],[18.49,2.2,27.76,48.36],[16.34,47,44.63,11.9],[40.48,7.08,31.2,47.66],[41.82,41.3,35.8,3.86],[28.48,1.44,48.06,29.27],[7.85,8.22,43.24,10],[37.98,5.16,1.41,20.78],[3.56,35.45,32.22,2.33]];
@@ -444,7 +450,9 @@
           h('section', { className: 'nw-section', 'aria-labelledby': 'nw-new-h' },
             h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-new-h' }, t('newMessages')),
               s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
-            s.unread === 0 && !pendingReads.has(chat)
+            s.needsAgent
+              ? h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, t('chooseAgentForMessages'))
+              : s.unread === 0 && !pendingReads.has(chat)
               ? h('div', { className: 'nw-group nw-empty' },
                   h('span', { className: 'nw-empty-icon' }, h(Icon, { name: 'inbox', size: 20 })),
                   h('span', { className: 'nw-empty-title' }, t('emptyTitle')),

@@ -259,6 +259,7 @@ export class NeedwingRuntime {
       origin: this.origin, version: pluginVersion, account: maskEmail(this.account?.email) ?? settings?.maskedAccount,
       alerts: alertsEnabled(settings), autoReply: settings?.bell === "on",
       agent: displayLabel(settings?.defaultAgent?.name),
+      needsAgent: state.auth === "connected" && this.alertsNeedAgent(),
       canChooseAgent: isAgentAccount(this.state) || this.issue === "agentRemoved",
       canReconnect: !!state.problem,
     };

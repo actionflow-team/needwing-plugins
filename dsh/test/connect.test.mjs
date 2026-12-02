@@ -841,6 +841,24 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
 });
 
+test("the connected browser reports a required Agent until the person chooses a default", async (t) => {
+  const state = await fixture(t);
+  mockModelSignIn(state, { agents: [
+    { id: selected, name: "First" }, { id: "fedcba9876543210", name: "Second" },
+  ] });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) latest = JSON.parse(snapshot); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => latest?.auth === "connected");
+  assert.equal(latest.canChooseAgent, true);
+  assert.equal(latest.needsAgent, true);
+  assert.equal(latest.unread, 0);
+  await state.runtime.guiAction({ action: "agent", id: selected }, signal);
+  await until(() => latest.needsAgent === false);
+  assert.equal(latest.auth, "connected");
+});
+
 test("a model cancel cannot retire browser sign-in in the same chat", async (t) => {
   const state = await fixture(t);
   mockModelSignIn(state);
