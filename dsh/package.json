@@ -49,6 +49,7 @@
     "@deepseek-ai/cordis": "4.0.5 || 4.1.0",
     "@deepseek-ai/dsh-agent": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
     "@deepseek-ai/dsh-api-session-controller": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-connection": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
     "@deepseek-ai/dsh-commands": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
     "@deepseek-ai/dsh-credentials": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
     "@deepseek-ai/dsh-http-proxy": "0.2.x || 0.2.1-rc.2 || 0.2.2-rc.5",
@@ -60,12 +61,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
+    "qrcode": "1.5.4",
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-credentials-local": "0.2.1-rc.2",
     "@types/node": "^24.19.4",
-    "typescript": "5.9.3",
-    "@deepseek-ai/dsh-credentials-local": "0.2.1-rc.2"
+    "@types/qrcode": "1.5.6",
+    "typescript": "5.9.3"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

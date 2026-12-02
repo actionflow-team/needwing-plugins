@@ -1,6 +1,7 @@
 import type { CredentialProvider } from "@deepseek-ai/dsh-credentials";
 import { object, pause } from "./connect.js";
 import { asGrant, connectionId, GRANT_KEY, isAgentAccount, type GrantPayload } from "./grant.js";
+import { inboxRows, type InboxRow } from "./gui-state.js";
 import { boundedSignal, proxiedFetch } from "./http.js";
 import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 import { testNumber } from "./state.js";
@@ -15,6 +16,7 @@ export interface Page {
   count: number;
   more: boolean;
   mailboxes?: string[];
+  rows?: InboxRow[];
 }
 
 interface Options {
@@ -151,7 +153,9 @@ export function parsePage(body: Record<string, unknown>, prior?: Cursor, mixed =
     const id = object(row).provider_external_id;
     return typeof id === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(id) ? [id] : [];
   }))].slice(0, 3);
+  const rows = inboxRows(body);
   return {
+    ...(rows.length ? { rows } : {}),
     cursor: { since, need: { ...prior?.need, ...needCursor } },
     count,
     more: body.has_more === true || need.has_more === true,

@@ -699,6 +699,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
       requests.creates.push(JSON.parse(init.body));
       return json({ agent: { id: selected, name: "Desktop assistant" } }, 201);
     }
+    if (url.pathname === "/oauth/revoke") return new Response(null, { status: 200 });
     if (url.pathname === "/v4/inbox") {
       return new Promise((_resolve, reject) => {
         if (init.signal.aborted) reject(init.signal.reason);
@@ -709,6 +710,64 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   });
   return { agent, messages, sources, requests, resolved, flushes: () => flushes };
 }
+
+test("GUI connect, read, agent selection, alerts and disconnect use the live runtime", async (t) => {
+  const state = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const other = "fedcba9876543210";
+  const { agent, messages, sources, requests } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "@0123", is_default: true }, { id: other, name: "Other" }],
+  });
+  const signal = new AbortController().signal;
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  const act = (action, options = {}) => state.runtime.guiAction({ action, ...options }, signal);
+  let browser;
+  t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) browser = JSON.parse(snapshot); }));
+  await until(() => browser?.auth === "signed_out");
+  agent.status = "idle";
+  await act("connect", { session });
+  const waiting = await until(() => browser?.signIn);
+  assert.equal(waiting.code, code);
+  assert.equal(waiting.session, session);
+  assert.match(await state.model("sign_in"), /browser dialog/);
+  assert.ok(!(await state.command("status")).includes(code));
+  assert.doesNotMatch(JSON.stringify(browser), /synthetic-device|synthetic-access|private@example/);
+  await until(() => browser?.auth === "connected");
+  assert.equal(browser.signIn, undefined);
+  assert.equal(browser.alerts, true);
+  assert.equal(browser.autoReply, false);
+  assert.equal(requests.challenges, 1);
+  assert.deepEqual(messages, []);
+  const listed = await act("agents");
+  assert.deepEqual(listed.map(({id, name}) => [id, name]), [[selected, undefined], [other, "Other"]]);
+  await assert.rejects(act("agent", { session, id: "aaaaaaaa" }), /agentRequired/);
+  await act("agent", { session, id: other });
+  assert.equal((await settings()).defaultAgent.id, other);
+  await act("alerts", { value: false });
+  assert.equal((await settings()).alerts, false);
+  await act("autoReply", { session, value: true });
+  assert.equal((await settings()).bell, "on");
+  assert.equal((await settings()).alerts, false);
+  await state.model("bell_off");
+  assert.equal((await settings()).bell, "off");
+  await state.command("bell on");
+  assert.equal((await settings()).alerts, true);
+  assert.equal((await settings()).bell, "on");
+  await act("autoReply", { session, value: false });
+  assert.equal((await settings()).bell, "off");
+  assert.equal((await settings()).alerts, true);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  agent.status = "running";
+  await assert.rejects(act("read", { session: "another-chat" }), /busy/);
+  agent.status = "idle";
+  await act("read", { session: "another-chat" });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^\[Needwing\] Read my new Needwing messages/);
+  assert.deepEqual(sources[0], { kind: "needwing", form: "notice", summary: "Read new Needwing messages" });
+  await act("disconnect", { confirmed: true });
+  await until(() => browser?.auth === "signed_out");
+  assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+});
 
 test("a running second host takes over the same pending sign-in when the first stops", async (t) => {
   const state = await fixture(t);
@@ -815,7 +874,8 @@ for (const [label, agents, expected] of [
     const settingsPath = join(state.dir, "connection.json");
     const followupPath = join(state.dir, "sign-in.json");
     const settings = await until(() => readJson(settingsPath));
-    assert.equal(settings.bell, "on");
+    assert.equal(settings.bell, "off");
+    assert.equal(settings.alerts, true);
     assert.equal(settings.defaultAgent?.id, expected);
     assert.deepEqual(settings.agents, {});
     assert.deepEqual(messages, []);
@@ -829,7 +889,8 @@ for (const [label, agents, expected] of [
     agent.status = "idle";
     await until(async () => flushes() >= 2 && !await readJson(followupPath));
     assert.equal(messages.length, 1, "a failed flush does not enqueue twice");
-    assert.match(messages[0], /Connected.*DeepSeek Harness is open/);
+    assert.match(messages[0], /Connected/);
+    assert.doesNotMatch(messages[0], /Each alert starts/);
     assert.doesNotMatch(messages[0], /private|synthetic|https?:|0123456789abcdef/);
     assert.ok(resolved.every((id) => id === session));
     assert.deepEqual((await readJson(join(state.dir, "inbox.json"))).sent, sent);
@@ -850,9 +911,8 @@ for (const [label, agents, expected] of [
       }
     } else {
       assert.match(messages[0], /\/needwing agents/);
-      assert.match(messages[0], /after I choose an Agent/);
-      assert.match(await state.model("status"), /will start in this chat after you choose an Agent/);
-      assert.match(await state.model("status", "other-chat"), /will start in the chat selected for alerts after you choose an Agent/);
+      assert.match(await state.model("status"), /after you choose an Agent/);
+      assert.match(await state.model("status", "other-chat"), /after you choose an Agent/);
       const count = state.calls.length;
       await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
       await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
@@ -868,11 +928,11 @@ for (const [label, agents, expected] of [
       assert.match(await state.model("status"), /uses Needwing as One/);
     }
     const current = await state.model("status");
-    assert.match(current, /alerts appear in this chat/);
+    assert.match(current, /alerts appear in the browser without starting a reply/);
     if (expected) assert.doesNotMatch(current, /uses Needwing as/);
     assert.match(current, /p\*\*\*@e\*\*\*\.test/);
     assert.doesNotMatch(current, /private@example/);
-    assert.match(await state.model("status", "other-chat"), /chat selected for alerts/);
+    assert.match(await state.model("status", "other-chat"), /alerts appear in the browser without starting a reply/);
     assert.match(await state.model("bell_off", "other-chat"), /alerts are off/);
     assert.equal((await readJson(settingsPath)).session, session);
     assert.match(await state.model("status"), /alerts are off/);

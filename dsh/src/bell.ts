@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
 import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
+import type { InboxRow } from "./gui-state.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
@@ -40,6 +42,8 @@ interface Activity {
 interface Journal {
   cursors: Record<string, Cursor>;
   pending?: Activity;
+  unread?: Record<string, InboxRow[]>;
+  acknowledged?: Record<string, string>;
   sent: { session: string; at: number }[];
 }
 
@@ -50,6 +54,7 @@ interface BellOptions {
   withinFence?(target: BellTarget, action: () => Promise<void>): Promise<void>;
   missing(): void;
   coalesceMs: number;
+  autoReply?: boolean;
   now?: () => number;
 }
 
@@ -123,26 +128,39 @@ export class BellJournal {
       const changed = JSON.stringify(prior) !== JSON.stringify(page.cursor);
       if (!changed && !page.count && !recovered) return;
       file.cursors[key] = page.cursor;
-      if (page.count) {
+      if (page.rows?.length) {
+        const rows = new Map((file.unread?.[key] ?? []).map((row) => [rowKey(row), row]));
+        for (const row of page.rows) {
+          const watermark = file.acknowledged?.[ackKey(key, row.lane)];
+          if (!watermark || BigInt(row.pos) > BigInt(watermark)) rows.set(rowKey(row), row);
+        }
+        (file.unread ??= {})[key] = [...rows.values()];
+      }
+      if (page.count && this.options.autoReply !== false) {
         if (!sameTarget(file.pending?.target, this.target)) file.pending = { target: this.target, queue: 0 };
         const pending = file.pending!;
         if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += page.count;
         else pending.queue += page.count;
       }
       await this.save(file);
-      this.schedule();
+      this.resume();
     }));
   }
 
   reseed(mailbox?: string): Promise<void> {
     return this.serial(() => this.withinFence(async () => {
       const file = await this.load();
-      delete file.cursors[this.cursorKey(mailbox)];
+      const key = this.cursorKey(mailbox);
+      delete file.cursors[key];
+      if (file.unread) delete file.unread[key];
+      for (const id of Object.keys(file.acknowledged ?? {})) {
+        if (JSON.parse(id)[0] === key) delete file.acknowledged![id];
+      }
       await this.save(file);
     }));
   }
 
-  resume(): void { this.schedule(); }
+  resume(): void { if (this.options.autoReply !== false) this.schedule(); }
 
   async stop(): Promise<void> {
     clearTimeout(this.timer);
@@ -231,7 +249,7 @@ export class BellJournal {
 
   private cursorKey(mailbox?: string): string {
     const { connection, agent } = this.target;
-    return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
+    return inboxKey(connection, agent, mailbox);
   }
 
   private load(): Promise<Journal> {
@@ -253,8 +271,13 @@ export async function clearInbox(dir: string, connection: string, clearCursors: 
   if (!file) return;
   if (file.pending?.target.connection === connection) delete file.pending;
   if (clearCursors) {
-    for (const key of Object.keys(file.cursors)) {
-      if (JSON.parse(key)[0] === connection) delete file.cursors[key];
+    for (const keys of [file.cursors, file.unread ?? {}]) {
+      for (const key of Object.keys(keys)) {
+        if (JSON.parse(key)[0] === connection) delete keys[key];
+      }
+    }
+    for (const key of Object.keys(file.acknowledged ?? {})) {
+      if (JSON.parse(JSON.parse(key)[0])[0] === connection) delete file.acknowledged![key];
     }
   }
   await writeJson(path, file, true);
@@ -262,4 +285,50 @@ export async function clearInbox(dir: string, connection: string, clearCursors: 
 
 function sameTarget(a: BellTarget | undefined, b: BellTarget): boolean {
   return !!a && a.connection === b.connection && a.agent === b.agent && a.generation === b.generation && a.session === b.session;
+}
+
+function inboxKey(connection: string, agent?: string, mailbox?: string): string {
+  return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
+}
+
+function rowKey(row: InboxRow): string { return JSON.stringify([row.lane, row.pos]); }
+
+function ackKey(inbox: string, lane?: InboxRow["lane"]): string { return JSON.stringify([inbox, lane]); }
+
+export async function unreadInbox(dir: string, connection: string, agent?: string) {
+  const file = await readJson<Journal>(join(dir, "inbox.json"));
+  const rows = Object.entries(file?.unread ?? {}).flatMap(([key, entries]) => {
+    const [owner, acting] = JSON.parse(key);
+    if (owner !== connection || acting !== (agent ?? "")) return [];
+    return entries.map(({ pos, lane, ...row }) => ({
+      ...row,
+      // Stable only within this connection and mailbox. No service identifiers leave the host.
+      key: createHash("sha256").update(JSON.stringify([key, lane, pos])).digest("hex").slice(0, 24),
+    }));
+  });
+  rows.sort((a, b) => (b.time ?? 0) - (a.time ?? 0) || a.key.localeCompare(b.key));
+  return { unread: rows.length, rows: rows.slice(0, 100) };
+}
+
+/** Called under the grant lock when the server accepts an acknowledgment. */
+export async function acknowledgeInbox(
+  dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
+): Promise<void> {
+  const { pos } = object(result);
+  const lane = args.lane === "need_requester" || args.lane === "need_supplier" ? args.lane : undefined;
+  if (lane ? typeof pos !== "string" || !/^\d{1,19}$/.test(pos)
+    : typeof pos !== "number" || !Number.isSafeInteger(pos) || pos < 0) return;
+  const mailbox = typeof args.provider_external_id === "string" ? args.provider_external_id : undefined;
+  const path = join(dir, "inbox.json");
+  const file = await readJson<Journal>(path) ?? { cursors: {}, sent: [] };
+  const key = inboxKey(connection, agent, mailbox);
+  const watermark = ackKey(key, lane);
+  const receipts = file.acknowledged ??= {};
+  const accepted = String(pos);
+  if (receipts[watermark] && BigInt(receipts[watermark]) >= BigInt(accepted)) return;
+  receipts[watermark] = accepted;
+  if (file.unread?.[key]) {
+    file.unread[key] = file.unread[key].filter((row) => row.lane !== lane || BigInt(row.pos) > BigInt(accepted));
+  }
+  await writeJson(path, file, true);
 }

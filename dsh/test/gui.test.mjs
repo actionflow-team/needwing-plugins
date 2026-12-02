@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readJson } from "../lib/state.js";
+import { handleGui } from "../lib/gui-route.js";
+import { guiAuth, inboxRows, qrFor } from "../lib/gui-state.js";
+import { acknowledgeInbox, BellJournal, clearInbox, unreadInbox } from "../lib/bell.js";
+import { parsePage } from "../lib/waiter.js";
+import { scratch } from "./support/fixture.mjs";
+import { join } from "node:path";
+
+const origin = "https://127.0.0.1:17443";
+const code = "BCDF-GHJK";
+const now = 1000;
+
+test("maps pending, expired, connected and reconnect states without private authorization fields", () => {
+  const pending = {
+    id: "attempt", session: "chat", origin,
+    operation: { kind: "device", deviceCode: "private-device", userCode: code, expiresAt: now + 100,
+      completeUrl: origin + "/activate?code=" + code + "&private=private-device" },
+  };
+  const current = guiAuth(origin, "devicePending", undefined, undefined, pending, now);
+  assert.equal(current.auth, "pending");
+  assert.deepEqual(current.signIn, { session: "chat", fromChat: false, code, url: origin + "/activate?code=" + code, expiresAt: 1100 });
+  assert.ok(qrFor(current.signIn.url).path.startsWith("M"));
+  const expired = guiAuth(origin, "devicePending", undefined, undefined, pending, 1100);
+  assert.equal(expired.auth, "signed_out");
+  assert.equal(expired.terminal, "expired");
+  assert.equal(expired.signIn, undefined);
+  assert.equal(guiAuth(origin, "signedOut", undefined, "denied").terminal, "denied");
+  assert.equal(guiAuth(origin, "verified").auth, "connected");
+  assert.equal(guiAuth(origin, "reconnectNeeded").problem, "reconnectNeeded");
+  assert.equal(guiAuth(origin, "verified", "scopeInsufficient").auth, "problem");
+  assert.equal(guiAuth(origin, "refreshUncertain").auth, "problem");
+});
+
+test("the waiter journal keeps only row metadata and removes only accepted mailbox and lane prefixes", async (t) => {
+  const { dir } = await scratch(t);
+  const ctx = { logger: { warn() {} } };
+  const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
+  const options = { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} };
+  const journal = new BellJournal(ctx, dir, () => "", target, options);
+  const page = parsePage({
+    items: [
+      { pos: 3, kind: "message", side: "provider", sender_name: "Sam", topic: "Question",
+        received_at: "2026-01-01T15:30:00Z", content: { text: "PRIVATE MESSAGE" } },
+      { pos: 4, kind: "system", side: "initiator", content: { sender_name: "PRIVATE MESSAGE" } },
+    ],
+    next_pos: 4,
+    need_news: { items: [{ pos: "9007199254740993", lane: "need_requester", content: "PRIVATE MESSAGE" }] },
+  });
+  assert.equal(page.count, 3);
+  assert.equal(page.rows[0].who, "Sam");
+  assert.equal(page.rows[0].topic, "Question");
+  assert.equal(page.rows[0].time, Date.parse("2026-01-01T15:30:00Z"));
+  assert.equal(inboxRows({ items: [{ pos: "5" }, { pos: -10 }] }).length, 0);
+  await journal.record(page);
+  await journal.record(page, "provider");
+  await journal.record(page); // A replay of a waiter page is idempotent.
+  const file = await readJson(join(dir, "inbox.json"));
+  assert.equal(file.pending, undefined);
+  assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 6);
+  assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
+  await acknowledgeInbox(dir, "connection", "agent", { provider_external_id: "provider" }, { pos: 3 });
+  await acknowledgeInbox(dir, "connection", "agent", { lane: "need_requester" }, { pos: "9007199254740993" });
+  await journal.record(page, "provider"); // A late waiter page must not bring a receipt back.
+  await journal.record(page);
+  const inbox = await unreadInbox(dir, "connection", "agent");
+  assert.equal(inbox.unread, 4);
+  assert.ok(inbox.rows.every(row => row.key && !Object.hasOwn(row, "pos")));
+  await clearInbox(dir, "connection", true);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 0);
+  await journal.stop();
+});
+
+test("the GUI route validates bounded, exclusive browser actions", async () => {
+  const calls = [];
+  const runtime = { guiAction(input) { calls.push(input); return "ok"; } };
+  const submit = (body, type = "application/json") => handleGui(new Request(origin + "/api/needwing/gui", {
+    method: "POST", headers: { "content-type": type }, body,
+  }), runtime);
+  for (const input of [
+    { action: "connect", session: "a-session" }, { action: "connect" }, { action: "read", session: "a-session" },
+    { action: "alerts", value: true }, { action: "autoReply", value: false, session: "a-session" },
+    { action: "agents" }, { action: "agent", id: "abc123", session: "a-session" }, { action: "disconnect", confirmed: true },
+  ]) {
+    const reply = await submit(JSON.stringify({ ...input, text: "untrusted extra field" }));
+    assert.equal(reply.status, 200);
+    assert.deepEqual(await reply.json(), { result: "ok" });
+    assert.equal(calls.at(-1).action, input.action);
+    assert.equal(calls.at(-1).text, undefined);
+  }
+  for (const input of [
+    { action: "disconnect" }, { action: "verify", code }, { action: "read" }, { action: "alerts", value: "false" },
+    { action: "agent", id: "new", session: "a-session" }, { action: "connect", session: "../chat" },
+  ]) assert.equal((await submit(JSON.stringify(input))).status, 400);
+  assert.equal((await submit("not valid{")).status, 400);
+  assert.equal((await submit("x".repeat(2049))).status, 413);
+  assert.equal((await submit(JSON.stringify({ action: "disconnect", confirmed: true }), "text/plain")).status, 415);
+  assert.equal(calls.length, 8);
+});
+
+test("the GUI stream sends initial and subsequent snapshots and removes its subscription on abort", async () => {
+  const abort = new AbortController();
+  let send;
+  let stopped = false;
+  const runtime = { subscribeGui(listener) {
+    send = listener;
+    send('{"auth":"signed_out"}');
+    return () => { stopped = true; };
+  } };
+  const response = await handleGui(new Request(origin + "/api/needwing/gui/events", { signal: abort.signal }), runtime);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const reader = response.body.getReader();
+  const decode = new TextDecoder();
+  assert.match(decode.decode((await reader.read()).value), /signed_out/);
+  send('{"auth":"pending"}');
+  send('{"auth":"connected"}');
+  assert.match(decode.decode((await reader.read()).value), /pending/);
+  assert.match(decode.decode((await reader.read()).value), /connected/);
+  abort.abort();
+  assert.equal((await reader.read()).done, true);
+  assert.ok(stopped);
+});
