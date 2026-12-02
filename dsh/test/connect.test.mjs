@@ -681,6 +681,9 @@ for (const [label, agents, expected] of [
         await state.command("agent fedcba9876543210", "other-chat");
         await state.call("needwing_inbox", {}, "other-chat");
         assert.equal(state.calls.at(-1).arguments.agent, "fedcba9876543210");
+        assert.match(await state.model("status", "other-chat"), /uses Needwing as Other/);
+        await state.command("agent " + expected, "other-chat");
+        assert.doesNotMatch(await state.model("status", "other-chat"), /uses Needwing as/);
         await state.call("needwing_inbox");
         assert.equal(state.calls.at(-1).arguments.agent, expected);
       }
@@ -689,6 +692,7 @@ for (const [label, agents, expected] of [
     }
     const current = await state.model("status");
     assert.match(current, /alerts appear in this chat/);
+    assert.doesNotMatch(current, /uses Needwing as/);
     assert.match(current, /p\*\*\*@e\*\*\*\.test/);
     assert.doesNotMatch(current, /private@example/);
     assert.match(await state.model("status", "other-chat"), /chat selected for alerts/);

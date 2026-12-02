@@ -108,8 +108,11 @@ export class NeedwingRuntime {
 
   statusText(session?: string, includeMaskedAccount = false): string {
     const state = [this.state, this.issue].filter((key): key is CopyKey => key !== undefined).map((key) => this.copy(key));
-    const selected = isAgentAccount(this.state) ? boundAgent(this.settings, session) : undefined;
-    if (selected) state.push(this.copy("agentBound", { name: selected.name ?? selected.id }));
+    const chosen = session && isAgentAccount(this.state) ? this.settings?.agents[session] : undefined;
+    const name = chosen?.name?.trim();
+    if (name && chosen?.id !== this.settings?.defaultAgent?.id && !/^@[a-f\d]{4,16}$/i.test(name)) {
+      state.push(this.copy("agentBound", { name }));
+    }
     const email = includeMaskedAccount && !this.pending ? maskEmail(this.account?.email) : undefined;
     if (email) state.push(this.copy("accountLabel", { email }));
     if (session && this.settings?.bell === "on") {
