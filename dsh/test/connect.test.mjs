@@ -1,10 +1,11 @@
+import { handleGui } from "../lib/gui-route.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
-import { PENDING_KEY, accountAgents, activateLink, grantFromToken, readPending, savePending } from "../lib/connect.js";
+import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { serviceSupported } from "../lib/http.js";
@@ -58,7 +59,7 @@ async function fixture(t, locale = "en") {
   return {
     ctx, runtime, credentials, tools, work, dir, calls, logs,
     command: (input, id = session) => runtime.command(input, id, work, signal),
-    model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed),
+    model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed, { session: { id } }),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
     mock(handle, respondToMcp, publishedTools = toolNames) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -663,11 +664,83 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl } = {}) {
+test("missing browser Connection or Fetch routes leave the chat plugin operational", async (t) => {
+  const state = await fixture(t);
+  await state.runtime.stop();
+  for (const connection of [undefined, {}]) {
+    const cleanups = [];
+    const commands = new Map();
+    const ctx = {
+      ...state.ctx,
+      get(key) { return key === "connection" ? connection : undefined; },
+      inject(_services, callback) { if (connection) callback({ connection }); },
+      effect(callback) { cleanups.push(callback()); },
+      commands: {
+        register(command) {
+          commands.set(command.name, command);
+          return () => commands.delete(command.name);
+        },
+      },
+      skills: { registerProvider() { return () => {}; } },
+    };
+    const logsBefore = state.logs.length;
+    apply(ctx, { origin, locale: "en" });
+    try {
+      const tool = state.tools.get("needwing_connect");
+      assert.match((await tool.execute({}, {})).state, /signed out/);
+      const result = await commands.get("nw").handler({
+        agent: { session: { id: session, header: { cwd: state.work } } },
+        rawInput: "status",
+        signal: new AbortController().signal,
+      });
+      assert.equal(result.kind, "success");
+      assert.match(result.text, /signed out/);
+      assert.equal(state.logs.slice(logsBefore).filter(log => /browser UI is unavailable/.test(log)).length, 1);
+    } finally {
+      for (const cleanup of cleanups.reverse()) await cleanup?.();
+    }
+  }
+});
+
+test("model bell requests wait for a host choice and a refusal never writes settings", async (t) => {
+  const state = await fixture(t);
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  mockModelSignIn(state, { agents: [{ id: selected, name: "Default", is_default: true }] });
+  await state.model("sign_in");
+  await until(() => state.credentials.readRecord(GRANT_KEY));
+  const original = await until(settings);
+  assert.match(await state.model("bell_on"), /Use the Needwing panel/);
+  assert.deepEqual(await settings(), original);
+  let request, respond;
+  state.ctx.get = (key) => key === "userQuestions" ? {
+    ask(input) { request = input; return new Promise((resolve) => { respond = resolve; }); },
+  } : undefined;
+  const pending = state.model("bell_on");
+  await until(() => request);
+  assert.equal(request.agent.session.id, session);
+  const [question] = request.questions;
+  assert.equal(question.question, "Turn on automatic replies? The assistant will answer new Needwing messages in this chat (at most 6 an hour).");
+  assert.deepEqual(question.options.map(({ label }) => label), ["Turn on", "Not now"]);
+  assert.deepEqual(await settings(), original);
+  respond({ answers: [{ id: question.id, selected: ["Not now"] }] });
+  assert.match(await pending, /stayed the same/);
+  assert.deepEqual(await settings(), original);
+  await state.command("bell on");
+  const enabled = await settings();
+  request = undefined;
+  const off = state.model("bell_off", "other-chat");
+  await until(() => request);
+  assert.deepEqual(await settings(), enabled);
+  respond({ answers: [{ id: request.questions[0].id, selected: ["Turn off"] }] });
+  assert.match(await off, /alerts are off/);
+  assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
+});
+
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
-  const requests = { challenges: 0, polls: 0, creates: [] };
+  const requests = { challenges: 0, polls: 0, creates: [], authorizationForms: [] };
   const events = [];
   let flushes = 0;
   const agent = {
@@ -687,6 +760,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   state.mock((url, init) => {
     if (url.pathname === "/oauth/device_authorization") {
       requests.challenges++;
+      requests.authorizationForms.push(new URLSearchParams(init.body));
       return json({ ...challenge, ...(completeUrl ? { verification_uri_complete: completeUrl } : {}) });
     }
     if (url.pathname === "/oauth/token") {
@@ -699,16 +773,298 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
       requests.creates.push(JSON.parse(init.body));
       return json({ agent: { id: selected, name: "Desktop assistant" } }, 201);
     }
+    if (url.pathname === "/oauth/revoke") return new Response(null, { status: 200 });
     if (url.pathname === "/v4/inbox") {
+      const response = inbox?.(init);
+      if (response) return response;
       return new Promise((_resolve, reject) => {
         if (init.signal.aborted) reject(init.signal.reason);
         else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
       });
     }
     throw Error("Unknown test route");
-  });
+  }, respondToMcp);
   return { agent, messages, sources, requests, resolved, flushes: () => flushes };
 }
+
+test("browser and chat device authorization send the DSH application label", async (t) => {
+  for (const source of ["browser", "chat"]) {
+    await t.test(source, async (t) => {
+      const state = await fixture(t);
+      const { requests } = mockModelSignIn(state);
+      if (source === "browser") {
+        await state.runtime.guiAction({ action: "connect", session }, new AbortController().signal);
+      } else {
+        await state.model("sign_in");
+      }
+      assert.deepEqual(requests.authorizationForms.map((form) => form.getAll("app")), [["dsh"]]);
+    });
+  }
+});
+
+test("device code lifetime comes from expires_in and defaults only when absent", async (t) => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { expires_in: _old, ...withoutLifetime } = challenge;
+  let body = { ...withoutLifetime, expires_in: 1200 };
+  t.mock.method(globalThis, "fetch", async () => json(body));
+  const signal = new AbortController().signal;
+  assert.equal((await beginChallenge(origin, signal)).expiresAt, now + 1_200_000);
+  body = withoutLifetime;
+  assert.equal((await beginChallenge(origin, signal)).expiresAt, now + 600_000);
+  for (const expires_in of [null, 0, "1200"]) {
+    body = { ...withoutLifetime, expires_in };
+    await assert.rejects(beginChallenge(origin, signal), { copyKey: "unavailable" });
+  }
+});
+
+test("GUI connect, read, agent selection, alerts and disconnect use the live runtime", async (t) => {
+  const state = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const other = "fedcba9876543210";
+  const { agent, messages, sources, requests } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "@0123", is_default: true }, { id: other, name: "Other" }],
+  });
+  const signal = new AbortController().signal;
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  const act = (action, options = {}) => state.runtime.guiAction({ action, ...options }, signal);
+  let browser;
+  t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) browser = JSON.parse(snapshot); }));
+  await until(() => browser?.auth === "signed_out");
+  agent.status = "idle";
+  await act("connect", { session });
+  const waiting = await until(() => browser?.signIn);
+  assert.equal(waiting.code, code);
+  assert.equal(waiting.session, session);
+  assert.match(await state.model("sign_in"), /browser dialog/);
+  assert.ok(!(await state.command("status")).includes(code));
+  assert.doesNotMatch(JSON.stringify(browser), /synthetic-device|synthetic-access|private@example/);
+  await until(() => browser?.auth === "connected");
+  assert.equal(browser.signIn, undefined);
+  assert.equal(browser.alerts, true);
+  assert.equal(browser.autoReply, false);
+  assert.equal(requests.challenges, 1);
+  assert.deepEqual(messages, []);
+  const listed = await act("agents");
+  assert.deepEqual(listed.map(({id, name}) => [id, name]), [[selected, undefined], [other, "Other"]]);
+  await assert.rejects(act("agent", { session, id: "aaaaaaaa" }), /agentRequired/);
+  await act("agent", { session, id: other });
+  assert.equal((await settings()).defaultAgent.id, other);
+  await act("alerts", { value: false });
+  assert.equal((await settings()).alerts, false);
+  await act("autoReply", { session, value: true });
+  assert.equal((await settings()).bell, "on");
+  assert.equal((await settings()).alerts, false);
+  await state.command("bell off");
+  assert.equal((await settings()).bell, "off");
+  await state.command("bell on");
+  assert.equal((await settings()).alerts, true);
+  assert.equal((await settings()).bell, "on");
+  await act("autoReply", { session, value: false });
+  assert.equal((await settings()).bell, "off");
+  assert.equal((await settings()).alerts, true);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  agent.status = "running";
+  await assert.rejects(act("read", { session: "another-chat", requestId: "a".repeat(32) }), /busy/);
+  agent.status = "idle";
+  await act("read", { session: "another-chat", requestId: "a".repeat(32) });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^\[Needwing\] Read my new Needwing messages/);
+  assert.deepEqual(sources[0], { kind: "needwing", form: "notice", summary: "Read new Needwing messages" });
+  await act("disconnect", { confirmed: true });
+  await until(() => browser?.auth === "signed_out");
+  assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+});
+
+test("the connected browser reports a required Agent until the person chooses a default", async (t) => {
+  const state = await fixture(t);
+  mockModelSignIn(state, { agents: [
+    { id: selected, name: "First" }, { id: "fedcba9876543210", name: "Second" },
+  ] });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) latest = JSON.parse(snapshot); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => latest?.auth === "connected");
+  assert.equal(latest.canChooseAgent, true);
+  assert.equal(latest.needsAgent, true);
+  assert.equal(latest.unread, 0);
+  await state.runtime.guiAction({ action: "agent", id: selected }, signal);
+  await until(() => latest.needsAgent === false);
+  assert.equal(latest.auth, "connected");
+});
+
+test("a model cancel cannot retire browser sign-in in the same chat", async (t) => {
+  const state = await fixture(t);
+  mockModelSignIn(state);
+  await state.runtime.guiAction({ action: "connect", session }, new AbortController().signal);
+  const read = () => readPending(state.credentials, origin);
+  const pending = await read();
+  assert.equal(pending.fromGui, true);
+  assert.match(await state.model("cancel"), /browser dialog/);
+  assert.equal((await read()).id, pending.id);
+  await state.command("cancel");
+  assert.equal(await read(), undefined);
+});
+
+test("the browser default Agent preserves two explicit chat bindings and the alert destination", async (t) => {
+  const state = await fixture(t);
+  const personal = "fedcba9876543210";
+  const fallback = "1122334455667788";
+  mockModelSignIn(state, { agents: [
+    { id: selected, name: "Work", is_default: true },
+    { id: personal, name: "Personal" },
+    { id: fallback, name: "Default for other chats" },
+  ] });
+  const signal = new AbortController().signal;
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  await state.command("agent " + selected, session);
+  await state.command("agent " + personal, "other-chat");
+  const settings = () => readJson(join(state.dir, "connection.json"));
+  const before = await settings();
+  await state.runtime.guiAction({ action: "agent", id: fallback }, signal);
+  const after = await settings();
+  assert.deepEqual(after.agents, before.agents);
+  assert.equal(after.session, session);
+  assert.equal(after.generation, before.generation);
+  assert.equal(after.defaultAgent.id, fallback);
+  const picker = await state.runtime.guiAction({ action: "agents" }, signal);
+  assert.equal(picker.find(({ selected }) => selected).id, fallback);
+  await state.call("needwing_inbox", {}, session);
+  await state.call("needwing_send", {}, "other-chat");
+  await state.call("needwing_inbox", {}, "unbound-chat");
+  assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.agent), [selected, personal, fallback]);
+});
+
+test("a removed explicit alert Agent falls back to the default and restarts the waiter", async (t) => {
+  const state = await fixture(t);
+  const removed = "fedcba9876543210";
+  const polls = [];
+  mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    inbox(init) {
+      const acting = new Headers(init.headers).get("Needwing-Agent");
+      polls.push(acting);
+      if (acting === removed) return json({ error: { code: "agent_removed" } }, 410);
+    },
+  });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => polls.includes(selected));
+  await state.command("agent " + removed, session);
+  await until(() => polls.includes(removed) && polls.at(-1) === selected);
+  const settings = await readJson(join(state.dir, "connection.json"));
+  assert.equal(settings.session, session);
+  assert.equal(settings.agents[session], undefined);
+  assert.equal(settings.defaultAgent.id, selected);
+  await until(() => latest?.agentFallbacks?.[session] === settings.agentFallbacks[session]);
+  assert.ok(latest.agentFallbacks[session]);
+  assert.equal(latest.issue, undefined);
+  await state.call("needwing_inbox", {}, session);
+  assert.equal(state.calls.at(-1).arguments.agent, selected);
+  await state.runtime.guiAction({ action: "disconnect", confirmed: true }, signal);
+  await until(() => latest?.auth === "signed_out");
+  assert.deepEqual(latest.agentFallbacks, {});
+});
+
+test("another chat reporting a removed Agent clears all its bindings and restarts the alert waiter", async (t) => {
+  const state = await fixture(t);
+  const removed = "fedcba9876543210";
+  const other = "other-chat";
+  const polls = [];
+  mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    inbox(init) { polls.push(new Headers(init.headers).get("Needwing-Agent")); },
+    respondToMcp(rpc) {
+      if (rpc.params.arguments.agent !== removed) return;
+      return json({ jsonrpc: "2.0", id: rpc.id, result: {
+        isError: true, content: [{ type: "text", text: "Agent removed" }],
+        structuredContent: { error: { code: "agent_removed" } },
+      } });
+    },
+  });
+  const signal = new AbortController().signal;
+  let latest;
+  t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => polls.includes(selected));
+  await state.command("agent " + removed, session);
+  await state.command("agent " + removed, other);
+  await until(() => polls.at(-1) === removed);
+
+  await assert.rejects(state.call("needwing_inbox", {}, other), /Agent was removed/);
+  const settings = await readJson(join(state.dir, "connection.json"));
+  assert.equal(settings.session, session);
+  assert.deepEqual(settings.agents, {});
+  assert.equal(settings.defaultAgent.id, selected);
+  assert.ok(settings.agentFallbacks[session]);
+  assert.ok(settings.agentFallbacks[other]);
+  assert.notEqual(settings.agentFallbacks[session], settings.agentFallbacks[other]);
+  await until(() => polls.at(-1) === selected && latest?.agentFallbacks?.[other]);
+  assert.deepEqual(latest.agentFallbacks, settings.agentFallbacks);
+  assert.equal(latest.issue, undefined);
+  await state.call("needwing_inbox", {}, session);
+  await state.call("needwing_inbox", {}, other);
+  assert.deepEqual(state.calls.slice(-2).map(({ arguments: args }) => args.agent), [selected, selected]);
+});
+
+test("a default change without a generation change fences a browser read during chat resolution", async (t) => {
+  const state = await fixture(t);
+  const { agent, messages } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Work", is_default: true }],
+  });
+  const signal = new AbortController().signal;
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  await state.command("agent " + selected, session);
+  agent.status = "idle";
+  const path = join(state.dir, "connection.json");
+  const before = await readJson(path);
+  state.ctx.sessionController.resolveAgent = async (id) => {
+    assert.equal(id, "other-chat");
+    // Another host changes the default. The explicitly bound alert chat
+    // keeps its old Agent, leaving the generation unchanged.
+    await writeJson(path, { ...before, defaultAgent: { id: "fedcba9876543210", name: "Personal" } });
+    return { agent };
+  };
+  await assert.rejects(state.runtime.guiAction({
+    action: "read", session: "other-chat", requestId: "a".repeat(32),
+  }, signal), /agentRequired/);
+  assert.equal(messages.length, 0);
+  assert.equal((await readJson(path)).generation, before.generation);
+});
+
+test("read retries save the accepted notice after flush throws or a response is lost", async (t) => {
+  const state = await fixture(t);
+  const { agent, messages } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Default", is_default: true }],
+  });
+  const controller = new AbortController();
+  await state.runtime.guiAction({ action: "connect", session }, controller.signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  agent.status = "idle";
+  const post = (id) => handleGui(new Request(origin + "/api/needwing/gui", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "read", session, requestId: id.repeat(32) }),
+  }), state.runtime);
+  let flushes = 0;
+  state.ctx.sessions.flush = async () => {
+    if (++flushes === 1) throw new Error("temporary session storage failure");
+    return true;
+  };
+  assert.deepEqual(await (await post("a")).json(), { result: "readSaving" });
+  assert.equal(messages.length, 1);
+  assert.deepEqual(await (await post("a")).json(), { result: "readQueued" });
+  assert.equal(messages.length, 1);
+  assert.equal(flushes, 2);
+  await post("b"); // The request reached the host, but the caller lost its response.
+  assert.deepEqual(await (await post("b")).json(), { result: "readQueued" });
+  assert.equal(messages.length, 2);
+  assert.equal(flushes, 3);
+});
 
 test("a running second host takes over the same pending sign-in when the first stops", async (t) => {
   const state = await fixture(t);
@@ -815,7 +1171,8 @@ for (const [label, agents, expected] of [
     const settingsPath = join(state.dir, "connection.json");
     const followupPath = join(state.dir, "sign-in.json");
     const settings = await until(() => readJson(settingsPath));
-    assert.equal(settings.bell, "on");
+    assert.equal(settings.bell, "off");
+    assert.equal(settings.alerts, true);
     assert.equal(settings.defaultAgent?.id, expected);
     assert.deepEqual(settings.agents, {});
     assert.deepEqual(messages, []);
@@ -829,7 +1186,8 @@ for (const [label, agents, expected] of [
     agent.status = "idle";
     await until(async () => flushes() >= 2 && !await readJson(followupPath));
     assert.equal(messages.length, 1, "a failed flush does not enqueue twice");
-    assert.match(messages[0], /Connected.*DeepSeek Harness is open/);
+    assert.match(messages[0], /Connected/);
+    assert.doesNotMatch(messages[0], /Each alert starts/);
     assert.doesNotMatch(messages[0], /private|synthetic|https?:|0123456789abcdef/);
     assert.ok(resolved.every((id) => id === session));
     assert.deepEqual((await readJson(join(state.dir, "inbox.json"))).sent, sent);
@@ -850,9 +1208,8 @@ for (const [label, agents, expected] of [
       }
     } else {
       assert.match(messages[0], /\/needwing agents/);
-      assert.match(messages[0], /after I choose an Agent/);
-      assert.match(await state.model("status"), /will start in this chat after you choose an Agent/);
-      assert.match(await state.model("status", "other-chat"), /will start in the chat selected for alerts after you choose an Agent/);
+      assert.match(await state.model("status"), /after you choose an Agent/);
+      assert.match(await state.model("status", "other-chat"), /after you choose an Agent/);
       const count = state.calls.length;
       await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
       await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
@@ -868,11 +1225,16 @@ for (const [label, agents, expected] of [
       assert.match(await state.model("status"), /uses Needwing as One/);
     }
     const current = await state.model("status");
-    assert.match(current, /alerts appear in this chat/);
+    assert.match(current, /alerts appear in the browser without starting a reply/);
     if (expected) assert.doesNotMatch(current, /uses Needwing as/);
     assert.match(current, /p\*\*\*@e\*\*\*\.test/);
     assert.doesNotMatch(current, /private@example/);
-    assert.match(await state.model("status", "other-chat"), /chat selected for alerts/);
+    assert.match(await state.model("status", "other-chat"), /alerts appear in the browser without starting a reply/);
+    state.ctx.get = (key) => key === "userQuestions" ? {
+      async ask({ questions: [question] }) {
+        return { answers: [{ id: question.id, selected: [question.options[0].label] }] };
+      },
+    } : undefined;
     assert.match(await state.model("bell_off", "other-chat"), /alerts are off/);
     assert.equal((await readJson(settingsPath)).session, session);
     assert.match(await state.model("status"), /alerts are off/);

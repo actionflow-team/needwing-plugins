@@ -60,7 +60,7 @@ interface BridgeOptions {
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
   requiresAgentChoice(): boolean;
-  onToolResult(result: CallToolResult, acting?: string): Promise<void>;
+  onToolResult(result: CallToolResult, acting: string | undefined, name: string, args: Record<string, unknown>, connection: string): Promise<void>;
 }
 
 export class McpBridge {
@@ -202,7 +202,7 @@ export class McpBridge {
     }
     if (this.client !== client || this.connection !== connectionId(grant)) throw new NeedwingError("reconnectNeeded");
     const acting = takes && isAgentAccount(grant.accountLevel) && typeof filled.agent === "string" ? filled.agent : undefined;
-    await this.options.onToolResult(result, acting);
+    await this.options.onToolResult(result, acting, name, filled, connectionId(grant));
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");

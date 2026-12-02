@@ -46,9 +46,9 @@ jobs:
       - name: Check the bundled skill
         run: node dsh/scripts/sync-skill.mjs --check
 
-      - name: Typecheck
+      - name: Build (host code and browser client)
         working-directory: dsh
-        run: ./node_modules/.bin/tsc -p tsconfig.json --pretty false
+        run: ./node_modules/.bin/tsc -p tsconfig.json --pretty false && node scripts/build-client.mjs
 
       - name: Unit tests
         working-directory: dsh

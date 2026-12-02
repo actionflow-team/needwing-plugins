@@ -3,6 +3,7 @@ import test from "node:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import manifest from "../package.json" with { type: "json" };
+import dsh from "@deepseek-ai/dsh-llm/package.json" with { type: "json" };
 import { grantFromToken } from "../lib/connect.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { McpBridge } from "../lib/mcp-bridge.js";
@@ -28,9 +29,7 @@ test("the decision keeps the host and drops the proxy URL", () => {
 test("every outbound request uses the plugin and host versions and forbids credential redirects", async (t) => {
   const { proxiedFetch } = await import("../lib/http.js");
   t.mock.method(globalThis, "fetch", async (_url, init) => {
-    const userAgent = init.headers.get("user-agent");
-    assert.equal(userAgent?.split(" ")[0], `needwing-dsh/${manifest.version}`);
-    assert.match(userAgent, / \(dsh\/0\.2\./);
+    assert.equal(init.headers.get("user-agent"), `needwing-dsh/${manifest.version} (dsh/${dsh.version})`);
     assert.equal(init.redirect, "error");
     return new Response(null, { status: 204 });
   });

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { BellJournal, clearInbox } from "../lib/bell.js";
+import { acknowledgeInbox, BellJournal, clearInbox, unreadInbox } from "../lib/bell.js";
 import { copyFor } from "../lib/copy.js";
 import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
 
 const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
-const page = (since, count = 1) => ({ cursor: { since, need: {} }, count, more: false });
+const page = (since, count = 1) => ({
+  cursor: { since, need: {} }, count, more: false,
+  rows: Array.from({ length: count }, (_, index) => ({ pos: String(since - count + index + 1), kind: "message" })),
+});
 
 async function setup(t) {
   const { dir } = await scratch(t);
@@ -18,6 +21,7 @@ async function setup(t) {
   let missing = false;
   let unavailableSession = false;
   let running = false;
+  let beforeResolve;
   const events = [];
   const messages = [];
   const warnings = [];
@@ -31,7 +35,7 @@ async function setup(t) {
   };
   const ctx = {
     logger: { warn: (message) => warnings.push(message) },
-    sessionController: { async resolveAgent() { return unavailableSession ? { error: { code: "session/not-found" } } : { agent }; } },
+    sessionController: { async resolveAgent() { await beforeResolve?.(); return unavailableSession ? { error: { code: "session/not-found" } } : { agent }; } },
     sessions: { async flush() { return flush; } },
   };
   return {
@@ -51,6 +55,7 @@ async function setup(t) {
     missing: () => missing,
     unavailable: () => { unavailableSession = true; },
     running: (value) => { running = value; },
+    beforeResolve: (fn) => { beforeResolve = fn; },
   };
 }
 
@@ -90,6 +95,77 @@ test("false flush keeps delivery pending, and the same message is not enqueued t
   assert.equal(fixture.messages.length, 1);
 });
 
+test("a receipt accepted while the bell resolves its chat survives delivery and a repeated page", async (t) => {
+  const fixture = await setup(t);
+  let release, resolving = false;
+  fixture.beforeResolve(() => new Promise((resolve) => { resolving = true; release = resolve; }));
+  const journal = fixture.make({ withinFence: (_target, action) => action() });
+  const input = { ...page(4), rows: [{ pos: "4", kind: "message" }] };
+  const unread = () => unreadInbox(fixture.dir, target.connection, target.agent);
+  await journal.record(input);
+  await until(() => resolving);
+  try {
+    assert.equal((await unread()).unread, 1);
+    await acknowledgeInbox(fixture.dir, target.connection, target.agent, {}, { pos: 4 });
+    assert.equal((await unread()).unread, 0);
+  } finally {
+    release();
+  }
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.equal((await unread()).unread, 0);
+  fixture.ready(false);
+  await journal.record(input);
+  assert.equal((await unread()).unread, 0);
+});
+
+test("a replay spends no automatic turn and an overlapping page counts only its new receipt", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  await journal.record(page(1));
+  await until(async () => (await fixture.file()).sent.length === 1);
+  await journal.record(page(1));
+  assert.equal((await fixture.file()).pending, undefined);
+  assert.equal(fixture.messages.length, 1);
+  await journal.record(page(2, 2));
+  await until(async () => (await fixture.file()).sent.length === 2);
+  await journal.stop();
+  assert.equal(fixture.messages.length, 2);
+  assert.match(fixture.messages[1].content[0].text, /1 new message\./);
+});
+
+test("replaying a page after an interrupted journal save delivers the indexed bell exactly once", async (t) => {
+  for (const [label, saveCompleted, replay] of [
+    ["replay when the journal write never took place", false, true],
+    ["replay when the journal write completed before the error", true, true],
+    ["resume before any page is replayed", false, false],
+  ]) {
+    await t.test(label, async (t) => {
+      const fixture = await setup(t);
+      const input = page(3, 3);
+      const before = fixture.make();
+      const save = before.save.bind(before);
+      t.mock.method(before, "save", async (file) => {
+        if (saveCompleted) await save(file);
+        throw new Error("interrupted journal save");
+      });
+      await assert.rejects(before.record(input), /interrupted journal save/);
+      await before.stop();
+      assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 3);
+      assert.equal(fixture.messages.length, 0);
+
+      const restarted = fixture.make();
+      if (replay) await restarted.record(input);
+      restarted.resume();
+      await until(async () => (await fixture.file())?.sent.length === 1);
+      assert.match(fixture.messages[0].content[0].text, /3 new messages/);
+      await restarted.record(input);
+      await restarted.stop();
+      assert.equal((await fixture.file()).pending, undefined);
+      assert.equal(fixture.messages.length, 1);
+    });
+  }
+});
+
 test("the hourly cap includes every lane and releases a single summary at reset", async (t) => {
   const fixture = await setup(t);
   const journal = fixture.make();
@@ -98,7 +174,7 @@ test("the hourly cap includes every lane and releases a single summary at reset"
     await until(async () => (await fixture.file()).sent.length === i);
     fixture.advance(1);
   }
-  await journal.record(page(7, 2));
+  await journal.record(page(8, 2));
   await journal.record(page(3, 3), "provider-mailbox");
   assert.equal((await fixture.file()).pending.queue, 5);
   assert.equal(fixture.messages.length, 6);
@@ -149,12 +225,16 @@ test("generation changes fence old cursors and queued bells and missing sessions
 
 test("a generation fenced while session resolution awaits cannot deliver", async (t) => {
   const fixture = await setup(t);
-  let checks = 0;
-  const journal = fixture.make({ valid: async () => ++checks < 6 });
+  let release;
+  fixture.beforeResolve(() => new Promise((resolve) => { release = resolve; }));
+  const journal = fixture.make();
   await journal.record(page(1));
-  await until(async () => (await fixture.file()).pending?.delivery?.messageId);
+  await until(() => release);
+  fixture.valid(false);
+  release();
   await journal.stop();
   assert.equal(fixture.messages.length, 0);
+  assert.equal((await fixture.file()).sent.length, 0);
 });
 
 test("a running session retains one cancellable bell until it is idle", async (t) => {

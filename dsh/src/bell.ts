@@ -4,6 +4,8 @@ import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
 import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
+import type { InboxRow } from "./gui-state.js";
+import { clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexedBellCount, indexInboxPage, migrateInboxIndex } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
@@ -40,6 +42,9 @@ interface Activity {
 interface Journal {
   cursors: Record<string, Cursor>;
   pending?: Activity;
+  indexed?: { connection: string; generation: string; count: number };
+  unread?: Record<string, InboxRow[]>;
+  acknowledged?: Record<string, string>;
   sent: { session: string; at: number }[];
 }
 
@@ -50,21 +55,27 @@ interface BellOptions {
   withinFence?(target: BellTarget, action: () => Promise<void>): Promise<void>;
   missing(): void;
   coalesceMs: number;
+  autoReply?: boolean;
   now?: () => number;
 }
 
 type ResolvedAgent = Extract<Awaited<ReturnType<Context["sessionController"]["resolveAgent"]>>, { agent: unknown }>["agent"];
+
+export function hasFollowup(agent: ResolvedAgent, messageId: UserMessage["id"]): boolean {
+  return agent.session.snapshotEvents().some((event) =>
+    (event.type === "user/message" && event.data.id === messageId)
+    || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === messageId)),
+  );
+}
 
 /** Return true once this follow-up is durably queued, including on retry. */
 export async function enqueueFollowup(
   ctx: Context, agent: ResolvedAgent, notice: { text: string; summary: string; renewSignIn?: true },
   messageId: UserMessage["id"] | undefined,
   beforeEnqueue: (id: UserMessage["id"]) => Promise<boolean>,
+  afterAccept?: (id: UserMessage["id"]) => Promise<void>,
 ): Promise<boolean> {
-  const found = messageId && agent.session.snapshotEvents().some((event) =>
-    (event.type === "user/message" && event.data.id === messageId)
-    || (event.type === "agent/inbox/spliced" && event.data.inserted.some((entry) => entry.id === messageId)),
-  );
+  const found = messageId && hasFollowup(agent, messageId);
   if (!found) {
     if (agent.status === "running") return false;
     const { text, summary, renewSignIn } = notice;
@@ -75,6 +86,9 @@ export async function enqueueFollowup(
     const id = messageId ?? message.id;
     if (!await beforeEnqueue(id)) return false;
     agent.followup(Object.freeze({ ...message, id }));
+    await afterAccept?.(id);
+  } else {
+    await afterAccept?.(messageId!);
   }
   return ctx.sessions.flush(agent.session);
 }
@@ -89,7 +103,7 @@ export class BellJournal {
 
   constructor(
     private readonly ctx: Context,
-    dir: string,
+    private readonly dir: string,
     private readonly copy: Copy,
     private readonly target: BellTarget,
     private readonly options: BellOptions,
@@ -117,32 +131,34 @@ export class BellJournal {
   record(page: Page, mailbox?: string): Promise<void> {
     return this.serial(() => this.withinFence(async () => {
       const file = await this.load();
-      const recovered = this.recoverPending(file);
+      const autoReply = this.options.autoReply !== false;
+      const recovered = autoReply && this.recoverPending(file);
+      // Save work from the previous generation before the index can replace its counter.
+      if (recovered) await this.save(file);
       const key = this.cursorKey(mailbox);
-      const prior = file.cursors[key];
-      const changed = JSON.stringify(prior) !== JSON.stringify(page.cursor);
-      if (!changed && !page.count && !recovered) return;
-      file.cursors[key] = page.cursor;
-      if (page.count) {
-        if (!sameTarget(file.pending?.target, this.target)) file.pending = { target: this.target, queue: 0 };
-        const pending = file.pending!;
-        if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += page.count;
-        else pending.queue += page.count;
-      }
-      await this.save(file);
-      this.schedule();
+      const changed = JSON.stringify(file.cursors[key]) !== JSON.stringify(page.cursor);
+      const { connection, agent, generation } = this.target;
+      const { added, bellCount } = indexInboxPage(this.dir, connection, agent, mailbox, page.rows ?? [], autoReply ? generation : undefined);
+      const staged = this.stageIndexed(file, this.target, bellCount);
+      if (changed || added || staged) {
+        file.cursors[key] = page.cursor;
+        await this.save(file);
+      } else if (!recovered) return;
+      this.resume();
     }));
   }
 
   reseed(mailbox?: string): Promise<void> {
     return this.serial(() => this.withinFence(async () => {
       const file = await this.load();
-      delete file.cursors[this.cursorKey(mailbox)];
+      const key = this.cursorKey(mailbox);
+      delete file.cursors[key];
+      clearIndexMailbox(this.dir, this.target.connection, this.target.agent, mailbox);
       await this.save(file);
     }));
   }
 
-  resume(): void { this.schedule(); }
+  resume(): void { if (this.options.autoReply !== false) this.schedule(); }
 
   async stop(): Promise<void> {
     clearTimeout(this.timer);
@@ -165,25 +181,29 @@ export class BellJournal {
 
   private async deliver(): Promise<void> {
     const target = this.target;
-    if (!await this.options.valid(target)) return;
-    const file = await this.load();
-    if (this.recoverPending(file)) await this.withinFence(() => this.save(file));
-    const pending = file.pending;
-    if (!pending || !sameTarget(pending.target, target)) return;
-    if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
-    const now = this.clock();
-    file.sent = file.sent.filter(({ at }) => at > now - HOUR);
-    const times = file.sent.filter(({ session }) => session === target.session).map(({ at }) => at);
-    const next = Math.max(times.length >= CAP ? times[0]! + HOUR : now, (times.at(-1) ?? 0) + this.options.coalesceMs);
-    if (!pending.delivery && next > now) { this.schedule(next - now); return; }
-    if (!pending.delivery) {
-      if (pending.queue <= 0) return;
-      pending.delivery = { target, count: pending.queue };
-      pending.queue = 0;
-      await this.withinFence(() => this.save(file));
-    }
-    const delivery = pending.delivery;
-    if (!await this.options.valid(target)) return;
+    let prepared = false;
+    await this.withinFence(async () => {
+      const file = await this.load();
+      const recovered = this.recoverPending(file);
+      const staged = this.stageIndexed(file, target, indexedBellCount(this.dir, target.connection, target.generation));
+      if (recovered || staged) await this.save(file);
+      const pending = file.pending;
+      if (!pending || !sameTarget(pending.target, target)) return;
+      if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
+      const now = this.clock();
+      file.sent = file.sent.filter(({ at }) => at > now - HOUR);
+      const times = file.sent.filter(({ session }) => session === target.session).map(({ at }) => at);
+      const next = Math.max(times.length >= CAP ? times[0]! + HOUR : now, (times.at(-1) ?? 0) + this.options.coalesceMs);
+      if (!pending.delivery && next > now) { this.schedule(next - now); return; }
+      if (!pending.delivery) {
+        if (pending.queue <= 0) return;
+        pending.delivery = { target, count: pending.queue };
+        pending.queue = 0;
+        await this.save(file);
+      }
+      prepared = true;
+    });
+    if (!prepared || !await this.options.valid(target)) return;
     const resolution = await (this.warmSession === target.session && this.warming
       ? this.warming : this.ctx.sessionController.resolveAgent(SessionId(target.session)));
     if ("error" in resolution) {
@@ -192,6 +212,14 @@ export class BellJournal {
       return;
     }
     await this.withinFence(async () => {
+      // Resolving a chat can wait while another chat acknowledges inbox
+      // positions. Reload under their shared lock before every delivery write.
+      const file = await this.load();
+      const pending = file.pending;
+      const delivery = pending?.delivery;
+      if (!pending || !delivery || !sameTarget(pending.target, target)) return;
+      const now = this.clock();
+      file.sent = file.sent.filter(({ at }) => at > now - HOUR);
       const { agent } = resolution;
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
@@ -220,18 +248,33 @@ export class BellJournal {
     else if (await this.options.valid(this.target)) await action();
   }
 
+  /** Save the SQLite watermark in the same JSON write as the work it adds. */
+  private stageIndexed(file: Journal, target: BellTarget, count: number): boolean {
+    const indexed = file.indexed;
+    const previous = indexed?.connection === target.connection && indexed.generation === target.generation ? indexed.count : 0;
+    const added = count - previous;
+    if (added <= 0) return false;
+    file.indexed = { connection: target.connection, generation: target.generation, count };
+    if (!sameTarget(file.pending?.target, target)) file.pending = { target, queue: 0 };
+    const pending = file.pending!;
+    if (pending.delivery && !pending.delivery.messageId) pending.delivery.count += added;
+    else pending.queue += added;
+    return true;
+  }
+
   private recoverPending(file: Journal): boolean {
     const old = this.options.recoverFrom;
+    if (!old || old.connection !== this.target.connection || old.agent !== this.target.agent) return false;
+    this.stageIndexed(file, old, indexedBellCount(this.dir, old.connection, old.generation));
     const pending = file.pending;
-    if (!old || old.connection !== this.target.connection || old.agent !== this.target.agent
-      || !pending || !sameTarget(pending.target, old)) return false;
+    if (!pending || !sameTarget(pending.target, old)) return false;
     file.pending = { target: this.target, queue: pending.queue + (pending.delivery?.count ?? 0) };
     return true;
   }
 
   private cursorKey(mailbox?: string): string {
     const { connection, agent } = this.target;
-    return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
+    return inboxKey(connection, agent, mailbox);
   }
 
   private load(): Promise<Journal> {
@@ -250,9 +293,11 @@ export class BellJournal {
 export async function clearInbox(dir: string, connection: string, clearCursors: boolean): Promise<void> {
   const path = join(dir, "inbox.json");
   const file = await readJson<Journal>(path);
+  if (clearCursors) clearIndexConnection(dir, connection);
   if (!file) return;
   if (file.pending?.target.connection === connection) delete file.pending;
   if (clearCursors) {
+    if (file.indexed?.connection === connection) delete file.indexed;
     for (const key of Object.keys(file.cursors)) {
       if (JSON.parse(key)[0] === connection) delete file.cursors[key];
     }
@@ -262,4 +307,36 @@ export async function clearInbox(dir: string, connection: string, clearCursors: 
 
 function sameTarget(a: BellTarget | undefined, b: BellTarget): boolean {
   return !!a && a.connection === b.connection && a.agent === b.agent && a.generation === b.generation && a.session === b.session;
+}
+
+function inboxKey(connection: string, agent?: string, mailbox?: string): string {
+  return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
+}
+
+/** Import legacy unread metadata once under the grant lock. */
+export async function migrateUnreadInbox(dir: string): Promise<void> {
+  const path = join(dir, "inbox.json");
+  const old = await readJson<Journal>(path);
+  if (!old || (!old.unread && !old.acknowledged)) return;
+  const { unread, acknowledged, ...journal } = old;
+  migrateInboxIndex(dir, unread ?? {}, acknowledged ?? {});
+  await writeJson(path, journal, true);
+}
+
+export async function unreadInbox(dir: string, connection: string, agent?: string) {
+  const reader = new InboxProjection(dir);
+  try { return reader.read(connection, agent); }
+  finally { reader.close(); }
+}
+
+/** Called under the grant lock when the server accepts an acknowledgment. */
+export async function acknowledgeInbox(
+  dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
+): Promise<void> {
+  const { pos } = object(result);
+  const lane = args.lane === "need_requester" || args.lane === "need_supplier" ? args.lane : undefined;
+  if (lane ? typeof pos !== "string" || !/^\d{1,19}$/.test(pos)
+    : typeof pos !== "number" || !Number.isSafeInteger(pos) || pos < 0) return;
+  const mailbox = typeof args.provider_external_id === "string" ? args.provider_external_id : undefined;
+  indexAcknowledgment(dir, connection, agent, mailbox, lane, String(pos));
 }

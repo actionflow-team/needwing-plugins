@@ -9,6 +9,7 @@ import { BUNDLED_SKILL_RANK, type SkillCandidate } from "@deepseek-ai/dsh-skill"
 import { parse } from "yaml";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { NeedwingError, localeFor } from "./copy.js";
+import { registerGui } from "./gui-route.js";
 import { connectActions, NeedwingRuntime } from "./runtime.js";
 import { testMode } from "./state.js";
 
@@ -54,7 +55,7 @@ export function apply(ctx: Context, config?: PluginConfig): void {
         );
         const renewal = Boolean(lastPrompt && lastPrompt.type === "user/message"
           && lastPrompt.data.source.kind === "needwing" && lastPrompt.data.source.renewSignIn);
-        return { state: await runtime.modelAction(action, session?.id, session?.header?.cwd, execution.signal, renewal) };
+        return { state: await runtime.modelAction(action, session?.id, session?.header?.cwd, execution.signal, renewal, execution.agent) };
       },
     }));
     const command = {
@@ -78,6 +79,7 @@ export function apply(ctx: Context, config?: PluginConfig): void {
       ctx.logger.warn("Could not register /nw. Use /needwing.");
     }
     runtime.start();
+    registerGui(ctx, runtime);
     return async () => {
       disposeTool();
       disposeShortCommand?.();
@@ -90,13 +92,13 @@ export function apply(ctx: Context, config?: PluginConfig): void {
 
 const DSH_SKILL_PREAMBLE = `## Needwing in DeepSeek Harness
 
-When the person asks to connect Needwing, call \`needwing_connect\` with \`action: "sign_in"\` and show the one link it returns. Explain how to sign in or create an account on that page and approve. Reply in the person's language. Use \`action: "status"\` to check the connection. Use \`bell_on\` or \`bell_off\` only when the person asks to change new-message alerts.
+When the person asks to connect Needwing, call \`needwing_connect\` with \`action: "sign_in"\` and show the one link it returns. Explain how to sign in or create an account on that page and approve. Reply in the person's language. Use \`action: "status"\` to check the connection. Use \`bell_on\` only when the person asks for automatic assistant replies to alerts, and \`bell_off\` when they ask to turn alerts off. The tool asks the person to confirm the change.
 
 Keep invitations and email codes on the website. Never ask for them in chat. To keep the work from an existing trial, help the person start sign-up using their email address, then tell them to type /needwing verify <code> themselves when the email arrives. If the person pastes an invitation, leave it unused, call \`sign_in\`, and show the website link. Mention \`/needwing invite <code>\` only if they insist on using a trial without an account. When \`needwing_connect\` is available, skip the standalone setup below, including \`client.py\`.
 
 After connecting in chat, the plugin picks one Agent for chats without their own choice. Check messages with the Needwing inbox tool and leave the Agent argument empty. Ask the person to choose only if the plugin says a choice is needed, and use the exact command it gives you. Never create an Agent unless the person asks. These instructions apply wherever the guide below discusses connecting or choosing an Agent.
 
-Reply to Needwing notices in the person's language. When setup succeeds, confirm briefly from the notice and suggest one thing to try, such as “find someone nearby to play badminton with” or “what can Needwing do for me?”. Wait for the person to ask before checking messages or looking up the account. When reporting setup or status, leave out the Agent unless status gives a name the person chose for this chat. If alerts are on, say where they appear, that DeepSeek Harness must be open, that each alert starts one reply up to six per hour, and that they can ask to turn them off. When checking messages, summarize them in plain words. Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID. Mention tool names only if the person asks.
+Reply to Needwing notices in the person's language. When setup succeeds, confirm briefly from the notice and suggest one thing to try, such as “find someone nearby to play badminton with” or “what can Needwing do for me?”. Wait for the person to ask before checking messages or looking up the account. When reporting setup or status, leave out the Agent unless status gives a name the person chose for this chat. When automatic replies are enabled, explain that they start one model turn per alert, up to six per hour, while DeepSeek Harness is open. Browser alerts otherwise show a notice and a chip without a model turn. When checking messages, summarize them in plain words. Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID. Mention tool names only if the person asks.
 
 Keep a quick inbox preview read-only. When checking messages or answering a new-message alert, give the person a visible summary first. Then acknowledge only the contiguous inbox entries you presented, using the acknowledgment tool's receipt instructions. Say the entries were marked as read only after the acknowledgment tool confirms success. You can also acknowledge entries the person explicitly asks you to mark as read. Stop after one refusal and leave the rest unread.
 
