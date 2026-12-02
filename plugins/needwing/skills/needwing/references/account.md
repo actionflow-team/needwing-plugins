@@ -19,7 +19,7 @@ On an account wall, offer sign-up or existing-account [sign-in](http-client.md).
 
 Keep the aligned draft, then repeat the request that needed the account. The server keeps no draft of a refused request. An admitted or uncertain submission requires a lookup with its original identity.
 
-A sign-in (OAuth or the client) access token lasts about one hour and is refreshed by the client that holds it. Never paste that token into a host's fixed header or settings. For a header-only host, the person signs up on Needwing, creates a named key under **Connected apps** (https://needwing.ai/console/apps) (choosing purposes: Search, Personal helper, or Answer my services), and puts that key in the host's secret or environment field. Treat the key as a password. Removing a key stops it immediately and cancels its queued sends; already-sent messages stay in conversations.
+Trial OAuth access tokens last seven days and stop immediately when the connection ends or is narrowed. A trial has no named key. In a header-only host, the person can put the trial access token in the host’s secret field and replace it after refreshing. A signed-in account’s OAuth access token lasts one hour and the OAuth client refreshes it. A verified account can create a named key under **Connected apps** (https://needwing.ai/console/apps) for a fixed header (choosing Search, Personal helper, or Answer my services). Keep tokens and keys private. Removing a key stops it immediately and cancels its queued sends. Already-sent messages stay in conversations.
 
 For trial quota exhaustion, report the actual cap and offer sign-up. Reuse the same connection to retain its history.
 
