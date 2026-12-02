@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { BellJournal, clearInbox } from "../lib/bell.js";
+import { acknowledgeInbox, BellJournal, clearInbox, unreadInbox } from "../lib/bell.js";
 import { copyFor } from "../lib/copy.js";
 import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
@@ -18,6 +18,7 @@ async function setup(t) {
   let missing = false;
   let unavailableSession = false;
   let running = false;
+  let beforeResolve;
   const events = [];
   const messages = [];
   const warnings = [];
@@ -31,7 +32,7 @@ async function setup(t) {
   };
   const ctx = {
     logger: { warn: (message) => warnings.push(message) },
-    sessionController: { async resolveAgent() { return unavailableSession ? { error: { code: "session/not-found" } } : { agent }; } },
+    sessionController: { async resolveAgent() { await beforeResolve?.(); return unavailableSession ? { error: { code: "session/not-found" } } : { agent }; } },
     sessions: { async flush() { return flush; } },
   };
   return {
@@ -51,6 +52,7 @@ async function setup(t) {
     missing: () => missing,
     unavailable: () => { unavailableSession = true; },
     running: (value) => { running = value; },
+    beforeResolve: (fn) => { beforeResolve = fn; },
   };
 }
 
@@ -88,6 +90,29 @@ test("false flush keeps delivery pending, and the same message is not enqueued t
   fixture.make().resume();
   await until(async () => (await fixture.file()).sent.length === 1);
   assert.equal(fixture.messages.length, 1);
+});
+
+test("a receipt accepted while the bell resolves its chat survives delivery and a repeated page", async (t) => {
+  const fixture = await setup(t);
+  let release, resolving = false;
+  fixture.beforeResolve(() => new Promise((resolve) => { resolving = true; release = resolve; }));
+  const journal = fixture.make({ withinFence: (_target, action) => action() });
+  const input = { ...page(4), rows: [{ pos: "4", kind: "message" }] };
+  const unread = () => unreadInbox(fixture.dir, target.connection, target.agent);
+  await journal.record(input);
+  await until(() => resolving);
+  try {
+    assert.equal((await unread()).unread, 1);
+    await acknowledgeInbox(fixture.dir, target.connection, target.agent, {}, { pos: 4 });
+    assert.equal((await unread()).unread, 0);
+  } finally {
+    release();
+  }
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.equal((await unread()).unread, 0);
+  fixture.ready(false);
+  await journal.record(input);
+  assert.equal((await unread()).unread, 0);
 });
 
 test("the hourly cap includes every lane and releases a single summary at reset", async (t) => {
@@ -149,12 +174,16 @@ test("generation changes fence old cursors and queued bells and missing sessions
 
 test("a generation fenced while session resolution awaits cannot deliver", async (t) => {
   const fixture = await setup(t);
-  let checks = 0;
-  const journal = fixture.make({ valid: async () => ++checks < 6 });
+  let release;
+  fixture.beforeResolve(() => new Promise((resolve) => { release = resolve; }));
+  const journal = fixture.make();
   await journal.record(page(1));
-  await until(async () => (await fixture.file()).pending?.delivery?.messageId);
+  await until(() => release);
+  fixture.valid(false);
+  release();
   await journal.stop();
   assert.equal(fixture.messages.length, 0);
+  assert.equal((await fixture.file()).sent.length, 0);
 });
 
 test("a running session retains one cancellable bell until it is idle", async (t) => {

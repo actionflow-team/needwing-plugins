@@ -187,25 +187,27 @@ export class BellJournal {
 
   private async deliver(): Promise<void> {
     const target = this.target;
-    if (!await this.options.valid(target)) return;
-    const file = await this.load();
-    if (this.recoverPending(file)) await this.withinFence(() => this.save(file));
-    const pending = file.pending;
-    if (!pending || !sameTarget(pending.target, target)) return;
-    if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
-    const now = this.clock();
-    file.sent = file.sent.filter(({ at }) => at > now - HOUR);
-    const times = file.sent.filter(({ session }) => session === target.session).map(({ at }) => at);
-    const next = Math.max(times.length >= CAP ? times[0]! + HOUR : now, (times.at(-1) ?? 0) + this.options.coalesceMs);
-    if (!pending.delivery && next > now) { this.schedule(next - now); return; }
-    if (!pending.delivery) {
-      if (pending.queue <= 0) return;
-      pending.delivery = { target, count: pending.queue };
-      pending.queue = 0;
-      await this.withinFence(() => this.save(file));
-    }
-    const delivery = pending.delivery;
-    if (!await this.options.valid(target)) return;
+    let prepared = false;
+    await this.withinFence(async () => {
+      const file = await this.load();
+      if (this.recoverPending(file)) await this.save(file);
+      const pending = file.pending;
+      if (!pending || !sameTarget(pending.target, target)) return;
+      if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
+      const now = this.clock();
+      file.sent = file.sent.filter(({ at }) => at > now - HOUR);
+      const times = file.sent.filter(({ session }) => session === target.session).map(({ at }) => at);
+      const next = Math.max(times.length >= CAP ? times[0]! + HOUR : now, (times.at(-1) ?? 0) + this.options.coalesceMs);
+      if (!pending.delivery && next > now) { this.schedule(next - now); return; }
+      if (!pending.delivery) {
+        if (pending.queue <= 0) return;
+        pending.delivery = { target, count: pending.queue };
+        pending.queue = 0;
+        await this.save(file);
+      }
+      prepared = true;
+    });
+    if (!prepared || !await this.options.valid(target)) return;
     const resolution = await (this.warmSession === target.session && this.warming
       ? this.warming : this.ctx.sessionController.resolveAgent(SessionId(target.session)));
     if ("error" in resolution) {
@@ -214,6 +216,14 @@ export class BellJournal {
       return;
     }
     await this.withinFence(async () => {
+      // Resolving a chat can wait while another chat acknowledges inbox
+      // positions. Reload under their shared lock before every delivery write.
+      const file = await this.load();
+      const pending = file.pending;
+      const delivery = pending?.delivery;
+      if (!pending || !delivery || !sameTarget(pending.target, target)) return;
+      const now = this.clock();
+      file.sent = file.sent.filter(({ at }) => at > now - HOUR);
       const { agent } = resolution;
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
