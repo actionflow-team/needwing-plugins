@@ -10,7 +10,7 @@
 dsh plugin --profile web add @needwing/dsh
 ```
 
-此版本支持 DSH `0.2.1-rc.2` 和 `0.2.2-rc.5`。
+此插件接受 DSH `0.2.x`，包括预发布版本。
 
 ## 连接和消息提醒
 
