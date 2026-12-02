@@ -230,7 +230,7 @@ window.__ModuleLoader__.load({
           h('summary', null, h(Icon, { name: 'chevron' }), t('invite')),
           h('div', { className: 'nw-disclosure-body' },
             h('p', null, t('inviteBody')),
-            h('a', { className: 'nw-link', href: new URL('/activate', origin).href, target: '_blank', rel: 'noreferrer' },
+            h('a', { className: 'nw-link', href: new URL('/register', origin).href, target: '_blank', rel: 'noreferrer' },
               t('inviteLink'), h(Icon, { name: 'external' }))));
       }
 
