@@ -59,6 +59,7 @@ interface BridgeOptions {
   onScopeInsufficient(): void;
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
+  requiresAgentChoice(): boolean;
   onToolResult(result: CallToolResult, acting?: string): Promise<void>;
 }
 
@@ -179,7 +180,10 @@ export class McpBridge {
     const bound = this.options.agentFor(session);
     const takes = takesAgent(name, args);
     const filled = fillSessionAgent(name, args, grant.accountLevel, bound);
-    if (takes && isAgentAccount(grant.accountLevel) && typeof filled.agent !== "string") throw new NeedwingError("agentRequired");
+    if (takes && isAgentAccount(grant.accountLevel)
+      && (typeof filled.agent !== "string" || !bound && this.options.requiresAgentChoice())) {
+      throw new NeedwingError("agentRequired");
+    }
     let result: CallToolResult;
     try {
       result = await client.callTool({ name, arguments: filled }, { signal, timeout: TOOL_TIMEOUT_MS, toolDefinition: tool });

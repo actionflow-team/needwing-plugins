@@ -17,7 +17,7 @@ const code = "BCDF-GHJK";
 const selected = "0123456789abcdef";
 const token = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_in: 3600 };
 const challenge = { device_code: "synthetic-device", user_code: code, verification_uri: origin + "/activate", interval: 1, expires_in: 3 };
-const toolNames = ["needwing_account", "needwing_send", "needwing_account_access", "needwing_inbox"];
+const toolNames = ["needwing_account", "needwing_send", "needwing_account_access", "needwing_agents", "needwing_inbox"];
 const accountAccess = {
   name: "needwing_account_access",
   inputSchema: {
@@ -759,6 +759,17 @@ for (const [label, agents, expected] of [
       }
     } else {
       assert.match(messages[0], /\/needwing agents/);
+      const count = state.calls.length;
+      await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
+      await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
+      assert.equal(state.calls.length, count);
+      await state.call("needwing_agents", { action: "list" });
+      assert.equal(state.calls.at(-1).arguments.agent, undefined);
+      await state.command("agent " + selected, "another-chat");
+      await state.call("needwing_inbox", {}, "another-chat");
+      assert.equal(state.calls.at(-1).arguments.agent, selected);
+      await assert.rejects(state.call("needwing_inbox", { agent: "fedcba9876543210" }, "another-chat"), /Omit the agent argument/);
+      await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
     }
     const current = await state.model("status");
     assert.match(current, /alerts appear in this chat/);

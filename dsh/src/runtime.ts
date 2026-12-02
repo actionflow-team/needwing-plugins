@@ -29,6 +29,7 @@ interface Settings {
   bell: "ask" | "on" | "off";
   agents: Record<string, BoundAgent>;
   defaultAgent?: BoundAgent;
+  agentChoiceRequired?: true;
   recoverFrom?: BellTarget;
 }
 
@@ -91,6 +92,7 @@ export class NeedwingRuntime {
       onScopeInsufficient: () => { this.issue = "scopeInsufficient"; this.tick(); },
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => boundAgent(this.settings, session),
+      requiresAgentChoice: () => this.settings?.agentChoiceRequired === true,
       onToolResult: (result, acting) => this.onToolResult(result, acting),
     });
   }
@@ -861,14 +863,16 @@ export class NeedwingRuntime {
       const connection = connectionId(grant);
       const disk = await readJson<Settings>(this.settingsPath);
       const agents = disk?.connection === connection ? disk.agents : {};
+      const needsChoice = chat && isAgentAccount(grant.accountLevel) && !chat.agent;
       await writeJson(this.settingsPath, {
         connection, generation: randomUUID(), session, bell: chat ? "on" : "ask", agents,
         ...(chat?.agent ? { defaultAgent: { id: chat.agent.id, name: chat.agent.name } } : {}),
+        ...(needsChoice ? { agentChoiceRequired: true } : {}),
       } satisfies Settings, true);
       if (chat && grant.enrollmentId) {
         await writeJson(this.followupPath, {
           attempt: grant.enrollmentId, connection, session,
-          outcome: isAgentAccount(grant.accountLevel) && !agents[session] && !chat.agent ? "chooseAgent" : "connected",
+          outcome: needsChoice && !agents[session] ? "chooseAgent" : "connected",
         } satisfies SignInFollowup, true);
       }
       installed = true;
