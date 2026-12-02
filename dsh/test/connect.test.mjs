@@ -902,6 +902,32 @@ test("the browser default Agent preserves two explicit chat bindings and the ale
   assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.agent), [selected, personal, fallback]);
 });
 
+test("a default change without a generation change fences a browser read during chat resolution", async (t) => {
+  const state = await fixture(t);
+  const { agent, messages } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "Work", is_default: true }],
+  });
+  const signal = new AbortController().signal;
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  await state.command("agent " + selected, session);
+  agent.status = "idle";
+  const path = join(state.dir, "connection.json");
+  const before = await readJson(path);
+  state.ctx.sessionController.resolveAgent = async (id) => {
+    assert.equal(id, "other-chat");
+    // Another host changes the default. The explicitly bound alert chat
+    // keeps its old Agent, leaving the generation unchanged.
+    await writeJson(path, { ...before, defaultAgent: { id: "fedcba9876543210", name: "Personal" } });
+    return { agent };
+  };
+  await assert.rejects(state.runtime.guiAction({
+    action: "read", session: "other-chat", requestId: "a".repeat(32),
+  }, signal), /agentRequired/);
+  assert.equal(messages.length, 0);
+  assert.equal((await readJson(path)).generation, before.generation);
+});
+
 test("read retries save the accepted notice after flush throws or a response is lost", async (t) => {
   const state = await fixture(t);
   const { agent, messages } = mockModelSignIn(state, {

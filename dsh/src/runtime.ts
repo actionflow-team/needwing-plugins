@@ -293,16 +293,21 @@ export class NeedwingRuntime {
         if (!settings || !this.bridge.hasTool(mcpPublicName("needwing_inbox"), connectionId(grant))) {
           throw new NeedwingError("unavailable");
         }
-        if (bellAgent(settings, grant) !== (isAgentAccount(grant.accountLevel) ? boundAgent(settings, input.session)?.id : undefined)) {
-          throw new NeedwingError("agentRequired");
-        }
+        const alertAgent = bellAgent(settings, grant);
+        const chatAgent = isAgentAccount(grant.accountLevel) ? boundAgent(settings, input.session)?.id : undefined;
+        if (alertAgent !== chatAgent) throw new NeedwingError("agentRequired");
         const agent = await this.resolveGuiChat(input.session);
         let result: GuiReadResult | undefined;
         await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
           const current = asGrant(record);
+          const locked = await readJson<Settings>(this.settingsPath);
           if (current?.state !== "signed-in" || connectionId(current) !== connectionId(grant)
-            || (await readJson<Settings>(this.settingsPath))?.generation !== settings.generation) {
+            || locked?.connection !== settings.connection || locked.generation !== settings.generation) {
             throw new NeedwingError("reconnectNeeded");
+          }
+          const lockedChatAgent = isAgentAccount(current.accountLevel) ? boundAgent(locked, input.session)?.id : undefined;
+          if (lockedChatAgent !== chatAgent || bellAgent(locked, current) !== alertAgent) {
+            throw new NeedwingError("agentRequired");
           }
           active.throwIfAborted();
           result = await saveGuiRead(this.ctx, this.dir, connectionId(grant), input.session, input.requestId, agent,
