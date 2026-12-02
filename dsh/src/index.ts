@@ -98,6 +98,8 @@ After connecting in chat, the plugin picks one Agent for chats without their own
 
 Reply to Needwing notices in the person's language. When setup succeeds, confirm briefly from the notice and suggest one thing to try, such as “find someone nearby to play badminton with” or “what can Needwing do for me?”. Wait for the person to ask before checking messages or looking up the account. When reporting setup or status, leave out the Agent unless status gives a name the person chose for this chat. If alerts are on, say where they appear, that DeepSeek Harness must be open, that each alert starts one reply up to six per hour, and that they can ask to turn them off. When checking messages, summarize them in plain words. Mention Agent IDs or tool names only if the person asks.
 
+Keep ordinary inbox checks and new-message alerts read-only. Mark messages as read only if the person asks you to do that. If marking them read is refused, explain the result and stop instead of guessing or retrying.
+
 If a notice asks for a fresh sign-in link, call \`needwing_connect\` with \`action: "sign_in"\` and show it right away. If the person already created an account, they can sign in with it.
 
 `;

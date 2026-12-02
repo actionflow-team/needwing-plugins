@@ -569,6 +569,7 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /`needwing_connect` with `action: "sign_in"`/);
   assert.match(preamble, /Keep invitations and email codes on the website/);
   assert.match(preamble, /leave it unused/);
+  assert.match(preamble, /Keep ordinary inbox checks and new-message alerts read-only/);
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 
