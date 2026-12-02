@@ -18,6 +18,18 @@ const selected = "0123456789abcdef";
 const token = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_in: 3600 };
 const challenge = { device_code: "synthetic-device", user_code: code, verification_uri: origin + "/activate", interval: 1, expires_in: 3 };
 const toolNames = ["needwing_account", "needwing_send", "needwing_account_access", "needwing_inbox"];
+const accountAccess = {
+  name: "needwing_account_access",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["action"],
+    properties: {
+      action: { type: "string", enum: ["sign_up", "verify", "sign_in"] },
+      email: { type: "string" }, accept_terms: { type: "boolean" },
+      terms_version: { type: "string" }, locale: { type: "string" },
+      invitation_code: { type: "string" }, code: { type: "string" },
+    },
+  },
+};
 
 async function fixture(t, locale = "en") {
   let runtime;
@@ -58,7 +70,8 @@ async function fixture(t, locale = "en") {
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
             if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
-            if (rpc.method === "tools/list") result = { tools: toolNames.map((name) => ({ name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } })) };
+            if (rpc.method === "tools/list") result = { tools: toolNames.map((name) =>
+              name === accountAccess.name ? accountAccess : { name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
             if (rpc.method === "tools/call") {
               const response = respondToMcp?.(rpc, init);
               if (response) return response;
@@ -75,17 +88,23 @@ async function fixture(t, locale = "en") {
   };
 }
 
-test("a trial starts through an invitation, keeps codes out of model status, and transitions after in-chat verification", async (t) => {
+test("only the private slash command verifies a trial email and preserves the same connection", async (t) => {
   const state = await fixture(t);
   let level = "trial";
   let invite;
   let revoked = false;
+  let postedCode;
   state.mock((url, init) => {
     if (url.pathname === "/v4/auth/trial") {
       invite = JSON.parse(init.body);
       return json({ level, token }, 201);
     }
     if (url.pathname === "/v4/account") return json({ level });
+    if (url.pathname === "/v4/account/verify") {
+      postedCode = JSON.parse(init.body).code;
+      level = "limited";
+      return json({ level, account_id: "trial-account", email: "trial@example.test" });
+    }
     if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
     if (url.pathname === "/oauth/revoke") { revoked = true; return new Response(null, { status: 200 }); }
     throw Error("Unknown test route");
@@ -97,9 +116,22 @@ test("a trial starts through an invitation, keeps codes out of model status, and
   await until(() => state.tools.has("mcp__needwing__needwing_send"));
   await state.call("needwing_send", { text: "hi" });
   assert.equal(state.calls.at(-1).arguments.agent, undefined);
+  const schema = state.tools.get("mcp__needwing__needwing_account_access").parameters;
+  assert.deepEqual(schema.properties.action.enum, ["sign_up"]);
+  assert.ok(!Object.hasOwn(schema.properties, "code"));
+  assert.ok(!Object.hasOwn(schema.properties, "invitation_code"));
+  const calls = state.calls.length;
   await assert.rejects(state.call("needwing_account_access", { action: "sign_in" }), /\/needwing sign-in/);
-  level = "limited";
-  await state.call("needwing_account_access", { action: "verify" });
+  await assert.rejects(state.call("needwing_account_access", { action: "verify", code: "123456" }), /\/needwing verify/);
+  await assert.rejects(state.call("needwing_account_access", { action: "sign_up", code: "123456" }), /\/needwing verify/);
+  assert.equal(state.calls.length, calls);
+  assert.equal(postedCode, undefined);
+  const signUp = await state.call("needwing_account_access", { action: "sign_up", email: "trial@example.test" });
+  assert.match(signUp.content[0].text, /\/needwing verify/);
+  const original = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
+  assert.match(await state.command("verify 123456"), /trial work is kept/);
+  assert.equal(postedCode, "123456");
+  assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.connectionId, original);
   await until(() => state.runtime.statusText().includes("limited"));
   await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
   assert.match(await state.command("agent " + selected), /Chosen/);

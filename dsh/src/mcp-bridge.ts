@@ -23,7 +23,7 @@ interface BridgeOptions {
   onScopeInsufficient(): void;
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
-  onToolResult(session: string | undefined, name: string, args: Record<string, unknown>, result: CallToolResult, acting?: string): Promise<void>;
+  onToolResult(result: CallToolResult, acting?: string): Promise<void>;
 }
 
 export class McpBridge {
@@ -133,7 +133,8 @@ export class McpBridge {
     const { copy } = this.options;
     if (name === "needwing_account_access") {
       if (args.action === "sign_in") throw new NeedwingError("confirmMove");
-      if (args.invitation_code !== undefined) throw new NeedwingError("invitation");
+      if (args.action !== "sign_up" || Object.hasOwn(args, "code")) throw new NeedwingError("verifyHelp");
+      if (Object.hasOwn(args, "invitation_code")) throw new NeedwingError("invitation");
     }
     const grant = await this.options.beforeTool(session, name);
     if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
@@ -160,10 +161,14 @@ export class McpBridge {
     }
     if (this.client !== client || this.connection !== connectionId(grant)) throw new NeedwingError("reconnectNeeded");
     const acting = takes && isAgentAccount(grant.accountLevel) && typeof filled.agent === "string" ? filled.agent : undefined;
-    await this.options.onToolResult(session, name, filled, result, acting);
+    await this.options.onToolResult(result, acting);
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
+    if (name === "needwing_account_access") {
+      if (!result.isError) return { content: [{ type: "text", text: copy("signUpSent") }] };
+      if (code === "invitation_required") throw new NeedwingError("trialInvitationWebsite");
+    }
     const rendered = appendMissingFields(result, copy, acting);
     return name === "needwing_inbox" && acting && !filled.provider_external_id
       ? describeProviderMailboxes(rendered, copy) : rendered;
@@ -181,8 +186,10 @@ export class McpBridge {
       let inputSchema = tool.inputSchema;
       if (tool.name === "needwing_account_access") {
         description = copy("trialAccountTool");
-        const { invitation_code, action, ...properties } = inputSchema.properties ?? {};
-        inputSchema = { ...inputSchema, properties: { ...properties, action: { ...object(action), type: "string", enum: ["sign_up", "verify"] } } };
+        const allowed = new Set(["email", "accept_terms", "terms_version", "locale"]);
+        const properties = Object.fromEntries(Object.entries(inputSchema.properties ?? {}).filter(([field]) => allowed.has(field)));
+        inputSchema = { type: "object", additionalProperties: false,
+          properties: { ...properties, action: { type: "string", enum: ["sign_up"] } }, required: ["action", "email"] };
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
       const definition = createMcpToolDefinition(this.ctx, {

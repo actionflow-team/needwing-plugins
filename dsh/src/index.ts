@@ -92,7 +92,7 @@ const DSH_SKILL_PREAMBLE = `## Needwing in DeepSeek Harness
 
 When the person asks to connect Needwing, call \`needwing_connect\` with \`action: "sign_in"\` and show the one link it returns. Explain how to sign in or create an account on that page and approve. Reply in the person's language. Use \`action: "status"\` to check the connection. Use \`bell_on\` or \`bell_off\` only when the person asks to change new-message alerts.
 
-Keep invitations and email codes on the website. Never ask for them in chat. If the person pastes an invitation, leave it unused, call \`sign_in\`, and show the website link. Mention \`/needwing invite <code>\` only if they insist on using a trial without an account. When \`needwing_connect\` is available, skip the standalone setup below, including \`client.py\`.
+Keep invitations and email codes on the website. Never ask for them in chat. To keep the work from an existing trial, help the person start sign-up using their email address, then tell them to type /needwing verify <code> themselves when the email arrives. If the person pastes an invitation, leave it unused, call \`sign_in\`, and show the website link. Mention \`/needwing invite <code>\` only if they insist on using a trial without an account. When \`needwing_connect\` is available, skip the standalone setup below, including \`client.py\`.
 
 After connecting in chat, the plugin picks one Agent for chats without their own choice. Check messages with the Needwing inbox tool and leave the Agent argument empty. Ask the person to choose only if the plugin says a choice is needed, and use the exact command it gives you. Never create an Agent unless the person asks. These instructions apply wherever the guide below discusses connecting or choosing an Agent.
 

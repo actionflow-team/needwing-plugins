@@ -281,7 +281,25 @@ export async function readAccount(grant: GrantPayload, signal?: AbortSignal): Pr
   const response = await accountFetch(grant, "/v4/account", { signal });
   if (response.status === 401) throw new NeedwingError("reconnectNeeded");
   if (!response.ok) return undefined;
-  const body = object(await response.json());
+  return parseAccount(object(await response.json()));
+}
+
+export async function verifyTrial(grant: GrantPayload, code: string, signal: AbortSignal): Promise<Account> {
+  const response = await accountFetch(grant, "/v4/account/verify", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code }),
+    signal,
+  });
+  if (response.status === 401) throw new NeedwingError("reconnectNeeded");
+  const body = object(await response.json().catch(() => undefined));
+  if (!response.ok) throw new NeedwingError(object(body.error).code === "invalid_code" ? "verifyInvalid" : "unavailable");
+  const account = parseAccount(body);
+  if (!account?.id || account.level !== "limited") throw new NeedwingError("unavailable");
+  return account;
+}
+
+function parseAccount(body: JsonObject): Account | undefined {
   const id = accountIdentity(body.account_id);
   return isLevel(body.level)
     ? {

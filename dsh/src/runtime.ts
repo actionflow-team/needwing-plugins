@@ -9,7 +9,7 @@ import type { CallToolResult } from "@modelcontextprotocol/client";
 import { BellJournal, clearInbox, enqueueFollowup, type BellTarget } from "./bell.js";
 import {
   accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
-  requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, type Account, type Pending, type Terms,
+  requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
 import { GRANT_KEY, asGrant, connectionId, grantRecord, isAgentAccount, type GrantPayload } from "./grant.js";
@@ -86,7 +86,7 @@ export class NeedwingRuntime {
       onScopeInsufficient: () => { this.issue = "scopeInsufficient"; this.tick(); },
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => boundAgent(this.settings, session),
-      onToolResult: (session, name, args, result, acting) => this.onToolResult(session, name, args, result, acting),
+      onToolResult: (result, acting) => this.onToolResult(result, acting),
     });
   }
 
@@ -288,8 +288,8 @@ export class NeedwingRuntime {
     })).payload;
   }
 
-  private async confirmAccount(grant: GrantPayload, signal = this.abort.signal): Promise<GrantPayload | undefined> {
-    const account = await readAccount(grant, signal).catch(() => undefined);
+  private async confirmAccount(grant: GrantPayload, signal = this.abort.signal, verified?: Account): Promise<GrantPayload | undefined> {
+    const account = verified ?? await readAccount(grant, signal).catch(() => undefined);
     if (!account || signal.aborted) return undefined;
     const connection = connectionId(grant);
     let moved = false;
@@ -383,20 +383,13 @@ export class NeedwingRuntime {
     return grant;
   }
 
-  private async onToolResult(
-    session: string | undefined, name: string, args: Record<string, unknown>, result: CallToolResult, acting?: string,
-  ): Promise<void> {
+  private async onToolResult(result: CallToolResult, acting?: string): Promise<void> {
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting && bellAgent(this.settings, await this.grant()) === acting) {
       this.issue = "agentRemoved";
       await this.stopBackground();
     }
     if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
-    if (name === "needwing_account_access" && args.action === "verify" && !result.isError) {
-      const grant = await this.grant();
-      if (grant) await this.confirmAccount(grant);
-      this.tick();
-    }
   }
 
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
@@ -428,6 +421,16 @@ export class NeedwingRuntime {
         }
         await this.safeSession(cwd);
         return this.enroll(session, signal);
+      }
+      case "verify": {
+        if (!/^\d{6}$/.test(args)) return this.copy("verifyHelp");
+        await this.safeSession(cwd);
+        const current = await this.beforeTool(session, "needwing_account");
+        if (!current || current.accountLevel !== "trial" || current.movePendingUntil) return this.copy("verifyTrialOnly");
+        const verified = await verifyTrial(current, args, signal);
+        if (!await this.confirmAccount(current, signal, verified)) throw new NeedwingError("unavailable");
+        this.state = verified.level;
+        return this.copy("verifyDone");
       }
       case "sign-in":
       case "switch": {
