@@ -9,18 +9,58 @@ const MAX_REQUEST = 2048;
 const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 
 export function registerGui(ctx: Context, runtime: NeedwingRuntime): void {
-  ctx.connection.fetch.register({
-    path: PATH,
-    methods: ["POST"],
-    requestBody: "streaming",
-    fetch: (request) => handleGui(request, runtime),
-  });
-  ctx.connection.fetch.register({
-    path: PATH + "/events",
-    methods: ["GET"],
-    requestBody: "buffered",
-    fetch: (request) => handleGui(request, runtime),
-  });
+  let warned = false;
+  const warn = () => {
+    if (warned) return;
+    warned = true;
+    ctx.logger.warn("Needwing browser UI is unavailable on this DSH host. Chat commands and tools are available.");
+  };
+  try {
+    if (typeof ctx.inject !== "function") {
+      warn();
+      return;
+    }
+    let injected = false;
+    ctx.inject(["connection"], (web) => {
+      injected = true;
+      try {
+        const fetch = web.connection?.fetch;
+        if (typeof fetch?.register !== "function") {
+          warn();
+          return;
+        }
+        const disposeActions = fetch.register({
+          path: PATH,
+          methods: ["POST"],
+          requestBody: "streaming",
+          fetch: (request) => handleGui(request, runtime),
+        });
+        try {
+          fetch.register({
+            path: PATH + "/events",
+            methods: ["GET"],
+            requestBody: "buffered",
+            fetch: (request) => handleGui(request, runtime),
+          });
+        } catch {
+          void disposeActions().catch(() => undefined);
+          warn();
+        }
+      } catch {
+        warn();
+      }
+    });
+    // A missing service leaves the injected callback waiting. Check once at
+    // launcher readiness, after services have had a chance to start.
+    const check = () => {
+      if (!injected && !ctx.get?.("connection")) warn();
+    };
+    const ready = ctx.get?.("appReady");
+    if (typeof ready?.onReady === "function") ctx.effect(() => ready.onReady(check));
+    else check();
+  } catch {
+    warn();
+  }
 }
 
 export async function handleGui(request: Request, runtime: Pick<NeedwingRuntime, "subscribeGui" | "guiAction">): Promise<Response> {

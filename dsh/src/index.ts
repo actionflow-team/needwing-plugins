@@ -79,7 +79,7 @@ export function apply(ctx: Context, config?: PluginConfig): void {
       ctx.logger.warn("Could not register /nw. Use /needwing.");
     }
     runtime.start();
-    ctx.inject?.(["connection"], (web) => { registerGui(web, runtime); });
+    registerGui(ctx, runtime);
     return async () => {
       disposeTool();
       disposeShortCommand?.();

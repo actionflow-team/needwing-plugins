@@ -663,6 +663,44 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 
+test("missing browser Connection or Fetch routes leave the chat plugin operational", async (t) => {
+  const state = await fixture(t);
+  await state.runtime.stop();
+  for (const connection of [undefined, {}]) {
+    const cleanups = [];
+    const commands = new Map();
+    const ctx = {
+      ...state.ctx,
+      get(key) { return key === "connection" ? connection : undefined; },
+      inject(_services, callback) { if (connection) callback({ connection }); },
+      effect(callback) { cleanups.push(callback()); },
+      commands: {
+        register(command) {
+          commands.set(command.name, command);
+          return () => commands.delete(command.name);
+        },
+      },
+      skills: { registerProvider() { return () => {}; } },
+    };
+    const logsBefore = state.logs.length;
+    apply(ctx, { origin, locale: "en" });
+    try {
+      const tool = state.tools.get("needwing_connect");
+      assert.match((await tool.execute({}, {})).state, /signed out/);
+      const result = await commands.get("nw").handler({
+        agent: { session: { id: session, header: { cwd: state.work } } },
+        rawInput: "status",
+        signal: new AbortController().signal,
+      });
+      assert.equal(result.kind, "success");
+      assert.match(result.text, /signed out/);
+      assert.equal(state.logs.slice(logsBefore).filter(log => /browser UI is unavailable/.test(log)).length, 1);
+    } finally {
+      for (const cleanup of cleanups.reverse()) await cleanup?.();
+    }
+  }
+});
+
 function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl } = {}) {
   const messages = [];
   const sources = [];

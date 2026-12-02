@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import { readJson } from "../lib/state.js";
 import { handleGui } from "../lib/gui-route.js";
 import { guiAuth, inboxRows, qrFor } from "../lib/gui-state.js";
@@ -121,4 +123,56 @@ test("the GUI stream sends initial and subsequent snapshots and removes its subs
   abort.abort();
   assert.equal((await reader.read()).done, true);
   assert.ok(stopped);
+});
+
+test("the browser keeps the stock tool view without a stream and contains missing slots", async () => {
+  const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
+  const warnings = [];
+  const registered = [];
+  let stream;
+  let plugin;
+  const cleanups = [];
+  const effect = (callback) => { cleanups.push(callback()); };
+  const ctx = {
+    effect,
+    inject(_services, callback) { callback(this); },
+    locale: { register() {}, bind() { return () => "Needwing"; }, subscribe() {}, getSnapshot() {} },
+    sidebarRight: { openTab() {} },
+    sidebarRightTabs: { register() {} },
+    slots: {
+      inject(name, callback) {
+        if (name === "shell.overlay" || name === "conversation.input.dock") throw Error("unknown slot");
+        callback();
+      },
+      register({ name }) { registered.push(name); },
+    },
+  };
+  class EventSource {
+    static CLOSED = 2;
+    close() {}
+    constructor() { stream = this; }
+  }
+  runInNewContext(source, {
+    window: { __ModuleLoader__: { load({ factory }) { plugin = factory(() => ({})); } }, matchMedia() {} },
+    console: { warn(value) { warnings.push(value); } },
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } },
+    AbortController, EventSource, setTimeout, clearTimeout,
+  });
+  try {
+    plugin.apply(ctx);
+    assert.deepEqual(registered, []);
+    stream.readyState = EventSource.CLOSED;
+    stream.onerror();
+    stream.onerror();
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(registered, []);
+    // A valid snapshot enables compatible contributions. A partial host
+    // cannot make slot registration throw into the host renderer.
+    stream.onmessage({ data: JSON.stringify({ auth: "signed_out", rows: [], unread: 0 }) });
+    assert.ok(registered.includes("tool.call.toolview"));
+    assert.ok(!registered.includes("shell.overlay"));
+    assert.equal(warnings.length, 1);
+  } finally {
+    for (const cleanup of cleanups.reverse()) cleanup?.();
+  }
 });

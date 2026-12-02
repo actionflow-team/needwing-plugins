@@ -1,6 +1,14 @@
-window.__ModuleLoader__.load({
-  id: __PACKAGE_NAME__,
-  factory(require) {
+;(() => {
+  let warned = false;
+  const warn = () => {
+    if (warned) return;
+    warned = true;
+    console.warn('Some Needwing browser features are unavailable on this DSH client. Chat commands and tools are available.');
+  };
+  const guarded = (run) => {
+    try { return run(); } catch { warn(); }
+  };
+  function factory(require) {
     const React = require('react');
     const { createElement: h, useState, useEffect, useRef, useSyncExternalStore, Fragment } = React;
     const CSS = __CSS__;
@@ -19,7 +27,7 @@ window.__ModuleLoader__.load({
         dialogLead: 'Sign in on the Needwing website, then come back to this chat.',
         step1: 'Sign in on the website', open: 'Open Needwing to sign in',
         step2: 'Check the code', approveOnly: 'Approve only if the website shows {code}.',
-        phone: 'On your phone', phoneHelp: 'Scan to sign in there',
+        phoneHelp: 'Scan to sign in on your phone',
         waiting: 'Waiting for approval…', expires: 'Code expires in 10 min',
         invite: 'Have an invitation?', inviteBody: 'New accounts need an invitation. Enter it on the website, never in the chat.', inviteLink: 'Open the invitation page',
         connected: 'Connected', connectedBody: 'Signed in as {email}. New messages will show up here.', done: 'Done', close: 'Close',
@@ -55,7 +63,7 @@ window.__ModuleLoader__.load({
         dialogLead: '在 Needwing 网站登录，然后回到这个对话。',
         step1: '在网站登录', open: '打开 Needwing 登录',
         step2: '核对代码', approveOnly: '只有网站显示 {code} 时才批准。',
-        phone: '用手机登录', phoneHelp: '扫码在手机上登录',
+        phoneHelp: '用手机扫码登录',
         waiting: '等待批准…', expires: '代码 10 分钟内有效',
         invite: '有邀请码？', inviteBody: '新账号需要邀请码。请在网站上填写，不要发到对话里。', inviteLink: '打开邀请页面',
         connected: '已连接', connectedBody: '已登录 {email}。有新消息会在这里提醒你。', done: '完成', close: '关闭',
@@ -100,13 +108,17 @@ window.__ModuleLoader__.load({
       };
       const useStore = () => useSyncExternalStore(store.subscribe, store.get);
       const style = document.createElement('style');
-      style.dataset.needwing = 'gui';
-      style.textContent = CSS;
-      document.head.appendChild(style);
       const stop = new AbortController();
       const events = new EventSource(endpoint + '/events');
-      events.onmessage = ({ data }) => {
+      ctx.effect(() => () => {
+        style.remove();
+        events.close();
+        stop.abort();
+      });
+      let mounted = false;
+      events.onmessage = ({ data }) => guarded(() => {
         const next = JSON.parse(data);
+        if (!Array.isArray(next?.rows)) { warn(); return; }
         const before = store.get();
         const priorKeys = new Set(before.rows.map(row => row.key));
         const added = next.rows.filter(row => !priorKeys.has(row.key));
@@ -118,13 +130,18 @@ window.__ModuleLoader__.load({
         store.set({ ...next, online: true, toast, signIn: next.signIn, terminal: next.terminal,
           issue: next.issue, account: next.account, agent: next.agent,
           attemptDeadline: next.signIn?.expiresAt ?? before.attemptDeadline });
-      };
-      events.onerror = () => store.set({ online: false, signIn: undefined });
-      ctx.effect(() => () => {
-        style.remove();
-        events.close();
-        stop.abort();
+        if (!mounted) {
+          mounted = true;
+          style.dataset.needwing = 'gui';
+          style.textContent = CSS;
+          document.head.appendChild(style);
+          mountSlots();
+        }
       });
+      events.onerror = () => {
+        store.set({ online: false, signIn: undefined });
+        if (events.readyState === EventSource.CLOSED) warn();
+      };
 
       async function request(action, options = {}) {
         const response = await fetch(endpoint, {
@@ -171,7 +188,7 @@ window.__ModuleLoader__.load({
         t.lang = lang;
         return t;
       };
-      const openPanel = () => ctx.sidebarRight.openTab('needwing-panel');
+      const openPanel = () => guarded(() => ctx.sidebarRight.openTab('needwing-panel'));
       const website = (s, path) => new URL(path, s.origin).href;
       const connectedCopy = (t, s) => s.account ? t('connectedBody', { email: s.account }) : t('signedIn');
 
@@ -334,7 +351,7 @@ window.__ModuleLoader__.load({
                     h(Steps, { t, signIn, opened: s.opened }),
                     !phone && h('figure', { className: 'nw-qr' },
                       h(Qr, { label: t('phoneHelp'), qr: signIn.qr }),
-                      h('figcaption', { className: 'nw-meta' }, h('span', { className: 'nw-qr-title' }, t('phone')), t('phoneHelp')))),
+                      h('figcaption', { className: 'nw-meta' }, t('phoneHelp')))),
                   h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'note' },
                     h(Icon, { name: 'alert' }), h('span', null, approvalText(t, signIn.code))),
                   h(Invitation, { t, origin: s.origin }),
@@ -571,21 +588,63 @@ window.__ModuleLoader__.load({
                   : h(Btn, { variant: 'secondary', size: 'sm', onClick: openPanel }, t('openPanelLong'))))));
       }
 
-      for (const lang of ['en', 'zh']) ctx.effect(() => locale.register('needwing', lang, { tab: COPY[lang].tab }));
-      const tabT = locale.bind('needwing');
-      ctx.effect(() => ctx.sidebarRightTabs.register({
-        id: 'needwing-panel', kind: 'needwing-panel', title: () => tabT('tab'),
-        guide: [{ id: 'needwing-panel', order: 90, title: () => tabT('tab') }],
-      }));
-      ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'needwing-panel' }, Panel));
-      ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'needwing_connect' }, ConnectCard));
-      for (const [name, id, component] of [
-        ['conversation.input.dock', 'needwing-entry', Entry],
-        ['conversation.composer.dock', 'needwing-chip', Chip],
-        ['shell.overlay', 'needwing-overlay', Overlay],
-        ['plugins.bundle.config', __PACKAGE_NAME__, PluginSettings],
-      ]) ctx.slots.inject(name, () => ctx.slots.register({ name, id, ...(name === 'plugins.bundle.config' ? { key: id } : {}), order: 30 }, component));
+      function mountSlots() {
+        const slots = ctx.slots;
+        const pending = new Set();
+        const register = (name, options, component) => {
+          pending.add(name);
+          guarded(() => slots.inject(name, () => {
+            pending.delete(name);
+            return guarded(() => slots.register({ name, ...options }, component));
+          }));
+        };
+        for (const lang of ['en', 'zh']) ctx.effect(() => guarded(() => locale.register('needwing', lang, { tab: COPY[lang].tab })));
+        const tabT = locale.bind('needwing');
+        if (typeof tabT !== 'function') { warn(); return; }
+        ctx.effect(() => guarded(() => ctx.sidebarRightTabs.register({
+          id: 'needwing-panel', kind: 'needwing-panel', title: () => tabT('tab'),
+          guide: [{ id: 'needwing-panel', order: 90, title: () => tabT('tab') }],
+        })));
+        register('shell.overlay', { id: 'needwing-overlay', order: 30 }, Overlay);
+        register('sidebar.right.pane.tab', { key: 'needwing-panel' }, Panel);
+        register('conversation.input.dock', { id: 'needwing-entry', order: 30 }, Entry);
+        register('conversation.composer.dock', { id: 'needwing-chip', order: 30 }, Chip);
+        register('plugins.bundle.config', { id: __PACKAGE_NAME__, key: __PACKAGE_NAME__, order: 30 }, PluginSettings);
+        register('tool.call.toolview', { key: 'needwing_connect' }, ConnectCard);
+        if (pending.size) ctx.effect(() => {
+          const timer = setTimeout(() => { if (pending.size) warn(); }, 3000);
+          return () => clearTimeout(timer);
+        });
+      }
     }
-    return { inject: ['slots', 'sidebarRight', 'sidebarRightTabs', 'locale'], apply };
-  },
-});
+
+    return {
+      apply(ctx) {
+        guarded(() => {
+          if (typeof ctx.inject !== 'function') { warn(); return; }
+          let started = false;
+          ctx.effect(() => {
+            const timer = setTimeout(() => { if (!started) warn(); }, 3000);
+            return () => clearTimeout(timer);
+          });
+          ctx.inject(['slots', 'sidebarRight', 'sidebarRightTabs', 'locale'], (client) => {
+            started = true;
+            guarded(() => {
+              const { slots, sidebarRight, sidebarRightTabs, locale } = client;
+              if ([slots?.inject, slots?.register, sidebarRight?.openTab, sidebarRightTabs?.register,
+                locale?.register, locale?.bind, locale?.subscribe, locale?.getSnapshot].some(method => typeof method !== 'function')) {
+                warn();
+                return;
+              }
+              apply(client);
+            });
+          });
+        });
+      },
+    };
+  }
+  guarded(() => window.__ModuleLoader__.load({
+    id: __PACKAGE_NAME__,
+    factory: (require) => guarded(() => factory(require)) ?? { apply() {} },
+  }));
+})();
