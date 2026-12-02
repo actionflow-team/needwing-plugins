@@ -350,10 +350,8 @@ window.__ModuleLoader__.load({
         useEffect(() => {
           const element = wrapper.current;
           if (!element) return;
-          let region = element.parentElement;
-          while (region && region.clientWidth < 250) region = region.parentElement;
-          if (!region) return;
-          const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 460));
+          const region = element.closest('[data-conversation-content]') ?? document.documentElement;
+          const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 640));
           observer.observe(region);
           return () => observer.disconnect();
         }, [s.auth, s.entryDismissed]);

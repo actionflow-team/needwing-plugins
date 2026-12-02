@@ -119,4 +119,3 @@ export function qrFor(url: string) {
   const { size, path } = lastQr;
   return { size, path };
 }
-
