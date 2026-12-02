@@ -8,7 +8,6 @@ import { scratch, until } from "./support/fixture.mjs";
 
 const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
 const page = (since, count = 1) => ({ cursor: { since, need: {} }, count, more: false });
-const inboxTool = "mcp__needwing__needwing_inbox";
 
 async function setup(t) {
   const { dir } = await scratch(t);
@@ -67,7 +66,8 @@ test("one durable write saves a cursor and a pending, content-free bell before a
   const restarted = fixture.make();
   restarted.resume();
   await until(async () => (await fixture.file()).sent.length === 1);
-  assert.equal(fixture.messages[0].content[0].text, `Needwing: new inbox entries (3). Read them with ${inboxTool}.`);
+  assert.equal(fixture.messages[0].content[0].text, "[Needwing] 3 new messages. Please read them and tell me in plain words.");
+  assert.deepEqual(fixture.messages[0].source, { kind: "needwing", form: "notice", summary: "Needwing: 3 new messages" });
   assert.equal((await fixture.file()).pending, undefined);
   await restarted.stop();
   fixture.make().resume();
@@ -105,7 +105,7 @@ test("the hourly cap includes every lane and releases a single summary at reset"
   fixture.advance(3_600_000);
   journal.resume();
   await until(() => fixture.messages.length === 7);
-  assert.match(fixture.messages.at(-1).content[0].text, /\(5\)/);
+  assert.match(fixture.messages.at(-1).content[0].text, /\b5 new messages\b/);
 });
 
 test("the coalesce window combines mixed and provider pages and preserves their independent positions", async (t) => {
@@ -121,7 +121,7 @@ test("the coalesce window combines mixed and provider pages and preserves their 
   fixture.advance(15_001);
   journal.resume();
   await until(() => fixture.messages.length === 2);
-  assert.match(fixture.messages.at(-1).content[0].text, /\(5\)/);
+  assert.match(fixture.messages.at(-1).content[0].text, /\b5 new messages\b/);
 });
 
 test("generation changes fence old cursors and queued bells and missing sessions stop the bell", async (t) => {
@@ -169,7 +169,7 @@ test("a running session retains one cancellable bell until it is idle", async (t
   fixture.running(false);
   journal.resume();
   await until(() => fixture.messages.length === 1);
-  assert.match(fixture.messages[0].content[0].text, /\(2\)/);
+  assert.match(fixture.messages[0].content[0].text, /\b2 new messages\b/);
 });
 
 test("rebinding a missing session retains its pending work for the same connection and Agent", async (t) => {
@@ -190,7 +190,7 @@ test("rebinding a missing session retains its pending work for the same connecti
   current.resume();
   await until(async () => (await fixture.file()).sent.length === 1);
   assert.equal(fixture.messages.length, 1);
-  assert.match(fixture.messages[0].content[0].text, /\(3\)/);
+  assert.match(fixture.messages[0].content[0].text, /\b3 new messages\b/);
   assert.equal((await fixture.file()).sent[0].session, rebound.session);
   assert.deepEqual(await current.cursor(), { since: 3, need: {} });
 });

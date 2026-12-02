@@ -1,17 +1,22 @@
 import { join } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
-import type { UserMessage } from "@deepseek-ai/dsh-llm";
+import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
 import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
 import type { Copy } from "./copy.js";
-import { mcpPublicName } from "./mcp-bridge.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
 
 const HOUR = 3_600_000;
 const CAP = 6;
 const RETRY_MS = 1_000;
+
+declare module "@deepseek-ai/dsh-llm" {
+  interface MessageSourceMap {
+    needwing: { kind: "needwing"; renewSignIn?: true } & ContextFormed;
+  }
+}
 
 export interface BellTarget {
   connection: string;
@@ -52,7 +57,8 @@ type ResolvedAgent = Extract<Awaited<ReturnType<Context["sessionController"]["re
 
 /** Return true once this follow-up is durably queued, including on retry. */
 export async function enqueueFollowup(
-  ctx: Context, agent: ResolvedAgent, text: string, messageId: UserMessage["id"] | undefined,
+  ctx: Context, agent: ResolvedAgent, notice: { text: string; summary: string; renewSignIn?: true },
+  messageId: UserMessage["id"] | undefined,
   beforeEnqueue: (id: UserMessage["id"]) => Promise<boolean>,
 ): Promise<boolean> {
   const found = messageId && agent.session.snapshotEvents().some((event) =>
@@ -61,7 +67,11 @@ export async function enqueueFollowup(
   );
   if (!found) {
     if (agent.status === "running") return false;
-    const message = createUserMessage({ content: [{ type: "text", text }], source: { kind: "user" } });
+    const { text, summary, renewSignIn } = notice;
+    const message = createUserMessage({
+      content: [{ type: "text", text }],
+      source: { kind: "needwing", form: "notice", summary, ...(renewSignIn ? { renewSignIn } : {}) },
+    });
     const id = messageId ?? message.id;
     if (!await beforeEnqueue(id)) return false;
     agent.followup(Object.freeze({ ...message, id }));
@@ -185,8 +195,11 @@ export class BellJournal {
       const { agent } = resolution;
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
-      const text = this.copy("bell", { count: delivery.count, tool: mcpPublicName("needwing_inbox") });
-      const flushed = await enqueueFollowup(this.ctx, agent, text, delivery.messageId, async (id) => {
+      const count = { count: delivery.count };
+      const notice = delivery.count === 1
+        ? { text: this.copy("bellOne"), summary: this.copy("bellOneSummary") }
+        : { text: this.copy("bell", count), summary: this.copy("bellSummary", count) };
+      const flushed = await enqueueFollowup(this.ctx, agent, notice, delivery.messageId, async (id) => {
         if (!delivery.messageId) {
           delivery.messageId = id;
           await this.save(file);

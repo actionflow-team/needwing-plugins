@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { proxyRouteFor } from "@deepseek-ai/dsh-http-proxy";
+import { NeedwingError } from "./copy.js";
 
 const require = createRequire(import.meta.url);
 export const pluginVersion: string = require("../package.json").version;
@@ -50,7 +51,10 @@ export function boundedSignal(signal?: AbortSignal, timeout = 10_000): AbortSign
 
 export async function serviceSupported(origin: string, signal: AbortSignal): Promise<boolean> {
   const response = await proxiedFetch(`${origin}/v4/connect/version`, { signal: boundedSignal(signal) });
-  if (!response.ok) return false;
+  if (!response.ok) throw new NeedwingError("unavailable");
   const result = await response.json() as { service?: unknown };
-  return typeof result?.service === "string" && /^4\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(result.service);
+  if (typeof result?.service !== "string" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(result.service)) {
+    throw new NeedwingError("unavailable");
+  }
+  return result.service.startsWith("4.");
 }

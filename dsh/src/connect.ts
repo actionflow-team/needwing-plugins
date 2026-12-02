@@ -41,6 +41,7 @@ export interface Pending {
   expectedAccount?: string;
   switchAccount?: true;
   fromChat?: true;
+  renewed?: true;
   id: string;
   approved?: GrantPayload;
   operation: TrialRequest | Challenge;
