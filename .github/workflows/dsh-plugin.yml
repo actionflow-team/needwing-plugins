@@ -11,6 +11,8 @@ on:
       - "dsh/**"
       - "plugins/needwing/skills/needwing/**"
       - ".github/workflows/dsh-plugin.yml"
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
