@@ -274,17 +274,26 @@ test("a recovered session requeues a lost accepted notice once and reports uncer
   assert.equal(delivered.length, 4);
 });
 
-test("the shipped panel enables the next click after a busy response", async () => {
+test("the shipped panel remounted before a busy response can retry with the same ID", async () => {
   const source = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
-  let stream, plugin, panel, release, index = 0;
-  const states = [], requests = [];
+  let stream, plugin, panel, release, rendering;
+  const requests = [];
   const react = {
     createElement: (type, props, ...children) => ({ type, props, children }),
-    useSyncExternalStore: (_subscribe, snapshot) => snapshot(), useEffect() {},
+    useSyncExternalStore(subscribe, snapshot) {
+      const mount = rendering;
+      const key = mount.index++;
+      if (!mount.subscriptions.has(key)) {
+        mount.subscriptions.set(key, subscribe(() => { mount.tree = mount.draw(); }));
+      }
+      return snapshot();
+    },
+    useEffect() {},
     useState(initial) {
-      const key = index++;
-      if (!(key in states)) states[key] = typeof initial === "function" ? initial() : initial;
-      return [states[key], (value) => { states[key] = value; }];
+      const mount = rendering;
+      const key = mount.index++;
+      if (!(key in mount.states)) mount.states[key] = typeof initial === "function" ? initial() : initial;
+      return [mount.states[key], (value) => { mount.states[key] = value; mount.tree = mount.draw(); }];
     },
   };
   const ctx = {
@@ -309,26 +318,36 @@ test("the shipped panel enables the next click after a busy response", async () 
   });
   plugin.apply(ctx);
   stream.onmessage({ data: JSON.stringify({ auth: "connected", origin, rows: [], unread: 1 }) });
-  const draw = () => {
-    index = 0;
-    return panel({ sessionId: "chat" });
+  const mountPanel = () => {
+    const mount = { index: 0, states: [], subscriptions: new Map(), draw() {
+      rendering = mount;
+      mount.index = 0;
+      return panel({ sessionId: "chat" });
+    } };
+    mount.tree = mount.draw();
+    mount.unmount = () => { for (const dispose of mount.subscriptions.values()) dispose?.(); };
+    return mount;
   };
   const findRead = (node) => {
     if (!node?.children) return;
     if (node.props?.onClick && node.children.includes("Have the assistant read them")) return node;
     return node.children.flat().map(findRead).find(Boolean);
   };
-  const request = findRead(draw()).props.onClick();
-  assert.equal(findRead(draw()).props.disabled, true);
+  const first = mountPanel();
+  const request = findRead(first.tree).props.onClick();
+  assert.equal(findRead(first.tree).props.disabled, true);
+  first.unmount();
+  const reopened = mountPanel();
+  assert.equal(findRead(reopened.tree).props.disabled, true);
   release(Response.json({ error: "busy" }, { status: 409 }));
   await request;
-  states.length = 0; // Reopen the panel after the first request completes.
-  const idlePanel = draw();
+  const idlePanel = reopened.tree;
   assert.match(JSON.stringify(idlePanel), /The assistant is busy in this chat/);
   const retry = findRead(idlePanel);
   assert.ok(!retry.props.disabled);
   await retry.props.onClick();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].requestId, requests[1].requestId);
-  assert.match(JSON.stringify(draw()), /The assistant is reading your messages/);
+  assert.match(JSON.stringify(reopened.tree), /The assistant is reading your messages/);
+  reopened.unmount();
 });

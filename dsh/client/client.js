@@ -110,13 +110,32 @@
 
     function apply(ctx) {
       const subs = new Set();
-      const pendingReads = new Map();
       const shownFallbacks = new Set();
-      let state = { auth: 'loading', rows: [], unread: 0, entryDismissed: browserDismissed(), online: false };
+      let state = { auth: 'loading', rows: [], unread: 0, reads: new Map(), entryDismissed: browserDismissed(), online: false };
       const store = {
         get: () => state,
         set(patch) { state = { ...state, ...patch }; subs.forEach(fn => fn()); },
         subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+      };
+      const setRead = (chat, read) => {
+        const reads = new Map(store.get().reads);
+        reads.set(chat, read);
+        store.set({ reads });
+      };
+      const readMessages = async (chat) => {
+        const prior = store.get().reads.get(chat);
+        if (prior?.inFlight || prior?.status === 'readQueued') return;
+        const id = prior && prior.status !== 'readUncertain' ? prior.id : [...crypto.getRandomValues(new Uint8Array(16))]
+          .map(byte => byte.toString(16).padStart(2, '0')).join('');
+        const pending = { id, inFlight: true };
+        setRead(chat, pending);
+        let status;
+        try {
+          status = await request('read', { session: chat, requestId: id });
+        } catch (error) {
+          status = error.message === 'busy' ? 'readBusy' : error.message;
+        }
+        if (store.get().reads.get(chat) === pending) setRead(chat, { id, status });
       };
       const useStore = () => useSyncExternalStore(store.subscribe, store.get);
       const style = document.createElement('style');
@@ -132,7 +151,6 @@
         const next = JSON.parse(data);
         if (!Array.isArray(next?.rows)) { warn(); return; }
         const before = store.get();
-        if (next.auth === 'signed_out') pendingReads.clear();
         const priorKeys = new Set(before.rows.map(row => row.key));
         const added = next.rows.filter(row => !priorKeys.has(row.key));
         const newRows = next.unread > before.unread || (added.length && next.unread === before.unread);
@@ -140,7 +158,12 @@
           : newRows
             ? { count: next.unread, names: [...new Set(next.rows.map(row => row.who).filter(Boolean))].slice(0, 3) }
             : before.toast;
-        store.set({ ...next, online: true, toast, signIn: next.signIn, terminal: next.terminal,
+        let reads = before.reads;
+        if (next.auth === 'signed_out') reads = new Map();
+        else if (next.unread !== before.unread || added.length) {
+          reads = new Map([...reads].filter(([, read]) => read.status !== 'readQueued'));
+        }
+        store.set({ ...next, reads, online: true, toast, signIn: next.signIn, terminal: next.terminal,
           issue: next.issue, account: next.account, agent: next.agent,
           attemptDeadline: next.signIn?.expiresAt ?? before.attemptDeadline });
         if (!mounted) {
@@ -429,31 +452,7 @@
         useEffect(() => {
           if (showFallback) return rememberFallback;
         }, [marker]);
-        const [readState, setReadState] = useState(() => pendingReads.get(chat));
-        const read = async () => {
-          let pending = pendingReads.get(chat);
-          if (!pending || pending.status === 'readUncertain') {
-            const id = [...crypto.getRandomValues(new Uint8Array(16))]
-              .map(byte => byte.toString(16).padStart(2, '0')).join('');
-            pending = { id };
-            pendingReads.set(chat, pending);
-          }
-          pending = { ...pending, inFlight: true };
-          pendingReads.set(chat, pending);
-          setReadState(pending);
-          try {
-            pending.status = await request('read', { session: chat, requestId: pending.id });
-          } catch (error) {
-            pending.status = error.message === 'busy' ? 'readBusy' : error.message;
-          }
-          const completed = { ...pending, inFlight: false };
-          if (pendingReads.get(chat) === pending) {
-            if (completed.status === 'readQueued') pendingReads.delete(chat);
-            else pendingReads.set(chat, completed);
-          }
-          setReadState(completed);
-        };
-        useEffect(() => { setReadState(pendingReads.get(chat)); }, [chat, s.unread]);
+        const readState = s.reads.get(chat);
         if (s.auth === 'loading') return null;
         if (s.auth === 'signed_out' || s.auth === 'pending') {
           return h('div', { className: 'nw-dsh nw-panel' },
@@ -488,7 +487,7 @@
               s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
             s.needsAgent
               ? h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, t('chooseAgentForMessages'))
-              : s.unread === 0 && !pendingReads.has(chat)
+              : s.unread === 0 && !readState
               ? h('div', { className: 'nw-group nw-empty' },
                   h('span', { className: 'nw-empty-icon' }, h(Icon, { name: 'inbox', size: 20 })),
                   h('span', { className: 'nw-empty-title' }, t('emptyTitle')),
@@ -497,7 +496,7 @@
                   h('div', { className: 'nw-group' }, s.rows.map((row) => h(MessageRow, { key: row.key, row, t, s }))),
                   h('div', { className: 'nw-read' },
                     h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState?.inFlight || readState?.status === 'readQueued',
-                      onClick: read }, t(readState?.status === 'readSaving' ? 'retrySave' : 'readThem')),
+                      onClick: () => readMessages(chat) }, t(readState?.status === 'readSaving' ? 'retrySave' : 'readThem')),
                     h('span', { className: 'nw-meta', role: 'status' }, t(readState?.inFlight ? 'readHelp' : readState?.status || (chat ? 'readHelp' : 'sessionMissing')))))),
           h(SettingsGroup, { t, s, chat, withAgent: !!s.canChooseAgent }),
           h('div', { className: 'nw-panel-foot' },
