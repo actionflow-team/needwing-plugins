@@ -740,7 +740,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   const messages = [];
   const sources = [];
   const resolved = [];
-  const requests = { challenges: 0, polls: 0, creates: [] };
+  const requests = { challenges: 0, polls: 0, creates: [], authorizationForms: [] };
   const events = [];
   let flushes = 0;
   const agent = {
@@ -760,6 +760,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   state.mock((url, init) => {
     if (url.pathname === "/oauth/device_authorization") {
       requests.challenges++;
+      requests.authorizationForms.push(new URLSearchParams(init.body));
       return json({ ...challenge, ...(completeUrl ? { verification_uri_complete: completeUrl } : {}) });
     }
     if (url.pathname === "/oauth/token") {
@@ -785,6 +786,21 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
   }, respondToMcp);
   return { agent, messages, sources, requests, resolved, flushes: () => flushes };
 }
+
+test("browser and chat device authorization send the DSH application label", async (t) => {
+  for (const source of ["browser", "chat"]) {
+    await t.test(source, async (t) => {
+      const state = await fixture(t);
+      const { requests } = mockModelSignIn(state);
+      if (source === "browser") {
+        await state.runtime.guiAction({ action: "connect", session }, new AbortController().signal);
+      } else {
+        await state.model("sign_in");
+      }
+      assert.deepEqual(requests.authorizationForms.map((form) => form.getAll("app")), [["dsh"]]);
+    });
+  }
+});
 
 test("GUI connect, read, agent selection, alerts and disconnect use the live runtime", async (t) => {
   const state = await fixture(t);

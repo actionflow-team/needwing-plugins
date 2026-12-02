@@ -181,6 +181,7 @@ export async function beginChallenge(origin: string, signal: AbortSignal, trial?
       client_id: CLIENT_ID,
       resource: `${origin}/mcp`,
       scope: FULL_SCOPE,
+      app: "dsh",
     }, signal);
   const body = await response.json() as JsonObject;
   const url = linkedUrl(body.verification_uri, origin);
