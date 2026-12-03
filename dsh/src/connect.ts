@@ -279,6 +279,8 @@ export interface Account {
   id?: string;
   level: AccountLevel;
   email?: string;
+  /** The server's `human_checked`: the one quick human check is done. Absent on an older server. */
+  humanChecked?: boolean;
 }
 
 export async function readAccount(grant: GrantPayload, signal?: AbortSignal): Promise<Account | undefined> {
@@ -303,7 +305,8 @@ export async function verifyTrial(grant: GrantPayload, code: string, signal: Abo
       ? "verifyInvalid" : "unavailable");
   }
   const account = parseAccount(body);
-  if (!account?.id || account.level !== "limited") throw new NeedwingError("unavailable");
+  // An older server answers `limited`; the current one answers `verified`. Either is a finished sign-up.
+  if (!account?.id || (account.level !== "verified" && account.level !== "limited")) throw new NeedwingError("unavailable");
   return account;
 }
 
@@ -314,6 +317,7 @@ function parseAccount(body: JsonObject): Account | undefined {
         level: body.level,
         ...(id ? { id } : {}),
         ...(typeof body.email === "string" ? { email: displayText(body.email, 200) } : {}),
+        ...(typeof body.human_checked === "boolean" ? { humanChecked: body.human_checked } : {}),
       }
     : undefined;
 }
