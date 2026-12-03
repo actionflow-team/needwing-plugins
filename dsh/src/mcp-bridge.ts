@@ -210,7 +210,7 @@ export class McpBridge {
       if (!result.isError) return { content: [{ type: "text", text: copy("signUpSent") }] };
       if (code === "invitation_required") throw new NeedwingError("trialInvitationWebsite");
     }
-    const rendered = appendMissingFields(result, copy, acting);
+    const rendered = appendMissingFields(appendAccountCheck(result, copy, grant.origin), copy, acting);
     return name === "needwing_inbox" && acting && !filled.provider_external_id
       ? describeProviderMailboxes(rendered, copy) : rendered;
   }
@@ -301,6 +301,29 @@ export class McpBridge {
 
 const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * `account_check_required` (403): the server's message already says what to do. Make sure its `next` steps (the check link and
+ * "sign in once on the website") are in the text as given, then tell the model to wait for the person's "done" and retry.
+ * Only a link on the connected origin is shown; nothing is stored or logged.
+ */
+export function appendAccountCheck(result: CallToolResult, copy: Copy, origin: string): CallToolResult {
+  const error = object(object(result.structuredContent).error);
+  if (error.code !== "account_check_required") return result;
+  const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
+  const lines: string[] = [];
+  if (!text.includes(String(error.message ?? "\u0000"))) lines.push(displayText(String(error.message ?? ""), 600));
+  if (Array.isArray(error.next)) {
+    for (const step of error.next.slice(0, 4)) {
+      const { url, hint } = object(step);
+      let href: string | undefined;
+      try { href = typeof url === "string" && new URL(url).origin === origin ? url : undefined; } catch { href = undefined; }
+      if (href && !text.includes(href)) lines.push(`${typeof hint === "string" ? displayText(hint, 300) + " " : ""}${href}`);
+    }
+  }
+  lines.push(copy("accountCheckWait"));
+  return { ...result, content: [...result.content, { type: "text", text: lines.filter(Boolean).join("\n") }] };
+}
 
 export function appendMissingFields(result: CallToolResult, copy: Copy, acting?: string): CallToolResult {
   const data = object(result.structuredContent);

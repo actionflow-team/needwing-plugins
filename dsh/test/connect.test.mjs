@@ -133,7 +133,8 @@ test("only the private slash command verifies a trial email and preserves the sa
   assert.match(await state.command("verify 123456"), /trial work is kept/);
   assert.equal(postedCode, "123456");
   assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.connectionId, original);
-  await until(() => state.runtime.statusText().includes("limited"));
+  await until(() => state.runtime.statusText().includes("with an account"));
+  assert.ok(!/limited|verified/i.test(state.runtime.statusText()));
   await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
   assert.match(await state.command("agent " + selected), /Chosen/);
   await state.call("needwing_send", { text: "hi" });
@@ -259,7 +260,7 @@ test("a bound invitation asks for localized consent and retries with the same du
   assert.ok(!state.runtime.statusText().includes("p***"));
   assert.ok(!consent.includes("synthetic-invitation"));
   assert.equal(enrollment[0].accept_terms, undefined);
-  assert.match(await state.command("accept"), /受限账号/);
+  assert.match(await state.command("accept"), /已使用账号连接/);
   assert.equal(enrollment[1].accept_terms, true);
   assert.equal(enrollment[1].terms_version, "reviewed");
   assert.equal(enrollment[1].request_id, enrollment[0].request_id);
@@ -295,7 +296,7 @@ test("device denial, cancellation, expiry and approval preserve or replace the g
   await until(async () => (await state.command("status")).includes("link expired"));
   phase = "approve";
   await state.command("sign-in");
-  await until(async () => (await state.command("status")).includes("verified"));
+  await until(async () => (await state.command("status")).includes("with an account"));
   assert.match(await state.command("status"), /person@example.test/);
   assert.ok(!state.runtime.statusText().includes("person@example.test"));
   assert.match(await state.command("bell off"), /off/);
@@ -323,7 +324,7 @@ test("moving a trial requires an explicit yes and reads the existing grant's new
   assert.ok((await state.command("sign-in yes")).includes(code));
   assert.ok(!state.runtime.statusText().includes(code));
   moved = true;
-  await until(() => state.runtime.statusText().includes("verified"));
+  await until(() => state.runtime.statusText().includes("with an account"));
   const active = (await state.credentials.readRecord(GRANT_KEY)).payload;
   assert.equal(active.connectionId, previous);
   assert.equal(active.scope, "research engage");
@@ -384,7 +385,7 @@ test("same-account sign-in rejects the wrong account while explicit switch insta
     throw Error("Unknown test route");
   });
   await state.command("sign-in");
-  await until(() => state.runtime.statusText().includes("verified"));
+  await until(() => state.runtime.statusText().includes("with an account"));
   const original = (await state.credentials.readRecord(GRANT_KEY)).payload;
   assert.equal(original.accountId, "person-one");
   const oldConnection = original.connectionId;
@@ -405,7 +406,7 @@ test("same-account sign-in rejects the wrong account while explicit switch insta
 
   await state.command("switch");
   await until(async () => (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId !== oldConnection);
-  await until(() => state.runtime.statusText().includes("verified"));
+  await until(() => state.runtime.statusText().includes("with an account"));
   assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountId, "person-two");
   await until(() => revoked.length === 3);
   assert.deepEqual(revoked, ["second-refresh", "second-refresh", "first-refresh"]);
@@ -1344,3 +1345,104 @@ for (const occupied of [false, true]) {
     assert.equal(commands.size, 0);
   });
 }
+
+test("a verify or bound-invitation receipt says verified: the same connection, one person-facing word", async (t) => {
+  const state = await fixture(t);
+  let level = "trial";
+  let postedCode;
+  state.mock((url, init) => {
+    if (url.pathname === "/v4/auth/trial") return json({ level, token }, 201);
+    if (url.pathname === "/v4/account") return json({ level });
+    if (url.pathname === "/v4/account/verify") {
+      postedCode = JSON.parse(init.body).code;
+      level = "verified";
+      return json({ level, account_id: "trial-account", email: "trial@example.test", human_checked: false });
+    }
+    if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
+    throw Error("Unknown test route");
+  });
+  assert.match(await state.command("invite synthetic-code"), /trial account/);
+  const original = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
+  assert.match(await state.command("verify 123456"), /trial work is kept/);
+  assert.equal(postedCode, "123456");
+  const stored = (await state.credentials.readRecord(GRANT_KEY)).payload;
+  assert.equal(stored.accountLevel, "verified");
+  assert.equal(stored.connectionId, original);
+  assert.equal(stored.accessToken, token.access_token, "credentials are kept");
+  await until(() => state.runtime.statusText().includes("with an account"));
+  assert.ok(!/limited|verified|trial/i.test(state.runtime.statusText()));
+  await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
+});
+
+test("a bound invitation answered with verified or the older limited installs an Account connection", async (t) => {
+  for (const [locale, level, words] of [["en", "verified", /with an account/], ["zh-CN", "verified", /已使用账号连接/], ["en", "limited", /with an account/]]) {
+    const state = await fixture(t, locale);
+    state.mock((url, init) => {
+      if (url.pathname !== "/v4/auth/trial") throw Error("Unknown test route");
+      return json(JSON.parse(init.body).accept_terms
+        ? { level, account_id: "acct-one", token }
+        : { error: { code: "terms_required", details: { email_hint: "p***@example.test", terms: { terms_url: origin + "/terms", privacy_url: origin + "/privacy", version: "reviewed" } } } },
+      JSON.parse(init.body).accept_terms ? 201 : 400);
+    });
+    await state.command("invite synthetic-invitation");
+    const done = await state.command("accept");
+    assert.match(done, words);
+    assert.ok(!/limited|verified|受限|已验证|账户/i.test(done), done);
+    assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountLevel, level);
+    await state.runtime.stop();
+  }
+});
+
+test("a stored limited or verified grant keeps working and its credentials stay", async (t) => {
+  for (const level of ["limited", "verified"]) {
+    const state = await fixture(t);
+    const grant = grantFromToken(origin, level, token);
+    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
+    state.mock(() => json({ level, account_id: "person-one", human_checked: level === "verified" }));
+    await until(() => state.tools.has("mcp__needwing__needwing_account"));
+    await state.call("needwing_account");
+    assert.match(state.runtime.statusText(), /with an account/);
+    await state.model("status");
+    assert.equal((await state.command("status")).includes("human check is done"), level === "verified");
+    const stored = (await state.credentials.readRecord(GRANT_KEY)).payload;
+    assert.equal(stored.accessToken, token.access_token);
+    assert.equal(stored.accountLevel, level);
+    assert.equal(stored.state, "signed-in");
+    await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/, level);
+    await state.runtime.stop();
+  }
+});
+
+test("account_check_required shows the server's check steps as given and asks for done; verification_required passes through", async (t) => {
+  for (const [locale, wait] of [["en", /say "done"/], ["zh-CN", /好了/]]) {
+    const state = await fixture(t, locale);
+    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+    const link = origin + "/check#h=opaque-token";
+    let refusal = "account_check_required";
+    state.mock(() => json({ level: "verified" }), (rpc) => {
+      if (rpc.params.name !== "needwing_account") return undefined;
+      const error = refusal === "account_check_required"
+        ? { code: refusal, message: "Before this goes public, the person completes one quick human check on the Needwing website. Then retry.",
+            next: [{ action: "human_check", url: link, hint: "Open this link once." },
+              { action: "sign_in", url: origin + "/login", hint: "Or sign in once on the website with the same email." },
+              { action: "other", url: "https://elsewhere.example/phish", hint: "ignored" }] }
+        : { code: refusal, message: "Sign in once on the website, then retry." };
+      return json({ jsonrpc: "2.0", id: rpc.id, result: {
+        isError: true, content: [{ type: "text", text: error.message }], structuredContent: { error },
+      } });
+    });
+    await until(() => state.tools.has("mcp__needwing__needwing_account"));
+    // The host turns an isError result into a thrown Error carrying all of its text.
+    const refused = await state.call("needwing_account").then(() => assert.fail("expected a refusal"), (error) => error.message);
+    assert.ok(refused.includes("one quick human check on the Needwing website"));
+    assert.ok(refused.includes(link), "the check link is shown");
+    assert.ok(refused.includes(origin + "/login"));
+    assert.ok(!refused.includes("elsewhere.example"), "only links on the connected origin");
+    assert.match(refused, wait);
+    assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.state, "signed-in");
+    refusal = "verification_required";
+    const old = await state.call("needwing_account").then(() => assert.fail("expected a refusal"), (error) => error.message);
+    assert.equal(old, "Sign in once on the website, then retry.");
+    await state.runtime.stop();
+  }
+});

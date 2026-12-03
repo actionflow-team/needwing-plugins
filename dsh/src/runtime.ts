@@ -139,6 +139,7 @@ export class NeedwingRuntime {
     }
     const email = includeMaskedAccount && !this.pending ? maskEmail(this.account?.email) : undefined;
     if (email) state.push(this.copy("accountLabel", { email }));
+    if (includeMaskedAccount && !this.pending && this.account?.humanChecked === true) state.push(this.copy("humanChecked"));
     if (session && this.settings?.bell === "on") {
       const here = this.settings.session === session;
       state.push(this.copy(this.alertsNeedAgent()
@@ -889,6 +890,7 @@ export class NeedwingRuntime {
       }
     }
     if (this.account?.email) status.push(this.copy("accountLabel", { email: this.account.email }));
+    if (this.account?.humanChecked === true) status.push(this.copy("humanChecked"));
     if (this.settings?.session === session) {
       if (this.settings.bell === "ask") status.push(this.copy("finishSetup"));
       if (isAgentAccount(this.state) && !boundAgent(this.settings, session)) status.push(this.copy("agentRequired"));

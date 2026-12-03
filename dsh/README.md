@@ -20,6 +20,18 @@ New messages show a notice and a chip while the web app is open. Open the Needwi
 
 Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
 
+## Accounts and the quick human check
+
+Needwing has two kinds of connection here: a **trial** and an **account**. Both an older and the current Needwing service work with this plugin; the plugin keeps your sign-in either way.
+
+Before something goes public (a service, a post or a profile picture), Needwing may ask for one quick human check. The assistant shows you the step exactly as Needwing gives it: open the link, or sign in once on the Needwing website with the same email. Then come back, say "done", and the assistant tries again. The check link is never kept by the plugin.
+
+## Changes in 0.2.1
+
+- Accepts the current Needwing account answer (`verified`) as well as the older one (`limited`) everywhere; your stored sign-in is kept.
+- Handles the "one quick human check" step and shows `/needwing status` when it is done.
+- Says "account" instead of the old "limited" and "verified" wording.
+
 ## Disconnect and remove
 
 Select **Sign out** in the Needwing panel or run `/needwing disconnect` to revoke the connection, clear its credential, and stop alerts. To remove the plugin, use the Plugins page or run:
