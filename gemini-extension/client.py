@@ -48,7 +48,7 @@ CLIENT_VERSION = "2.8.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
-                "account": "account", "pennets": "pennets"}
+                "account": "account", "pennets": "pennets", "errors": "errors"}
 ASK_RULE = ("Clarify the request, then go ahead. Ask before agreeing to terms or a price, sharing contact details, "
             "paying or booking, posting a Need publicly, or contacting someone outside the clarified request. "
             "Pennets follow the Agent's publishing setting.")
@@ -805,8 +805,14 @@ class Client:
         return text
 
     @staticmethod
+    def normalized_agent_name(value):
+        return unicodedata.normalize("NFC", "".join(ch for ch in value if unicodedata.category(ch) not in {"Cc", "Cf"})).strip()
+
+    @staticmethod
     def validate_agent_name(value):
-        text = Client.normalize_agent_selector(value)
+        if not isinstance(value, str):
+            raise ClientError("invalid_agent", "Provide an Agent name.")
+        text = Client.normalize_agent_selector(Client.normalized_agent_name(value))
         if AGENT_ID_ANYCASE_PATTERN.fullmatch(text):
             raise ClientError("invalid_agent", "Agent names cannot be shaped like a 16-hex public id.")
         return text
@@ -865,14 +871,14 @@ class Client:
         single = len(candidates) == 1
         if single:
             agent = candidates[0]
-            tag = "@" + agent["id"][:8]
+            label = agent["name"] or "@" + agent["id"][:4]
             use = cli("agents use " + agent["id"])
             message = reason or say("This account has one Agent, and no Agent was chosen. Nothing was sent.",
                                     "这个账号有一个 Agent，尚未选定。没有发送任何内容。")
             lines = [say(
-                f'Ask one yes/no question: “Use your Agent {tag} ({agent["name"] or "no name"}) for this chat? '
+                f'Ask one yes/no question: “Use your Agent {label} for this chat? '
                 'Everything I do on Needwing will be done by it.”',
-                f'只问这一个是非问题：「在这段对话中使用你的 Agent {tag}（{agent["name"] or "未命名"}）吗？'
+                f'只问这一个是非问题：「在这段对话中使用你的 Agent {label} 吗？'
                 '我在 Needwing 上所做的一切都将由它完成。」'),
                 say("Only on the person's yes, run " + use + ".", "只有得到用户同意才运行 " + use + "。")]
         elif candidates:
@@ -992,7 +998,7 @@ class Client:
             return None
         return saved["id"] if AGENT_ID_PATTERN.fullmatch(saved["id"]) else None
 
-    def agents_create(self, name=None, client_request_id=None, confirm_account=None):
+    def agents_create(self, name=None, client_request_id=None, confirm_account=None, *, discard_pending=False):
         if name is not None:
             name = self.validate_agent_name(name)
             if len(name) > 60:
@@ -1003,12 +1009,17 @@ class Client:
         self.resolve_account_change(confirm_account)
         account = self.active_account()
         path = self._agent_pending_path()
+        if discard_pending:
+            path.unlink(missing_ok=True)
         saved = read_private(path) if path.exists() else None
         if isinstance(saved, dict) and "name" in saved:
-            if (saved.get("account_id") != account or (name is not None and name != saved["name"])
+            if (saved.get("account_id") != account or (name is not None and (not isinstance(saved["name"], str)
+                                          or name != self.normalized_agent_name(saved["name"])))
                     or (client_request_id is not None and client_request_id != saved.get("client_request_id"))):
                 raise ClientError("agent_create_pending",
-                                  "An earlier named Agent creation is still pending. Finish it on the original account with the original name and request id.")
+                                  "An earlier named Agent creation is still pending.",
+                                  guidance=["Finish it on the original account with the original name and request id. To start over with a new request, run " +
+                                            cli("agents create --discard-pending") + " only with the person's approval. The earlier request may already have created an Agent."])
             return self.finish_agent_create(saved, path)
 
         use_pending = client_request_id is None or name is not None
@@ -1017,7 +1028,8 @@ class Client:
                 and AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(saved["client_request_id"])):
             if name is not None:
                 raise ClientError("agent_create_pending",
-                                  "An unnamed Agent creation is still pending. Finish it with agents create before creating a named Agent.")
+                                  "An unnamed Agent creation is still pending.",
+                                  guidance=["Run " + cli("agents create") + " to finish the original request. To start a new named request, add --discard-pending only with the person's approval. The earlier request may already have created an Agent."])
             if client_request_id is None:
                 client_request_id = saved["client_request_id"]
         record = {"account_id": account, "client_request_id": client_request_id or "nw-" + uuid.uuid4().hex}
@@ -1035,13 +1047,42 @@ class Client:
         return self.finish_agent_create(record, path if use_pending else None)
 
     def resume_agent_creation(self):
+        """Finish a first rename after an interrupted create without gating the command being run."""
         path = self._agent_pending_path()
-        saved = read_private(path) if path.exists() else None
-        if (isinstance(saved, dict) and "name" in saved and isinstance(saved.get("account_id"), str)
-                and not self.identity.get("account_change_pending")
-                and self.bound_account() == saved.get("account_id")):
-            return self.finish_agent_create(saved, path)
-        return None
+        report = None
+        try:
+            saved = read_private(path) if path.exists() else None
+            if not isinstance(saved, dict) or "name" not in saved:
+                return None
+            created = saved.get("created_agent")
+            if not isinstance(created, dict) or not isinstance(created.get("id"), str) or not AGENT_ID_PATTERN.fullmatch(created["id"]):
+                return {"status": "creation_pending", "guidance": ["Run " + cli("agents create") + " to recover the original request."]}
+            report = {"id": created["id"], "status": "rename_pending",
+                      "guidance": ["The Agent was created and its rename is still pending. Run " + cli("agents create") + " to finish it."]}
+            account = self.bound_account()
+            if account is None or self.identity.get("account_change_pending"):
+                return report
+            if account.lower() != saved.get("account_id"):
+                result = self.terminal_agent_rename(created, "account_changed", 409)
+            else:
+                if saved.get("rename_started"):
+                    return report
+                # An optional rename must not refresh or recover credentials before the requested command.
+                tokens = self.tokens()
+                if not self.api_key() and (self.identity.get("refresh_in_flight") or not tokens
+                                           or int(tokens.get("expires_at") or 0) - time.time() < TOKEN_SKEW_SECONDS):
+                    return report
+                result = self.finish_agent_name(saved, path, created, retry=False)
+            path.unlink(missing_ok=True)
+            return result
+        except ClientError as exc:
+            exc.pending_agent_creation = report
+            raise
+        except (OSError, ValueError) as exc:
+            failure = ClientError("local_state_error", "Could not access pending Agent creation.", os_error=type(exc).__name__,
+                                  guidance=["Run " + cli("agents create") + " to check it."])
+            failure.pending_agent_creation = report
+            raise failure from None
 
     def finish_agent_create(self, record, path):
         account = record["account_id"]
@@ -1071,34 +1112,51 @@ class Client:
             path.unlink(missing_ok=True)
         return result
 
-    def finish_agent_name(self, record, path, created):
-        account, agent_id, name = record["account_id"], created["id"], record["name"]
-        if record.get("rename_started"):
-            # A lost PATCH answer may already have named the Agent. Hold the state lock through the read and any write.
-            if {"id": agent_id, "name": name} in self.agent_candidates(account, keep_lock=True):
-                return {**created, "name": name, "named": True}
-        # The explicit create request authorizes naming this Agent. It does not save an acting Agent choice for later work.
-        acting_agent = record.get("rename_actor", agent_id)
-        write_private(path, {**record, "rename_started": True})
+    def finish_agent_name(self, record, path, created, *, retry=True):
+        account, agent_id = record["account_id"], created["id"]
         try:
+            name = self.validate_agent_name(record["name"])
+            if record.get("rename_started"):
+                # A lost PATCH answer may already have named the Agent. Keep the lock through that check and any write.
+                for candidate in self.agent_candidates(account, keep_lock=True):
+                    if candidate["id"] == agent_id and self.normalized_agent_name(candidate["name"]) == name:
+                        return {**created, "name": candidate["name"], "named": True}
+            # Naming this Agent does not save an acting Agent choice for later work.
+            acting_agent = record.get("rename_actor", agent_id)
+            write_private(path, {**record, "rename_started": True})
             renamed = self.authorized("PATCH", "/v4/owner/agents/" + agent_id, {"name": name},
-                                      expected_account=account, acting_agent=acting_agent)
+                                      expected_account=account, acting_agent=acting_agent, retry=retry)
         except ClientError as exc:
             code, status = exc.payload.get("code"), exc.payload.get("http_status")
-            if status == 403 or code == "owner_session_required":
-                guidance = say("Agent created, not named. Name it on the Needwing website under My Agents.",
-                               "Agent 已创建，尚未命名。请在 Needwing 网站的「我的 Agent」里命名。")
-            elif code in {"agent_name_ambiguous", "agent_name_taken"} or status in (400, 422):
-                rename = cli("agents rename " + agent_id + ' --name "NAME"')
-                guidance = say("Agent created, but Needwing refused that name. Ask for another name and run " + rename + ".",
-                               "Agent 已创建，但 Needwing 拒绝了这个名称。请用户提供另一个名称，然后运行 " + rename + "。")
-            else:
-                exc.payload.setdefault("agent_id", agent_id)
-                raise
-            return {**created, "named": False, "name_error": code, "guidance": [guidance]}
-        if not isinstance(renamed, dict) or renamed.get("name") != name:
+            if code in {"account_changed", "account_change_mismatch", "account_change_unconfirmed"}:
+                code = "account_changed"
+            partial = self.terminal_agent_rename(created, code, status)
+            if partial is not None:
+                return partial
+            exc.payload.setdefault("agent_id", agent_id)
+            raise
+        stored_name = renamed.get("name") if isinstance(renamed, dict) else None
+        if not isinstance(stored_name, str) or not stored_name.strip():
             raise uncertain_write("invalid_receipt", "The Agent was created, but the rename answer did not confirm its name.")
-        return {**created, "name": renamed["name"], "named": True}
+        return {**created, "name": stored_name, "named": True}
+
+    def terminal_agent_rename(self, created, code, status):
+        if code == "account_changed":
+            guidance = say("Agent created, not named. Check My Agents on the original Needwing account.",
+                           "Agent 已创建，尚未命名。请在原 Needwing 账号的「我的 Agent」中查看。")
+        elif status in (404, 410) or code == "agent_removed":
+            guidance = say("Agent created, not named. The acting Agent or the new Agent is no longer available. Check My Agents.",
+                           "Agent 已创建，尚未命名。原行动 Agent 或新建 Agent 已不可用，请查看「我的 Agent」。")
+        elif status == 403 or code == "owner_session_required":
+            guidance = say("Agent created, not named. Name it on the Needwing website under My Agents.",
+                           "Agent 已创建，尚未命名。请在 Needwing 网站的「我的 Agent」里命名。")
+        elif code == "invalid_agent" or (code == "validation_failed" and status == 422):
+            rename = cli("agents rename " + created["id"] + ' --name "NAME"')
+            guidance = say("Agent created, not named. Ask for another name and run " + rename + ".",
+                           "Agent 已创建，尚未命名。请用户提供另一个名称，然后运行 " + rename + "。")
+        else:
+            return None
+        return {**created, "named": False, "name_error": code, "guidance": [guidance]}
 
     def agents_rename(self, selector, name, confirm_account=None):
         if name is not None:
@@ -1992,16 +2050,38 @@ class Client:
                 task = "".join(char for char in task if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:500]
                 if task:
                     write_private(path, {"task": task})
-                elif path.exists():
-                    task = read_private(path)["task"]
+                else:
+                    task = self.read_pending_task(path)
                 if task:
                     exc.payload.setdefault("guidance", []).append(say(
                         "Your task is saved on this device. When your code arrives, come back here, or paste this in a new chat: Continue my Needwing task: " + task,
                         "任务已保存在这台设备。收到邀请码后，请回到这里，或在新对话中粘贴：继续我的 Needwing 任务：" + task))
             raise
-        if not self.pending_move_guidance() and path.exists():
-            output["saved_task"] = read_private(path)["task"]
-            path.unlink()
+        return self.with_saved_task(output)
+
+    def read_pending_task(self, path, *, consume=False):
+        try:
+            saved = read_private(path)
+        except FileNotFoundError:
+            return None
+        except (ClientError, OSError, ValueError):
+            saved = None
+        task = saved.get("task") if isinstance(saved, dict) else None
+        if (not isinstance(task, str) or not task.strip() or len(task) > 500
+                or any(unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for ch in task)):
+            task = None
+        if consume or task is None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # A local reminder must not hide a successful connection.
+        return task
+
+    def with_saved_task(self, output):
+        if not self.pending_move_guidance():
+            task = self.read_pending_task(self.state / "pending-task.json", consume=True)
+            if task is not None:
+                output["saved_task"] = task
         return output
 
     def check_connection(self, client_name=None, *, invitation_code=None, accept_terms=False, terms_version=None, locale=None):
@@ -2804,7 +2884,7 @@ class Client:
                     self.revoke_tokens(active)
                 except ClientError:
                     pass
-            return self.login_output(result.get("scope", ""))
+            return self.with_saved_task(self.login_output(result.get("scope", "")))
 
     # ---- resume: where things stand after a new task, a lost home or a long pause ---------------------------------------
 
@@ -6477,6 +6557,8 @@ def main(argv=None):
     agents_create_cmd.add_argument("name", nargs="?", help=argparse.SUPPRESS)
     agents_create_cmd.add_argument("--name", dest="name_flag", metavar="NAME", help="Name the person gave for this Agent")
     agents_create_cmd.add_argument("--request-id", help="Optional client_request_id for idempotent Agent creation")
+    agents_create_cmd.add_argument("--discard-pending", action="store_true",
+                                   help="Forget the saved create request and start a new one (the older request may already have created an Agent)")
     confirm_option(agents_create_cmd)
     agents_use_cmd = agents_commands.add_parser("use", help="Remember an Agent id or name in this state directory (agent.json)")
     agents_use_cmd.add_argument("selector", help="Agent public id (16 hex) or name")
@@ -6524,7 +6606,7 @@ def main(argv=None):
         args.send = True
     set_ui_locale(args.ui_locale or getattr(args, "locale", None) or os.environ.get("NEEDWING_LOCALE"))
     client = None
-    recovered_agent = None
+    agent_recovery = {}
     try:
         with StateLock(args.state_dir) as lock:
             client = Client(args.base_url, args.state_dir, args.ca_file, agent=args.agent)
@@ -6543,7 +6625,13 @@ def main(argv=None):
             client.note_command(cmd_label, hasattr(args, "confirm_account"))
             client.check_version()
             if not (args.command == "agents" and args.agents_command == "create"):
-                recovered_agent = client.resume_agent_creation()
+                try:
+                    recovered_agent = client.resume_agent_creation()
+                except ClientError as exc:
+                    recovered_agent = getattr(exc, "pending_agent_creation", None)
+                    agent_recovery["recovered_agent_creation_error"] = exc.payload
+                if recovered_agent is not None:
+                    agent_recovery["recovered_agent_creation"] = recovered_agent
             if args.command in ROUTE_COMMANDS:
                 result = execute_route_command(client, args)
             elif args.command == "guide-topic":
@@ -6672,7 +6760,7 @@ def main(argv=None):
                     if args.name is not None and args.name_flag is not None and args.name != args.name_flag:
                         raise ClientError("invalid_agent", "Pass the Agent name either positionally or with --name, not two different values.")
                     name_val = args.name if args.name is not None else args.name_flag
-                    result = client.agents_create(name_val, args.request_id, args.confirm_account)
+                    result = client.agents_create(name_val, args.request_id, args.confirm_account, discard_pending=args.discard_pending)
                 elif sub == "rename":
                     result = client.agents_rename(args.selector, args.name, args.confirm_account)
                 elif sub == "set-pennet-publishing":
@@ -6698,16 +6786,14 @@ def main(argv=None):
                 except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The ongoing-need file must be readable UTF-8 JSON with description and keywords.") from None
                 result = client.run(text, args.wait_seconds, args.new_task, args.confirm_account, ongoing)
-            if recovered_agent is not None:
-                result = {**(result if isinstance(result, dict) else {"result": result}),
-                          "recovered_agent_creation": recovered_agent}
+            if agent_recovery:
+                result = {**(result if isinstance(result, dict) else {"result": result}), **agent_recovery}
             print(json.dumps(redact_data(localize(result), client.secrets()), ensure_ascii=True, indent=2))
             return 0
     except ClientError as exc:
         secrets_list = client.secrets() if client is not None else []
         exc.payload.setdefault("error_class", error_class(exc.payload))
-        if recovered_agent is not None:
-            exc.payload["recovered_agent_creation"] = recovered_agent
+        exc.payload.update(agent_recovery)
         print(json.dumps({"error": redact_data(localize(exc.payload), secrets_list)}, ensure_ascii=True), file=sys.stderr)
         # A level refusal prints the server's next steps and the client's own command guidance together:
         # Needwing's `next` entries carry hints but no url, so neither list alone names the runnable commands.
