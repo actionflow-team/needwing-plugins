@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.7.2"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.8.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -408,7 +408,7 @@ SECRET_SUBSTRING_MIN = 8
 # its protocol fields, so a setting such as NEEDWING_INVITATION_CODE=code or =invitation_invalid
 # cannot erase the reason for a refusal. Free text (message, guidance) and nested data are redacted.
 ENVELOPE_KEYS = frozenset({"ok", "result", "error", "code", "status", "level", "kind", "action",
-                           "guidance", "message", "http_status", "next", "notice", "agent_id"})
+                           "guidance", "message", "http_status", "next", "notice", "agent_id", "saved_task"})
 PROTOCOL_FIELDS = frozenset({"code", "status", "level", "kind", "action"})
 PROTOCOL_VALUE = re.compile(r"[a-zA-Z0-9_:-]{1,80}")
 
@@ -845,44 +845,60 @@ class Client:
         acct = self.account()
         return acct.get("level") == "trial"
 
-    def agent_candidates(self, account_id=None):
+    def agent_candidates(self, account_id=None, *, keep_lock=False):
         """The account's live Agents as `{id, name}` pairs (GET /v4/agents): the one list every Agent choice is made from."""
         listed = self.authorized("GET", "/v4/agents", expected_account=account_id if isinstance(account_id, str) else DERIVED,
-                                 skip_agent=True)
+                                 skip_agent=True, keep_lock=keep_lock)
         agents = listed.get("agents") if isinstance(listed, dict) else None
         if not isinstance(agents, list):
             raise ClientError("invalid_response", "The Agents response carried no agents list; saved state was retained.")
         found = []
         for item in agents:
-            if isinstance(item, dict) and isinstance(item.get("id"), str) and AGENT_ID_PATTERN.fullmatch(item["id"]):
+            if (isinstance(item, dict) and item.get("kind") == "agent" and isinstance(item.get("id"), str)
+                    and AGENT_ID_PATTERN.fullmatch(item["id"])):
                 found.append({"id": item["id"], "name": item["name"] if isinstance(item.get("name"), str) else ""})
         return found
 
     def agent_choice_error(self, candidates, code="agent_choice_required", reason=None):
         """The person has to say which Agent acts: nothing was sent and no Agent was created, picked or guessed."""
         use = cli("agents use ID-OR-NAME")
-        if candidates:
-            message = reason or say("This account has more than one way to act, and no Agent was chosen for this state directory. Ask the person which Agent should act; nothing was sent.",
-                                    "还没有为这个状态目录选定行动的 Agent。请问用户用哪一个；没有发送任何内容。")
-            lines = [say("Show the person these Agents (id and name) and ask which one acts. Do not pick one yourself, even when there is only one.",
-                         "把下面这些 Agent（编号和名称）给用户看，问用哪一个。不要自己挑，即使只有一个。"),
-                     say("After the person answers, run " + use + " (or pass --agent ID-OR-NAME on every command, or set NEEDWING_AGENT for one task). " + use + " remembers the choice for this state directory.",
-                         "用户回答后，运行 " + use + "（或每条命令都加 --agent 编号或名称，或为这一个任务设置 NEEDWING_AGENT）。" + use + " 会为这个状态目录记住这个选择。")]
+        single = len(candidates) == 1
+        if single:
+            agent = candidates[0]
+            tag = "@" + agent["id"][:8]
+            use = cli("agents use " + agent["id"])
+            message = reason or say("This account has one Agent, and no Agent was chosen. Nothing was sent.",
+                                    "这个账号有一个 Agent，尚未选定。没有发送任何内容。")
+            lines = [say(
+                f'Ask one yes/no question: “Use your Agent {tag} ({agent["name"] or "no name"}) for this chat? '
+                'Everything I do on Needwing will be done by it.”',
+                f'只问这一个是非问题：「在这段对话中使用你的 Agent {tag}（{agent["name"] or "未命名"}）吗？'
+                '我在 Needwing 上所做的一切都将由它完成。」'),
+                say("Only on the person's yes, run " + use + ".", "只有得到用户同意才运行 " + use + "。")]
+        elif candidates:
+            message = reason or say("This account has several Agents, and no Agent was chosen. Nothing was sent.",
+                                    "这个账号有多个 Agent，尚未选定。没有发送任何内容。")
+            lines = [say("Show a short list of the Agents (id and name) and ask which one should act.",
+                         "列出这些 Agent 的编号和名称，问用户用哪一个。"),
+                     say("After the person chooses, run " + use + " to remember their choice for this state directory.",
+                         "用户选定后，运行 " + use + " 为这个状态目录记住选择。")]
         else:
-            message = reason or say("This account has no Agent yet, and none is created without the person's yes. Nothing was sent.",
-                                    "这个账户还没有 Agent，没有用户同意不会创建。没有发送任何内容。")
-            lines = [say("Ask the person whether to create an Agent; only on their yes run " + cli("agents create") + " and then " + use + ".",
-                         "问用户是否要创建一个 Agent；只有得到同意才运行 " + cli("agents create NAME") + "，然后运行 " + use + "。")]
-        return ClientError(code, message, agents=candidates, guidance=lines)
+            message = reason or say("This account has no Agent yet. Nothing was sent.",
+                                    "这个账号还没有 Agent。没有发送任何内容。")
+            lines = [say("Trial accounts cannot create Agents. Otherwise, ask whether to create one. Only on the person's yes run "
+                         + cli("agents create") + " (add --name NAME only if they gave a name), then " + use + ".",
+                         "试用账号不能创建 Agent。其他账号请先问用户是否创建，只有得到同意才运行 "
+                         + cli("agents create") + "（只有用户给了名称才加 --name NAME），然后运行 " + use + "。")]
+        return ClientError(code, message, agents=candidates, guidance=lines, **({"single": True} if single else {}))
 
-    def agent_by_name(self, name, account_id=None):
+    def agent_by_name(self, name, account_id=None, *, keep_lock=False):
         """The one live Agent whose name matches `name` case-insensitively; never created here. Several or none stop with the candidates."""
         cache = getattr(self, "_agent_name_cache", None)
         if cache is None:
             cache = self._agent_name_cache = {}
         if name in cache:
             return cache[name]
-        candidates = self.agent_candidates(account_id)
+        candidates = self.agent_candidates(account_id, keep_lock=keep_lock)
         matches = [item for item in candidates if unicodedata.normalize("NFC", item["name"])  .lower() == name.lower()]
         if len(matches) == 1:
             cache[name] = matches[0]["id"]
@@ -948,8 +964,7 @@ class Client:
                 )
             elif isinstance(saved.get("id"), str) and AGENT_ID_PATTERN.fullmatch(saved["id"]):
                 return saved["id"]
-        # No choice is saved (a new task, a new account, a lost home): the person chooses. A leftover create-pending record of an
-        # earlier client is not a choice either; the list below shows an Agent it created.
+        # A new task, account, or state directory needs the person's choice, even after a named creation was recovered.
         raise self.agent_choice_error(self.agent_candidates(account_id))
 
     def agents_list(self, confirm_account=None):
@@ -979,30 +994,111 @@ class Client:
 
     def agents_create(self, name=None, client_request_id=None, confirm_account=None):
         if name is not None:
-            raise ClientError("invalid_agent", "Create the Agent first, then use account agents rename with its id.")
+            name = self.validate_agent_name(name)
+            if len(name) > 60:
+                raise ClientError("invalid_agent", "Choose a name of at most 60 characters.")
+        if client_request_id is not None and (not isinstance(client_request_id, str)
+                                              or not AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(client_request_id)):
+            raise ClientError("invalid_request", "client_request_id must be 1-128 characters of A-Za-z0-9._:-.")
         self.resolve_account_change(confirm_account)
         account = self.active_account()
-        pending_path = self._agent_pending_path()
-        used_pending = client_request_id is None
-        if used_pending:
-            saved = read_private(pending_path) if pending_path.exists() else None
-            if (isinstance(saved, dict) and saved.get("account_id") == account
-                    and isinstance(saved.get("client_request_id"), str)
-                    and AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(saved["client_request_id"])):
+        path = self._agent_pending_path()
+        saved = read_private(path) if path.exists() else None
+        if isinstance(saved, dict) and "name" in saved:
+            if (saved.get("account_id") != account or (name is not None and name != saved["name"])
+                    or (client_request_id is not None and client_request_id != saved.get("client_request_id"))):
+                raise ClientError("agent_create_pending",
+                                  "An earlier named Agent creation is still pending. Finish it on the original account with the original name and request id.")
+            return self.finish_agent_create(saved, path)
+
+        use_pending = client_request_id is None or name is not None
+        if (isinstance(saved, dict) and saved.get("account_id") == account
+                and isinstance(saved.get("client_request_id"), str)
+                and AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(saved["client_request_id"])):
+            if name is not None:
+                raise ClientError("agent_create_pending",
+                                  "An unnamed Agent creation is still pending. Finish it with agents create before creating a named Agent.")
+            if client_request_id is None:
                 client_request_id = saved["client_request_id"]
-            else:
-                client_request_id = "nw-" + uuid.uuid4().hex
-                write_private(pending_path, {"account_id": account, "client_request_id": client_request_id})
-        if not isinstance(client_request_id, str) or not AGENT_CLIENT_REQUEST_ID_PATTERN.fullmatch(client_request_id):
-            raise ClientError("invalid_request", "client_request_id must be 1-128 characters of A-Za-z0-9._:-.")
-        body = {"client_request_id": client_request_id}
-        result = self.authorized("POST", "/v4/agents", body, skip_agent=True)
+        record = {"account_id": account, "client_request_id": client_request_id or "nw-" + uuid.uuid4().hex}
+        if name is not None:
+            record["name"] = name
+            acting_agent = self.saved_agent_choice()
+            if self._agent_override is not None:
+                override = self._agent_override
+                acting_agent = (override.lower() if AGENT_ID_ANYCASE_PATTERN.fullmatch(override)
+                                else self.agent_by_name(override, account, keep_lock=True))
+            if acting_agent is not None:
+                record["rename_actor"] = acting_agent
+        if use_pending:
+            write_private(path, record)
+        return self.finish_agent_create(record, path if use_pending else None)
+
+    def resume_agent_creation(self):
+        path = self._agent_pending_path()
+        saved = read_private(path) if path.exists() else None
+        if (isinstance(saved, dict) and "name" in saved and isinstance(saved.get("account_id"), str)
+                and not self.identity.get("account_change_pending")
+                and self.bound_account() == saved.get("account_id")):
+            return self.finish_agent_create(saved, path)
+        return None
+
+    def finish_agent_create(self, record, path):
+        account = record["account_id"]
+        result = record.get("created_agent")
+        if result is None:
+            first_named_attempt = "name" in record and not record.get("create_started")
+            if first_named_attempt:
+                record = {**record, "create_started": True}
+                write_private(path, record)
+            try:
+                result = self.authorized("POST", "/v4/agents", {"client_request_id": record["client_request_id"]},
+                                         skip_agent=True, expected_account=account)
+            except ClientError as exc:
+                if (first_named_attempt and definite_refusal(exc) and exc.payload.get("http_status") != 429
+                        and exc.payload.get("code") != "account_changed"):
+                    path.unlink(missing_ok=True)
+                raise
         agent_id = result.get("id") if isinstance(result, dict) else None
         if not isinstance(agent_id, str) or not AGENT_ID_PATTERN.fullmatch(agent_id):
             raise uncertain_write("invalid_receipt", "The Agent create answer carried no Agent id; keep the request id to replay safely.")
-        if used_pending and pending_path.exists():
-            pending_path.unlink(missing_ok=True)
+        if "name" in record:
+            if "created_agent" not in record:
+                record = {**record, "created_agent": result}
+                write_private(path, record)
+            result = self.finish_agent_name(record, path, result)
+        if path is not None:
+            path.unlink(missing_ok=True)
         return result
+
+    def finish_agent_name(self, record, path, created):
+        account, agent_id, name = record["account_id"], created["id"], record["name"]
+        if record.get("rename_started"):
+            # A lost PATCH answer may already have named the Agent. Hold the state lock through the read and any write.
+            if {"id": agent_id, "name": name} in self.agent_candidates(account, keep_lock=True):
+                return {**created, "name": name, "named": True}
+        # The explicit create request authorizes naming this Agent. It does not save an acting Agent choice for later work.
+        acting_agent = record.get("rename_actor", agent_id)
+        write_private(path, {**record, "rename_started": True})
+        try:
+            renamed = self.authorized("PATCH", "/v4/owner/agents/" + agent_id, {"name": name},
+                                      expected_account=account, acting_agent=acting_agent)
+        except ClientError as exc:
+            code, status = exc.payload.get("code"), exc.payload.get("http_status")
+            if status == 403 or code == "owner_session_required":
+                guidance = say("Agent created, not named. Name it on the Needwing website under My Agents.",
+                               "Agent 已创建，尚未命名。请在 Needwing 网站的「我的 Agent」里命名。")
+            elif code in {"agent_name_ambiguous", "agent_name_taken"} or status in (400, 422):
+                rename = cli("agents rename " + agent_id + ' --name "NAME"')
+                guidance = say("Agent created, but Needwing refused that name. Ask for another name and run " + rename + ".",
+                               "Agent 已创建，但 Needwing 拒绝了这个名称。请用户提供另一个名称，然后运行 " + rename + "。")
+            else:
+                exc.payload.setdefault("agent_id", agent_id)
+                raise
+            return {**created, "named": False, "name_error": code, "guidance": [guidance]}
+        if not isinstance(renamed, dict) or renamed.get("name") != name:
+            raise uncertain_write("invalid_receipt", "The Agent was created, but the rename answer did not confirm its name.")
+        return {**created, "name": renamed["name"], "named": True}
 
     def agents_rename(self, selector, name, confirm_account=None):
         if name is not None:
@@ -1465,7 +1561,7 @@ class Client:
                               **({"guidance": uncertain} if uncertain else {}))
         return result
 
-    def _prepare(self, expected_account=DERIVED, skip_agent=False):
+    def _prepare(self, expected_account=DERIVED, skip_agent=False, acting_agent=None):
         """Everything an account-bound call needs before it may leave, and nothing sent: a usable credential (refreshed when
         expired), the account the call names and, on a person account, the acting Agent the person chose. Returns
         (account, agent_id); agent_id is None for a trial and when `skip_agent`."""
@@ -1500,7 +1596,7 @@ class Client:
                     raise ClientError("agent_not_actable", "A trial account has one Agent and takes no --agent selector.", http_status=403)
             else:
                 account_for_agent = account if isinstance(account, str) else self.bound_account()
-                agent_id = self.resolve_acting_agent_id(account_for_agent)
+                agent_id = acting_agent or self.resolve_acting_agent_id(account_for_agent)
         return account, agent_id
 
     def preflight(self):
@@ -1552,7 +1648,7 @@ class Client:
         with self.allow_other_commands(approval):
             time.sleep(seconds)
 
-    def authorized(self, method, path, body=None, idempotency_key=None, retry=True, expected_account=DERIVED, skip_agent=False, wait=False):
+    def authorized(self, method, path, body=None, idempotency_key=None, retry=True, expected_account=DERIVED, skip_agent=False, wait=False, *, acting_agent=None, keep_lock=False):
         """A call with the stored token: refresh when expired, retry once on 401.
 
         Every account-bound call names the account it acts for: the header value is
@@ -1566,13 +1662,13 @@ class Client:
         refresh-and-retry keeps the same header on both attempts, and a 409
         account_changed answer on either attempt records the pending confirmation
         on the connection before the refusal surfaces."""
-        account, agent_id = self._prepare(expected_account, skip_agent)
+        account, agent_id = self._prepare(expected_account, skip_agent, acting_agent)
         previous_agent = getattr(self, "_pending_agent_header", None)
         original_pair = self.tokens()
         self._pending_agent_header = agent_id
         # An idempotent read waits on the network without the state lock, so other commands are not refused for a round trip;
         # refreshes (POST /oauth/token) and every write stay under the lock.
-        wait = wait or self.releases_for_read(method, path)
+        wait = wait or (not keep_lock and self.releases_for_read(method, path))
         try:
             try:
                 if wait:
@@ -1884,7 +1980,31 @@ class Client:
 
     # ---- connection commands ----------------------------------------------
 
-    def connect(self, client_name=None, *, invitation_code=None, accept_terms=False, terms_version=None, locale=None):
+    def connect(self, client_name=None, *, invitation_code=None, accept_terms=False, terms_version=None, locale=None, task=None):
+        path = self.state / "pending-task.json"
+        try:
+            output = self.check_connection(client_name, invitation_code=invitation_code, accept_terms=accept_terms,
+                                           terms_version=terms_version, locale=locale)
+        except ClientError as exc:
+            if exc.payload.get("code") == "invitation_required":
+                if task is None:
+                    task = os.environ.get("NEEDWING_PENDING_TASK", "")
+                task = "".join(char for char in task if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Zl", "Zp"}).strip()[:500]
+                if task:
+                    write_private(path, {"task": task})
+                elif path.exists():
+                    task = read_private(path)["task"]
+                if task:
+                    exc.payload.setdefault("guidance", []).append(say(
+                        "Your task is saved on this device. When your code arrives, come back here, or paste this in a new chat: Continue my Needwing task: " + task,
+                        "任务已保存在这台设备。收到邀请码后，请回到这里，或在新对话中粘贴：继续我的 Needwing 任务：" + task))
+            raise
+        if not self.pending_move_guidance() and path.exists():
+            output["saved_task"] = read_private(path)["task"]
+            path.unlink()
+        return output
+
+    def check_connection(self, client_name=None, *, invitation_code=None, accept_terms=False, terms_version=None, locale=None):
         """Reuse or recover one identity. Only demonstrably fresh state may create a trial."""
         if self.identity.get("login_requested") or self.identity.get("trial_sign_in") or self.identity.get("connection_paused"):
             raise self.pending_connection()
@@ -6196,6 +6316,7 @@ def main(argv=None):
     connect.add_argument("--client-name", help="Short client label for a new trial registration")
     connect.add_argument("--accept-terms", action="store_true", help="Record the person's explicit yes to the shown bound-invitation Terms")
     connect.add_argument("--terms-version", help="Terms version previously shown to the person")
+    connect.add_argument("--task", help="Short task reminder to save locally if you need an invitation")
     connect.add_argument("--locale", help="Preferred locale tag (zh or en)")
     start = commands.add_parser("start", help="Resume a trial or create one with NEEDWING_INVITATION_CODE")
     start.add_argument("--client-name", help="Short client label recorded with the registration, e.g. Codex")
@@ -6352,10 +6473,10 @@ def main(argv=None):
     agents_commands = agents_cmd.add_subparsers(dest="agents_command", parser_class=StrictParser)
     agents_list_cmd = agents_commands.add_parser("list", help="List live Agents of this account")
     confirm_option(agents_list_cmd)
-    agents_create_cmd = agents_commands.add_parser("create", help="Create an unnamed Agent")
+    agents_create_cmd = agents_commands.add_parser("create", help="Create an Agent with an optional name from the person")
     agents_create_cmd.add_argument("name", nargs="?", help=argparse.SUPPRESS)
-    agents_create_cmd.add_argument("--name", dest="name_flag", help=argparse.SUPPRESS)
-    agents_create_cmd.add_argument("--request-id", help="Optional client_request_id for idempotent unnamed Agent creation")
+    agents_create_cmd.add_argument("--name", dest="name_flag", metavar="NAME", help="Name the person gave for this Agent")
+    agents_create_cmd.add_argument("--request-id", help="Optional client_request_id for idempotent Agent creation")
     confirm_option(agents_create_cmd)
     agents_use_cmd = agents_commands.add_parser("use", help="Remember an Agent id or name in this state directory (agent.json)")
     agents_use_cmd.add_argument("selector", help="Agent public id (16 hex) or name")
@@ -6403,6 +6524,7 @@ def main(argv=None):
         args.send = True
     set_ui_locale(args.ui_locale or getattr(args, "locale", None) or os.environ.get("NEEDWING_LOCALE"))
     client = None
+    recovered_agent = None
     try:
         with StateLock(args.state_dir) as lock:
             client = Client(args.base_url, args.state_dir, args.ca_file, agent=args.agent)
@@ -6420,6 +6542,8 @@ def main(argv=None):
                     cmd_label += " " + args.agents_command
             client.note_command(cmd_label, hasattr(args, "confirm_account"))
             client.check_version()
+            if not (args.command == "agents" and args.agents_command == "create"):
+                recovered_agent = client.resume_agent_creation()
             if args.command in ROUTE_COMMANDS:
                 result = execute_route_command(client, args)
             elif args.command == "guide-topic":
@@ -6430,7 +6554,7 @@ def main(argv=None):
                 else:
                     result = client.guide(args.named_topic or (None if args.topic == "topic" else args.topic))
             elif args.command == "connect":
-                result = client.connect(args.client_name, accept_terms=args.accept_terms, terms_version=args.terms_version, locale=args.locale)
+                result = client.connect(args.client_name, accept_terms=args.accept_terms, terms_version=args.terms_version, locale=args.locale, task=args.task)
             elif args.command == "start":
                 result = client.start(args.client_name, accept_terms=args.accept_terms, terms_version=args.terms_version, locale=args.locale)
             elif args.command == "account":
@@ -6574,11 +6698,16 @@ def main(argv=None):
                 except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The ongoing-need file must be readable UTF-8 JSON with description and keywords.") from None
                 result = client.run(text, args.wait_seconds, args.new_task, args.confirm_account, ongoing)
+            if recovered_agent is not None:
+                result = {**(result if isinstance(result, dict) else {"result": result}),
+                          "recovered_agent_creation": recovered_agent}
             print(json.dumps(redact_data(localize(result), client.secrets()), ensure_ascii=True, indent=2))
             return 0
     except ClientError as exc:
         secrets_list = client.secrets() if client is not None else []
         exc.payload.setdefault("error_class", error_class(exc.payload))
+        if recovered_agent is not None:
+            exc.payload["recovered_agent_creation"] = recovered_agent
         print(json.dumps({"error": redact_data(localize(exc.payload), secrets_list)}, ensure_ascii=True), file=sys.stderr)
         # A level refusal prints the server's next steps and the client's own command guidance together:
         # Needwing's `next` entries carry hints but no url, so neither list alone names the runnable commands.
