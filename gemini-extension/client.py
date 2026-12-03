@@ -1048,34 +1048,45 @@ class Client:
 
     def resume_agent_creation(self):
         """Finish a first rename after an interrupted create without gating the command being run."""
+        if "account_change_pending" in self.identity:
+            return None
         path = self._agent_pending_path()
-        report = None
         try:
             saved = read_private(path) if path.exists() else None
             if not isinstance(saved, dict) or "name" not in saved:
                 return None
-            created = saved.get("created_agent")
-            if not isinstance(created, dict) or not isinstance(created.get("id"), str) or not AGENT_ID_PATTERN.fullmatch(created["id"]):
-                return {"status": "creation_pending", "guidance": ["Run " + cli("agents create") + " to recover the original request."]}
-            report = {"id": created["id"], "status": "rename_pending",
-                      "guidance": ["The Agent was created and its rename is still pending. Run " + cli("agents create") + " to finish it."]}
+            owner = saved.get("account_id")
+            if not isinstance(owner, str):
+                return None
+            # A confirming account read may mint a grant id. Optional recovery must not.
+            grant = self.identity.get("connection_id")
+            if not self.api_key() and (not isinstance(grant, str) or not grant):
+                return None
             account = self.bound_account()
-            if account is None or self.identity.get("account_change_pending"):
+        except (ClientError, OSError, ValueError):
+            # Without a confirmed owner for the record, do not report or change it.
+            return None
+        if account is None or account.lower() != owner.lower():
+            return None
+        created = saved.get("created_agent")
+        if not isinstance(created, dict) or not isinstance(created.get("id"), str) or not AGENT_ID_PATTERN.fullmatch(created["id"]):
+            return {"status": "creation_pending", "guidance": ["Run " + cli("agents create") + " to recover the original request."]}
+        report = {"id": created["id"], "status": "rename_pending",
+                  "guidance": ["The Agent was created and its rename is still pending. Run " + cli("agents create") + " to finish it."]}
+        try:
+            if saved.get("rename_started"):
                 return report
-            if account.lower() != saved.get("account_id"):
-                result = self.terminal_agent_rename(created, "account_changed", 409)
-            else:
-                if saved.get("rename_started"):
-                    return report
-                # An optional rename must not refresh or recover credentials before the requested command.
-                tokens = self.tokens()
-                if not self.api_key() and (self.identity.get("refresh_in_flight") or not tokens
-                                           or int(tokens.get("expires_at") or 0) - time.time() < TOKEN_SKEW_SECONDS):
-                    return report
-                result = self.finish_agent_name(saved, path, created, retry=False)
+            # An optional rename must not refresh or recover credentials before the requested command.
+            tokens = self.tokens()
+            if not self.api_key() and (self.identity.get("refresh_in_flight") or not tokens
+                                       or int(tokens.get("expires_at") or 0) - time.time() < TOKEN_SKEW_SECONDS):
+                return report
+            result = self.finish_agent_name(saved, path, created, retry=False)
             path.unlink(missing_ok=True)
             return result
         except ClientError as exc:
+            if exc.payload.get("code") == "account_changed" or "account_change_pending" in self.identity:
+                return None
             exc.pending_agent_creation = report
             raise
         except (OSError, ValueError) as exc:
@@ -1129,6 +1140,9 @@ class Client:
         except ClientError as exc:
             code, status = exc.payload.get("code"), exc.payload.get("http_status")
             if code in {"account_changed", "account_change_mismatch", "account_change_unconfirmed"}:
+                if not retry:
+                    exc.payload["code"] = "account_changed"
+                    raise
                 code = "account_changed"
             partial = self.terminal_agent_rename(created, code, status)
             if partial is not None:
