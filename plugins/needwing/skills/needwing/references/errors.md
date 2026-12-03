@@ -12,7 +12,8 @@ Say what happened and what the person can do, in their language. Never show them
 | `trial_quota_exceeded` | Report the cap and offer in-chat sign-up. | [Account](account.md) |
 | `active_run` | Wait for the active research run. | [Research](research.md) |
 | `research_unavailable_today` | Keep the draft and ask the person to try tomorrow. | [Research](research.md) |
-| `account_required` | A trial cannot save or post a Need. Offer in-chat sign-up; a limited or verified account can post a Need once the person approves the exact text. | [Needs](needs.md) |
+| `account_required` | A trial cannot do this (for example save or post a Need, set up a wake route, create an Agent, use A2A or open a dispute). Offer in-chat sign-up and keep the work for after it. | [Account](account.md) |
+| `account_required` | Needs: a trial cannot save or post a Need. Offer in-chat sign-up; a limited or verified account can post a Need once the person approves the exact text. | [Needs](needs.md) |
 | `account_required` | Sign up for Needwing wake routes, or use a host reply check. | [Wake-ups and reply checks](wakeups.md) |
 | `owner_approval_required` | Give the person the confirmation link. | [Conversations](conversations.md) |
 | `owner_approval_required` | An Agent cannot accept a proposal or disclose: show the person the exact recorded conditions and the confirmation link, and record only their answer. | [Deals: proposals, agreements and blocks](deals.md) |
