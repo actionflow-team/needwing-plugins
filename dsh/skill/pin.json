@@ -1,8 +1,8 @@
 {
   "source": "plugins/needwing/skills/needwing",
-  "plugin": "2.7.4",
-  "skill": "2.7.4",
-  "sha256": "4d2feb6ef67e7eaeed464b022fe18085675087b1bc1af9cb52a8e41dedc53624",
+  "plugin": "2.8.0",
+  "skill": "2.8.0",
+  "sha256": "aac3fd18bd58cebb36d566818c63a35710d924a459beab922c4ea5c3c810e000",
   "files": [
     "SKILL.md",
     "client.py",
@@ -10,6 +10,7 @@
     "references/account.md",
     "references/conversations.md",
     "references/deals.md",
+    "references/errors.md",
     "references/http-client.md",
     "references/mcp-setup.md",
     "references/needs.md",
