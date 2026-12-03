@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.8.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.9.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -180,7 +180,7 @@ ZH_TEXT = {
     "The request may already have been accepted: Needwing's answer was lost, empty or unusable, so nothing was recorded as done here.":
         "这次请求可能已经被接受：Needwing 的回答丢失、为空或无法使用，所以这里没有把它记为已完成。",
     "Run the same command again with the same account — it settles the saved request under its saved id (a message or contact is looked up first) and recovers the original result. Do not switch account, rewrite the text or start a new request.":
-        "用同一个账户原样再运行同一条命令：它会按已保存的编号处理这次请求（消息或联系会先被查找）并取回原结果。不要换账户、改写文字或另起新请求。",
+        "用同一个账号原样再运行同一条命令：它会按已保存的编号处理这次请求（消息或联系会先被查找）并取回原结果。不要换账号、改写文字或另起新请求。",
     "Provide a nonblank message of at most 12,000 UTF-8 bytes.": "请提供不为空、不超过 12,000 个 UTF-8 字节的消息。",
     "The saved sign-in can no longer be refreshed safely, so the local tokens were cleared. Reconnect; nothing was resent.":
         "已保存的登录无法再安全刷新，本地令牌已清除。请重新连接；没有重发任何内容。",
@@ -254,6 +254,8 @@ def count(value, minimum=1):
 DELIVERY_STATES = frozenset(("held", "queued", "released", "delivered", "undelivered", "canceled", "unknown"))
 CONVERSATION_STATES = frozenset(("introduced", "active", "paused", "closed", "expired"))
 SIGNUP_STATUSES = frozenset(("code_sent",))
+PERSON_LEVELS = ("verified", "limited")  # Older servers still send limited.
+ACCOUNT_LEVELS = ("trial", *PERSON_LEVELS)
 REPORT_STATUSES = frozenset(("received",))
 PROVIDER_DRAFT_STATUSES = frozenset(("draft",))
 CAPABILITY_STATUSES = frozenset(("active", "paused"))
@@ -303,7 +305,7 @@ def lowered_receipt(receipt):
 
 
 # Provider registration routes (/v4/providers…) need the agent:register scope on the Agent's own token:
-# drafts register from the limited level; publishing needs a verified account.
+# The service enforces any human check required to publish.
 PROVIDER_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,62}$")
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 # The account precondition every account-bound call carries (the id a /v4/account read confirmed).
@@ -839,7 +841,7 @@ class Client:
         if self.api_key():
             return False
         last_level = getattr(self, "_last_account_level", None)
-        if last_level in ("limited", "verified"):
+        if last_level in PERSON_LEVELS:
             return False
         if last_level == "trial":
             return True
@@ -913,7 +915,7 @@ class Client:
             raise self.agent_choice_error(
                 candidates, "agent_not_found",
                 say("No live Agent of this account has that name, and none was created. Ask the person which Agent to use.",
-                    "这个账户没有叫这个名字的 Agent，也没有新建。请问用户用哪一个。"))
+                    "这个账号没有叫这个名字的 Agent，也没有新建。请问用户用哪一个。"))
         raise self.agent_choice_error(
             matches, "agent_ambiguous",
             say("More than one live Agent has that name. Use the Agent id instead.", "有不止一个 Agent 叫这个名字。请改用 Agent 编号。"))
@@ -938,7 +940,7 @@ class Client:
                     "agent_research_mismatch" if research else "agent_conversation_mismatch",
                     "This research belongs to another Agent. Leave out --agent or name its original Agent." if research else
                     say("This conversation belongs to another Agent of the account than the one named; nothing was sent.",
-                        "这个对话属于账户里的另一个 Agent，不是你指定的这个；没有发送任何内容。"),
+                        "这个对话属于账号里的另一个 Agent，不是你指定的这个；没有发送任何内容。"),
                     agent_id=pinned,
                     guidance=[say("Leave out --agent to continue as the Agent that opened it (" + pinned + "), or name that Agent.",
                                   "不带 --agent 就以开启它的 Agent（" + pinned + "）继续，或指定那个 Agent。")])
@@ -1538,7 +1540,7 @@ class Client:
                     if not isinstance(step, dict) or not isinstance(step.get("action"), str) or not isinstance(step.get("hint"), str):
                         continue
                     item = {"action": step["action"], "hint": step["hint"][:300]}
-                    safe_url = self.safe_next_url(step.get("url"))
+                    safe_url = self.safe_next_url(step.get("url"), human_check=step["action"] == "human_check")
                     if safe_url:
                         item["url"] = safe_url
                     safe_next.append(item)
@@ -1599,6 +1601,9 @@ class Client:
                     **({"agent_id": removed_id} if removed_id else {}),
                     guidance=["Run " + cli("agents") + " to list live Agents and " + cli("agents use <id|name>") + " to pick another Agent."],
                 ) from None
+            if code == "account_check_required":
+                guidance.append(say("Show the person the link. When they say “done”, run the same command again.",
+                                    "把链接给用户。等用户说「好了」后，再运行同一条命令。"))
             if guidance:
                 extras["guidance"] = guidance
             if confirmed_inactive is not None:
@@ -1611,6 +1616,10 @@ class Client:
                 "invitation_redeemed": "This invitation has already created a Needwing account; sign in with that account instead of requesting a new invitation." if any(s.get("action") == "sign_in" for s in extras.get("next", [])) else "Needwing rejected the request; the saved identity and submission were retained.",
                 "trial_converted": "This account setup has already converted or its recovery window expired; sign in with needwing login.",
             }.get(code, "Needwing rejected the request; the saved identity and submission were retained.")
+            if code == "account_check_required":
+                message = detail.get("message")
+                if isinstance(message, str) and 0 < len(message) <= 400 and message.isprintable():
+                    msg = message
             failure = ClientError(code, msg, http_status=exc.code, request_id=safe_id, **extras)
             # Local request context, never a server-supplied field: a refresh,
             # registration or status refusal says nothing about queue admission.
@@ -1842,7 +1851,7 @@ class Client:
             try:
                 self.recover_trial_registration(
                     self.identity.get("client_name"),
-                    expected_level="limited",
+                    expected_level="verified",
                     expected_account_id=expected_account,
                 )
             except ClientError as exc:
@@ -1971,8 +1980,8 @@ class Client:
             print(redact(f"A newer Needwing client is available ({CLIENT_VERSION} → {current}): {url}",
                          self.secrets()), file=sys.stderr)
 
-    def safe_next_url(self, value):
-        """Only same-origin https URLs with a plain path are echoed back."""
+    def safe_next_url(self, value, *, human_check=False):
+        """Echo same-origin HTTPS links. Only the human-check action can carry a fragment."""
         if not isinstance(value, str) or not value or len(value) > 2048:
             return None
         if "\\" in value or any(ord(c) < 0x20 or c.isspace() for c in value):
@@ -1982,11 +1991,17 @@ class Client:
         except ValueError:
             return None
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or
-                parsed.password or parsed.fragment):
+                parsed.password):
             return None
         if parsed.scheme + "://" + parsed.netloc != self.base:
             return None
-        if not re.fullmatch(r"/[A-Za-z0-9/_.-]{0,96}", parsed.path):
+        if human_check:
+            # The service's purpose hints match the /check page's display allowlist.
+            if (parsed.path == "/check" and not parsed.query
+                    and re.fullmatch(r"h=[A-Za-z0-9_-]+(?:&p=(?:service|pennet|avatar))?", parsed.fragment)):
+                return value
+            return None
+        if parsed.fragment or not re.fullmatch(r"/[A-Za-z0-9/_.-]{0,96}", parsed.path):
             return None
         return self.base + parsed.path + (("?" + parsed.query) if parsed.query else "")
 
@@ -2037,7 +2052,7 @@ class Client:
                 continue
             action = item.get("action")
             action = action if isinstance(action, str) and re.fullmatch(r"[a-z_]{1,40}", action) else "step"
-            url = self.safe_next_url(item.get("url"))
+            url = self.safe_next_url(item.get("url"), human_check=action == "human_check")
             # Needwing's steps carry a hint and no url; only bounded printable text is echoed back.
             hint = item.get("hint")
             hint = hint if isinstance(hint, str) and hint and len(hint) <= 400 and hint.isprintable() else None
@@ -2114,7 +2129,7 @@ class Client:
                 expected_account = self.identity.get("account_id") if isinstance(self.identity.get("account_id"), str) else None
                 self.recover_trial_registration(
                     client_name or self.identity.get("client_name"),
-                    expected_level="limited",
+                    expected_level="verified",
                     expected_account_id=expected_account,
                 )
             elif self.identity.get("connection_kind") == "account":
@@ -2161,7 +2176,7 @@ class Client:
         # A successful registration or a locally present token is not connection proof.
         output = self.account()
         if not isinstance(output.get("account_id"), str) or not output["account_id"] or not (
-                isinstance(output.get("level"), str) and output["level"] in {"trial", "limited", "verified"}):
+                isinstance(output.get("level"), str) and output["level"] in ACCOUNT_LEVELS):
             raise ClientError("invalid_response", "The account read did not confirm a usable identity; setup remains pending and state was retained.")
         output["status"] = "connected"
         # Account metadata remains available, but optional upgrade hints must not interrupt the task.
@@ -2203,11 +2218,11 @@ class Client:
             locale=locale,
         )
         output, _ = self.with_next(result, [])
-        if result.get("level") == "limited":
-            output = {key: output[key] for key in ("account_id", "level", "email", "limits", "can", "next") if key in output}
+        if result.get("level") in PERSON_LEVELS:
+            output = {key: output[key] for key in ("account_id", "level", "human_checked", "email", "limits", "can", "next") if key in output}
             output["guidance"] = [
-                "Limited account created with the confirmed email. By continuing you agree to the Terms at " + self.base + "/terms.",
-                "Publishing needs verified: ask the person to sign in once at " + self.base + "/login with the same email, then run " + cli("account") + ".",
+                say("Account created with the confirmed email.", "已使用确认的邮箱创建账号。"),
+                "By continuing you agree to the Terms at " + self.base + "/terms.",
             ] + self.render_next(result.get("next")) + self.reply_check_guidance()
             return output
         output = {key: output[key] for key in ("trial_account_id", "level", "conversation_access", "trial_limits", "next") if key in output}
@@ -2268,15 +2283,15 @@ class Client:
         return output
 
     def _apply_trial_receipt(self, result, *, client_name=None, expected_level=None, expected_account_id=None):
-        """Validate a trial or Limited account receipt (tokens, level, account id) BEFORE any state mutation."""
+        """Validate a trial or person account receipt (tokens, level, account id) BEFORE any state mutation."""
         if not isinstance(result, dict):
             raise ClientError("invalid_response", "The trial response was not a JSON object; saved state was retained.")
         level = result.get("level")
-        if expected_level == "limited" and level != "limited":
-            raise ClientError("invalid_response", "The recovery response did not match the expected Limited account level; saved state was retained.")
+        if expected_level in PERSON_LEVELS and level not in PERSON_LEVELS:
+            raise ClientError("invalid_response", "The recovery response did not match the expected person account; saved state was retained.")
         if expected_level == "trial" and level is not None and level != "trial":
             raise ClientError("invalid_response", "The recovery response did not match the expected trial level; saved state was retained.")
-        if level is not None and level not in ("trial", "limited"):
+        if level is not None and level not in ACCOUNT_LEVELS:
             raise ClientError("invalid_response", "The trial response carried an unsupported level; saved state was retained.")
 
         token_pair = result.get("token")
@@ -2285,14 +2300,14 @@ class Client:
                 or not isinstance(token_pair.get("refresh_token"), str) or not token_pair["refresh_token"]):
             raise ClientError("invalid_response", "The trial response carried no usable token pair; saved state was retained.")
 
-        if level == "limited":
+        if level in PERSON_LEVELS:
             account_id = result.get("account_id")
             email = result.get("email")
             if (not isinstance(account_id, str) or not EXPECTED_ACCOUNT_PATTERN.fullmatch(account_id) or not uuid_text(account_id)
                     or not isinstance(email, str) or not email.strip()):
-                raise ClientError("invalid_response", "The Limited account response carried an invalid account_id or email; saved state was retained.")
+                raise ClientError("invalid_response", "The account response carried an invalid account_id or email; saved state was retained.")
             if isinstance(expected_account_id, str) and expected_account_id and account_id.lower() != expected_account_id.lower():
-                raise ClientError("invalid_response", "The recovered Limited account_id does not match the saved account; saved state was retained.")
+                raise ClientError("invalid_response", "The recovered account_id does not match the saved account; saved state was retained.")
             self.identity.pop("trial_terms_confirmation", None)
             if client_name is not None:
                 self.identity["client_name"] = client_name
@@ -2332,7 +2347,7 @@ class Client:
         if client_name is not None and (not isinstance(client_name, str) or not CLIENT_NAME_PATTERN.fullmatch(client_name)):
             raise ClientError("invalid_client_name", "Use a client name of letters, digits, spaces or . _ - (at most 80 characters).")
         if not self.request_id_recoverable():
-            raise self.reconnect_required("account" if expected_level == "limited" else "trial")
+            raise self.reconnect_required("account" if expected_level in PERSON_LEVELS else "trial")
         req_id = self.identity.get("request_id")
         body = {"request_id": req_id}
         if client_name is not None:
@@ -2440,7 +2455,7 @@ class Client:
                     self.identity.pop("trial_terms_confirmation", None)
                 write_private(self.identity_path, self.identity)
                 msg = ("The Terms changed after they were shown to the person, so nothing was created." if err_code == "terms_outdated"
-                       else "This invitation creates a Limited account for its bound email and needs the person's explicit Terms confirmation first.")
+                       else "This invitation creates a Needwing account for its bound email and needs the person's explicit Terms confirmation first.")
                 raise ClientError(
                     err_code,
                     msg,
@@ -2567,10 +2582,12 @@ class Client:
                                             "After approval, run " + cli("account") + " for level and limits."],
                                   http_status=exc.payload.get("http_status")) from None
             raise
-        if not enum_value(result.get("status"), SIGNUP_STATUSES):
+        if not isinstance(result, dict) or not enum_value(result.get("status"), SIGNUP_STATUSES):
             raise uncertain_write("invalid_receipt", "The sign-up answer carried no valid status; the code email may or may not have been sent.")
         output, _ = self.with_next(result, [])
         output = {key: output[key] for key in ("status", "expires_in", "resend_after", "next") if key in output}
+        if result.get("level") in ACCOUNT_LEVELS:
+            output["level"] = result["level"]
         output["guidance"] = [
             "Ask the person for the 6-digit code from that email, then run: " + cli("verify --code CODE"),
             "If the address is already registered, this command failed with 409 email_registered; run " + cli("login") + " instead.",
@@ -2587,18 +2604,15 @@ class Client:
         # The same identity rule as every send: a malformed read (a list-valued level,
         # a missing id) never reports success and never converts the connection.
         account_id = self.confirmed_identity(result)
-        if result.get("level") == "trial":
-            # The code was accepted but no upgrade landed: never report a successful
-            # upgrade while the connection still reads as a trial.
-            raise ClientError("not_converted",
-                              "The verification did not upgrade this connection; it still reads as a trial account. Saved state was retained.",
-                              guidance=["Run " + cli("account") + " to see the current level.",
-                                        "If it still shows trial, repeat the sign-up flow with a fresh code; the saved draft and identity are kept."])
-        if result.get("level") in ("limited", "verified"):
-            # The conversion lands in one durable write: the account credential kind and
-            # the confirmed account id together. This is a cache only — safety never
-            # depends on it: run() re-reads the identity at its send point, so a lost
-            # response or a later restart still binds every draft before any send.
+        if result["level"] == "trial":
+            if account_id.lower() != (self.bound_account() or "").lower():
+                raise ClientError("not_converted",
+                                  "The verification did not upgrade this connection and named a different trial. Saved state was retained.",
+                                  guidance=["Run " + cli("account") + " to check the saved connection."])
+            guidance = [say("This connection is still a trial. Run " + cli("account") + " to confirm its current status.",
+                            "此连接仍处于试用状态。运行 " + cli("account") + " 确认当前状态。")]
+        else:
+            # Save the credential kind and the confirmed identity in one write.
             self.identity["connection_kind"] = "account"
             for k in ("enrollment_kind", "request_id", "request_id_created_at", "trial_terms_confirmation"):
                 self.identity.pop(k, None)
@@ -2606,12 +2620,9 @@ class Client:
                 self.identity["tokens"]["kind"] = "account"
             self.bind_account(account_id)
             write_private(self.identity_path, self.identity)
-        output, _ = self.with_next(result, [])
-        output = {key: output[key] for key in ("account_id", "level", "email", "next") if key in output}
-        output["guidance"] = [
-            "The account is now limited: higher limits, and provider drafts can be registered.",
-            "Publishing needs verified: ask the person to sign in once at " + self.base + " (the web human check verifies), then run " + cli("account") + ".",
-        ] + self.render_next(result.get("next"))
+            guidance = [say("Account ready. You can continue the task.", "账号已就绪，可以继续任务。")]
+        output = {key: result[key] for key in ("account_id", "level", "human_checked", "email", "next") if key in result}
+        output["guidance"] = guidance + self.render_next(result.get("next"))
         return output
 
     @staticmethod
@@ -2628,7 +2639,7 @@ class Client:
             say("Offer an optional Needwing match and reply check every 2 hours, or at an interval or local time the person chooses, using the host scheduler. Reuse a matching routine, preserve its chosen cadence and remember a decline.",
                 "可以提议一个可选的 Needwing 匹配和回复检查：默认每 2 小时一次，或按用户选定的间隔或本地时间，用宿主的定时器运行。已有相同的例行任务就复用，保留用户选的频率，并记住用户的拒绝。"),
             say("Bind the routine to this state directory and the account id from " + cli("account") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person.",
-                "把这个例行任务绑定到这个状态目录和 " + cli("account") + " 给出的账户编号。每次运行都先核对这个编号，再读取回复或跟踪的研究。如果不一致或无法核对，就停下来告诉用户。"),
+                "把这个例行任务绑定到这个状态目录和 " + cli("account") + " 给出的账号编号。每次运行都先核对这个编号，再读取回复或跟踪的研究。如果不一致或无法核对，就停下来告诉用户。"),
             say("Read posted Needs with inbox --lane need_requester and need-read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
                 "用 inbox --lane need_requester 和 need-read 读取已发布的需求；它们的位置要和对话回复分开记录。最终的研究结果不是持续的匹配请求。这个检查绝不会创建、续期或重试请求。"),
             say("The check is read-only and notifies only for new information. This offer has not scheduled a task; promise later notifications only after the host confirms an enabled check or a verified wake route.",
@@ -2642,8 +2653,8 @@ class Client:
         connection waits for their confirmation, which is reported here and shown by
         `account`, and only --confirm-account on the next command installs it."""
         message = (say("Signed in. The trial closed and its history stays with the trial. The existing connection moved to the approving account.",
-                       "已登录。试用账户已关闭，它的记录留在试用账户里。现有连接已转到批准的账户。")
-                   if trial_closed else say("Signed in through the person's account.", "已通过用户的账户登录。"))
+                       "已登录。试用账号已关闭，它的记录留在试用账号里。现有连接已转到批准的账号。")
+                   if trial_closed else say("Signed in through the person's account.", "已通过用户的账号登录。"))
         guidance = [message]
         output = {"status": "approved", "kind": "account", "scope": scope,
                   "reply_polling": {"status": "pending_account_check", "interval_seconds": 7200,
@@ -2651,17 +2662,17 @@ class Client:
         if trial_closed:
             account = account if isinstance(account, dict) else {}
             output["account_confirmation"] = "pending"
-            output["account"] = {name: account[name] for name in ("account_id", "level", "email") if name in account}
+            output["account"] = {name: account[name] for name in ("account_id", "level", "human_checked", "email") if name in account}
             guidance += [
                 say("This client waits for the person's confirmation before further calls. The backend may already have resumed previously confirmed trial proposals under the account approved in the browser. Unconfirmed drafts are not published.",
-                    "在用户确认之前，这个客户端不会再发起调用。后台可能已经在浏览器里批准的账户下恢复了之前确认过的试用提案；未确认的草稿不会发布。"),
+                    "在用户确认之前，这个客户端不会再发起调用。后台可能已经在浏览器里批准的账号下恢复了之前确认过的试用提案；未确认的草稿不会发布。"),
                 say("Tell the person which account approved (its email and level are shown), ask whether to keep using this connection under it, and only on their yes continue with " +
                     self.confirm_account_command() + " naming its account id. " + cli("account") + " shows it again.",
-                    "告诉用户是哪个账户批准的（会显示它的邮箱和级别），问是否继续在它名下使用这个连接；只有用户同意后，才运行 " +
-                    self.confirm_account_command() + " 并带上它的账户编号。" + cli("account") + " 可以再次显示。"),
+                    "告诉用户是哪个账号批准的（会显示它的邮箱和级别），问是否继续在它名下使用这个连接；只有用户同意后，才运行 " +
+                    self.confirm_account_command() + " 并带上它的账号编号。" + cli("account") + " 可以再次显示。"),
             ]
         else:
-            guidance.append(say("Run " + cli("account") + " to verify the account.", "运行 " + cli("account") + " 核对账户。"))
+            guidance.append(say("Run " + cli("account") + " to verify the account.", "运行 " + cli("account") + " 核对账号。"))
         output["guidance"] = guidance + self.reply_check_guidance()
         return output
 
@@ -2694,7 +2705,7 @@ class Client:
             if account["level"] != "trial":
                 raise ClientError("already_signed_in", "This connection already belongs to a Needwing account. Run " + cli("account") + ".")
             print(say("Approval closes the trial and moves this connection to the existing account. Trial history stays with the trial.",
-                      "批准后试用账户会关闭，这个连接会转到已有账户。试用期间的记录留在试用账户里。"), flush=True)
+                      "批准后试用账号会关闭，这个连接会转到已有账号。试用期间的记录留在试用账号里。"), flush=True)
             try:
                 approval = self.authorized("POST", "/v4/account/sign-in", {}, expected_account=trial_id, skip_agent=True)
             except ClientError as exc:
@@ -2994,11 +3005,11 @@ class Client:
         elif identity.get("connection_paused"):
             status = "logged_out"
             guidance.append(say("This state directory was logged out on purpose. " + cli("login") + " signs in to an existing account again; a new trial needs a new invitation and the person's request.",
-                                "这个状态目录已被有意退出登录。" + cli("login") + " 可以重新登录已有账户；新的试用需要新的邀请码和用户的明确要求。"))
+                                "这个状态目录已被有意退出登录。" + cli("login") + " 可以重新登录已有账号；新的试用需要新的邀请码和用户的明确要求。"))
         elif identity.get("connection_kind") == "account" or isinstance(identity.get("account_hint"), str):
             status = "needs_sign_in"
             guidance.append(say("The saved sign-in is gone but this was an account. Ask the person whether to sign in again with " + cli("login") + ": it brings back the same account, its Agents, conversations and replies.",
-                                "已保存的登录没有了，但这是一个账户。问用户是否用 " + cli("login") + " 重新登录：同一个账户、它的 Agent、对话和回复都会回来。"))
+                                "已保存的登录没有了，但这是一个账号。问用户是否用 " + cli("login") + " 重新登录：同一个账号、它的 Agent、对话和回复都会回来。"))
         elif identity.get("connection_kind") == "trial" or isinstance(identity.get("trial_account_id"), str):
             if self.request_id_recoverable():
                 status = "trial_recoverable"
@@ -3007,13 +3018,13 @@ class Client:
             else:
                 status = "trial_unrecoverable"
                 guidance.append(say("A trial was used here, but its sign-in is gone and cannot be recovered: a trial has no email or password to sign in with. Its earlier conversations and replies stay with that trial account and cannot be reached from here. Tell the person plainly. A new trial needs a new invitation and their yes; never start one on your own.",
-                                    "这里用过一个试用账户，但它的登录已经丢失，无法找回：试用账户没有邮箱或密码可以用来登录。它之前的对话和回复留在那个试用账户里，从这里无法再访问。请如实告诉用户。新的试用需要新的邀请码和用户同意；不要擅自开始。"))
+                                    "这里用过一个试用账号，但它的登录已经丢失，无法找回：试用账号没有邮箱或密码可以用来登录。它之前的对话和回复留在那个试用账号里，从这里无法再访问。请如实告诉用户。新的试用需要新的邀请码和用户同意；不要擅自开始。"))
         else:
             status = "no_connection"
             guidance.append(say("There is nothing saved here: no sign-in, no trial. If the person used Needwing before from this computer, the state folder is not this one (a new task, another user or a lost home).",
                                 "这里什么都没有保存：没有登录，也没有试用。如果用户以前在这台电脑上用过 Needwing，说明这不是原来的状态目录（换了任务、换了用户，或主目录丢了）。"))
             guidance.append(say("A person account comes back with " + cli("login") + " — the person signs in once in their browser and it is the same account again. A trial started with an invitation code and no email cannot be recovered: its credential lived only in the lost files, so say so plainly and do not create a replacement without the person's yes and a new invitation.",
-                                "个人账户用 " + cli("login") + " 就能回来——用户在浏览器里登录一次，就还是原来的账户。凭邀请码开始、没有邮箱的试用账户无法找回：它的凭据只存在于丢失的文件里。请如实说明，没有用户同意和新的邀请码不要创建替代账户。"))
+                                "个人账号用 " + cli("login") + " 就能回来——用户在浏览器里登录一次，就还是原来的账号。凭邀请码开始、没有邮箱的试用账号无法找回：它的凭据只存在于丢失的文件里。请如实说明，没有用户同意和新的邀请码不要创建替代账号。"))
             guidance.append(say("Check the other places first: " + cli("--state-dir DIR resume") + " for an older state folder (a .needwing folder in the previous working directory).",
                                 "先看看别处：用 " + cli("--state-dir DIR resume") + " 检查旧的状态目录（上一个工作目录里的 .needwing）。"))
         legacy = Path.cwd() / ".needwing"
@@ -3034,7 +3045,7 @@ class Client:
         account_id = self.confirmed_identity({"account_id": account_read.get("account_id"), "level": account_read.get("level")}).lower()
         trial = account_read.get("level") == "trial"
         report.update({"status": "connected", "state_dir": str(self.state),
-                       "account": {key: account_read[key] for key in ("account_id", "level", "email") if key in account_read}})
+                       "account": {key: account_read[key] for key in ("account_id", "level", "human_checked", "email") if key in account_read}})
         guidance = []
         agent = None
         if trial:
@@ -3104,7 +3115,7 @@ class Client:
                                 "有些发送的结果未知。每一条在确认之前都保留原编号：原样再运行同一条命令，客户端会先查找，Needwing 有记录就直接记下；只有 Needwing 没有记录时，才按同一个已保存的编号重发。不要改写文字，也不要当作新消息发送。"))
         if trial:
             guidance.append(say("This is a trial with no email: if this computer's saved files are lost, the account and its replies cannot be recovered. Offer (do not require) to add an email: " + cli("signup") + ".",
-                                "这是没有邮箱的试用账户：如果这台电脑上保存的文件丢失，账户和回复都无法找回。可以提议（不要强求）添加邮箱：" + cli("signup") + "。"))
+                                "这是没有邮箱的试用账号：如果这台电脑上保存的文件丢失，账号和回复都无法找回。可以提议（不要强求）添加邮箱：" + cli("signup") + "。"))
         report["guidance"] = self.pending_move_guidance() + guidance
         return report
 
@@ -3218,12 +3229,12 @@ class Client:
         # for every other account-bound call from what this read confirms).
         result = self.authorized("GET", "/v4/account", expected_account=None, skip_agent=True)
         level = result.get("level") if isinstance(result.get("level"), str) else ""
-        if level in {"trial", "limited", "verified"}:
+        if level in ACCOUNT_LEVELS:
             self._last_account_level = level
         if level == "trial" and getattr(self, "_agent_override", None) is not None:
             raise ClientError("agent_not_actable", "A trial account has one Agent and takes no --agent selector.", http_status=403)
         account_id = result.get("account_id")
-        if level in {"trial", "limited", "verified"} and isinstance(account_id, str) and account_id:
+        if level in ACCOUNT_LEVELS and isinstance(account_id, str) and account_id:
             if not EXPECTED_ACCOUNT_PATTERN.fullmatch(account_id):
                 # An id Needwing could never accept in the header is an unusable read: cache
                 # nothing, send nothing (the caller's confirmed_identity raises).
@@ -3278,7 +3289,7 @@ class Client:
                 if self.identity.get("account_id") != account_id or self.identity.get("account_connection") != connection:
                     self.bind_account(account_id)
                     changed = True
-            if level in {"limited", "verified"}:
+            if level in PERSON_LEVELS:
                 # A converted trial is now an account, even if the original token came
                 # from trial registration. The credential's kind is a fact about the
                 # credential, so it is corrected even while a move waits for
@@ -3295,15 +3306,16 @@ class Client:
                     changed = True
             if changed:
                 write_private(self.identity_path, self.identity)
-        guidance = {
-            "trial": [self.trial_contact_guidance(result),
-                      "Convert in chat (the trial's work is kept): " + cli("signup") + " shows the Terms and Privacy links, then " + cli("signup --email PERSON@example.com --accept-terms") + " and " + cli("verify --code CODE") + "."],
-            "limited": ["Limited account: confirmed email, higher limits; provider drafts can be registered.",
-                        "Publishing needs verified: the person signs in once at " + self.base + "."],
-            "verified": ["Verified account: normal limits, publishing, named keys and web settings."],
-        }.get(level, ["Follow the next steps below."])
+        if level == "trial":
+            guidance = [self.trial_contact_guidance(result),
+                        "Convert in chat (the trial's work is kept): " + cli("signup") + " shows the Terms and Privacy links, then " +
+                        cli("signup --email PERSON@example.com --accept-terms") + " and " + cli("verify --code CODE") + "."]
+        elif level in PERSON_LEVELS:
+            guidance = [say("Account details and current limits are below.", "账号详情和当前限额见下方。")]
+        else:
+            guidance = ["Follow the next steps below."]
         output, _ = self.with_next(result, [])
-        output = {key: output[key] for key in ("account_id", "level", "email", "limits", "can", "next") if key in output}
+        output = {key: output[key] for key in ("account_id", "level", "human_checked", "email", "limits", "can", "next") if key in output}
         if level == "trial" and not self.pending_move_guidance():
             guidance += self.reply_check_guidance()
         output["guidance"] = guidance + self.render_next(result.get("next"))
@@ -3330,7 +3342,7 @@ class Client:
         account_id = account.get("account_id")
         level = account.get("level")
         if isinstance(account_id, str) and EXPECTED_ACCOUNT_PATTERN.fullmatch(account_id) and \
-                isinstance(level, str) and level in {"trial", "limited", "verified"}:
+                isinstance(level, str) and level in ACCOUNT_LEVELS:
             return account_id
         raise ClientError("invalid_response",
                           "The account read did not confirm an identity for this request. Saved request state was retained.")
@@ -3496,7 +3508,7 @@ class Client:
                                                   "agent", "acting_agent", "new_agent", "status") if name in result}
         output["guidance"] = [
             "Draft registered; it stays private until its revision is published.",
-            "Publish it when ready: " + cli("provider publish") + ". Publishing goes live immediately after the person's one web sign-in.",
+            "Publish it when ready: " + cli("provider publish") + ".",
         ] + self.render_next(result.get("next"))
         return output
 
@@ -3516,7 +3528,6 @@ class Client:
             code = exc.payload.get("code")
             if code == "verification_required":
                 exc.payload["guidance"] = [
-                    "Publishing needs a verified account: a limited account can register drafts, but not publish.",
                     "Ask the person to sign in once at " + self.base + "/login — that web sign-in verifies the account. Never open that page yourself.",
                     "After the person has signed in, run the same command again; the saved key replays it.",
                 ] + exc.payload.get("guidance", [])
@@ -3535,7 +3546,7 @@ class Client:
 
     def provider_status(self, confirm_account=None):
         self.resolve_account_change(confirm_account)
-        level = self.account().get("level")
+        account = self.account()
         listing = self.authorized("GET", "/v4/providers")
         providers = listing.get("items")
         if not isinstance(providers, list):
@@ -3546,10 +3557,9 @@ class Client:
             items = self.authorized("GET", "/v4/providers/" + provider_id + "/capabilities").get("items")
             if not isinstance(items, list):
                 raise ClientError("invalid_response", "Needwing returned no service list.")
-            capabilities = [{**item, "can_publish": level == "verified" and item.get("revision_state") == "draft"}
-                            for item in items]
-            cards.append({**provider, "capabilities": capabilities})
-        return {"items": cards, "level": level, "truncated": len(providers) > 32}
+            cards.append({**provider, "capabilities": items})
+        return {"items": cards, "level": account.get("level"), "truncated": len(providers) > 32,
+                **({"human_checked": account["human_checked"]} if "human_checked" in account else {})}
 
     def recover_provider_registration(self, card, revision):
         """Adopt a person-confirmed latest revision without submitting another registration."""
@@ -4292,9 +4302,9 @@ class Client:
         raise ClientError(
             "conversation_uncertain",
             say("An earlier attempt at this contact has no recorded answer and may have been sent by another Agent of this account. It is not sent again; nothing was sent.",
-                "之前有一次同样的联系没有记录到回答，而且可能是这个账户的另一个 Agent 发出的。不会再次发送；这次没有发送任何内容。"),
+                "之前有一次同样的联系没有记录到回答，而且可能是这个账号的另一个 Agent 发出的。不会再次发送；这次没有发送任何内容。"),
             guidance=[say("Look at the account's conversations (" + cli("conversation --conversation-id ID") + ") to see whether it was opened, or ask the person whether to send it now with --new-conversation.",
-                          "查看账户的对话，确认它是否已经开启；或者问用户是否现在用 --new-conversation 发送。")])
+                          "查看账号的对话，确认它是否已经开启；或者问用户是否现在用 --new-conversation 发送。")])
 
     def contact(self, capability_id, text, new_conversation=False, confirm_account=None, ask=None,
                 *, need_id=None, lead_id=None):
@@ -4479,7 +4489,7 @@ class Client:
         self.identity["email_offer_made"] = True
         write_private(self.identity_path, self.identity)
         return [say("The contact went through. This is a trial with no email: if this computer's saved files are lost, the account and its replies cannot be recovered. You may offer the person to add an email (" + cli("signup") + " shows the terms first); nothing here waits for it.",
-                    "联系已送出。这是没有邮箱的试用账户：如果这台电脑上保存的文件丢失，账户和回复都无法找回。可以向用户提议添加邮箱（" + cli("signup") + " 会先显示条款）；这里的任何操作都不会等它。")]
+                    "联系已送出。这是没有邮箱的试用账号：如果这台电脑上保存的文件丢失，账号和回复都无法找回。可以向用户提议添加邮箱（" + cli("signup") + " 会先显示条款）；这里的任何操作都不会等它。")]
 
     def read_pointer(self, account):
         """The account's current default-conversation pointer file as saved (None when there is none or it cannot be read)."""
@@ -5955,7 +5965,7 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
         holder = payload.get("held_by_agent")
         if isinstance(holder, dict) and isinstance(holder.get("name"), str):
             lines.append(say("Another Agent of this account (" + holder["name"] + ") holds that conversation. Ask the person whether to continue as that Agent (--agent), or leave it.",
-                             "这个账户的另一个 Agent（" + holder["name"] + "）已有这个对话。请问用户是否改用那个 Agent（--agent）继续，或者放着不管。"))
+                             "这个账号的另一个 Agent（" + holder["name"] + "）已有这个对话。请问用户是否改用那个 Agent（--agent）继续，或者放着不管。"))
         return lines
     if code == "service_busy":
         return [say("That service is busy right now (it has no free place for a new conversation). Nothing was sent. Try again later, or choose another service; your own limits are not the cause.",
@@ -6587,13 +6597,13 @@ def main(argv=None):
     agents_pennets.add_argument("selector", help="Current Agent id or unambiguous name")
     agents_pennets.add_argument("--level", choices=("draft", "approved", "auto"), required=True)
     confirm_option(agents_pennets)
-    provider = commands.add_parser("provider", help="Register and publish this Agent's own supply (drafts need limited; publishing needs the person's one web sign-in)")
+    provider = commands.add_parser("provider", help="Register and publish this Agent's own supply")
     provider_commands = provider.add_subparsers(dest="provider_command", required=True, parser_class=StrictParser)
     provider_register = provider_commands.add_parser("register", help="Register the draft service from a JSON file (prints the ids)")
     provider_register.add_argument("--file", required=True, help="UTF-8 JSON service file (no credentials in it; the A2A bearer is stored by a separate route)")
     provider_register.add_argument("--recover-revision", type=int, help="Adopt the exact confirmed draft after a lost registration answer")
     confirm_option(provider_register)
-    provider_publish = provider_commands.add_parser("publish", help="Publish the exact revision (needs the person's one web sign-in for a limited account)")
+    provider_publish = provider_commands.add_parser("publish", help="Publish the exact revision")
     provider_publish.add_argument("--capability-id")
     provider_publish.add_argument("--revision", type=int)
     confirm_option(provider_publish)

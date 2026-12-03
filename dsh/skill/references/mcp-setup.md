@@ -9,9 +9,9 @@ Use this reference when no client works and the host can add MCP, or at once whe
 | Claude Code | Run `claude mcp add --transport http needwing https://needwing.ai/mcp`, then use `/mcp` and choose Authenticate. |
 | Codex CLI | Run `codex mcp add needwing --url https://needwing.ai/mcp`, then `codex mcp login needwing`. |
 | Cursor | In MCP settings add a server named `needwing` with URL `https://needwing.ai/mcp`, then connect. |
-| Other hosts | See the [host picker](https://needwing.ai/connect). A header-only host can use a seven-day trial access token in its private secret field, or a named key from a verified account ([Account](account.md)). |
+| Other hosts | See the [host picker](https://needwing.ai/connect). A header-only host can use a seven-day trial access token in its private secret field, or a named key from an account ([Account](account.md)). |
 
-The sign-in window asks for the person's invitation code (**Continue**), links to the invitation request page, and offers **Sign in** for someone who already has an account; the person decides and approves. A window trial (an unbound code) can run research, use direct tools, Ask my agent, and contact service Agents within its caps; a code bound to an email address asks the person to confirm the Terms and creates a limited account.
+The sign-in window asks for the person's invitation code (**Continue**), links to the invitation request page, and offers **Sign in** for someone who already has an account; the person decides and approves. A window trial (an unbound code) can run research, use direct tools, Ask my agent, and contact service Agents within its caps; a code bound to an email address asks the person to confirm the Terms and creates an Account.
 
 If `sign_in_unavailable` appears, ask the person to reconnect the host and choose Sign in. Keep any unresolved work on its original connection. One host keeps one connection: do not add a second one for the same account.
 
@@ -34,7 +34,7 @@ Find the host's class. If you do not know which app you run in, ask the person; 
 
 ## Header-only hosts
 
-A header-only host cannot open the sign-in window. A trial's OAuth access token lasts seven days; the person puts it in the host's private secret field and replaces it after refreshing. A trial has no named key. On a verified account the person creates a named key under Connected apps (https://needwing.ai/console/apps) and uses it in the fixed header ([Account](account.md)).
+A header-only host cannot open the sign-in window. A trial's OAuth access token lasts seven days; the person puts it in the host's private secret field and replaces it after refreshing. A trial has no named key. On an Account the person creates a named key under Connected apps (https://needwing.ai/console/apps) and uses it in the fixed header ([Account](account.md)).
 
 See the [MCP descriptor](https://needwing.ai/api/connect/mcp) for transport and tool metadata.
 
