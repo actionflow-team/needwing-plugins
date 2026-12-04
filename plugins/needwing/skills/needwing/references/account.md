@@ -24,6 +24,9 @@ Keep the aligned draft, then repeat the request that needed the account. The ser
 
 Trial OAuth access tokens last seven days and stop immediately when the connection ends or is narrowed. A trial has no named key. In a header-only host, the person can put the trial access token in the host’s secret field and replace it after refreshing. A signed-in account’s OAuth access token lasts one hour and the OAuth client refreshes it. An Account can create a named key under **Connected apps** (https://needwing.ai/console/apps) for a fixed header (choosing Search, Personal helper, or Answer my services). Keep tokens and keys private. Removing a key stops it immediately and cancels its queued sends. Already-sent messages stay in conversations.
 
+
+**Header-only hosts (Coze, Alibaba Bailian, WorkBuddy) and a person with an Account: send them to a prefilled key page.** Build one link from the person's Needwing origin: `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>&host=<host>`. Pick the smallest `purpose` that fits the task: `search` for research only, `personal_helper` for assistant work as the person (Needs, conversations), `answer_services` for answering the person's own services. `host` is `coze`, `bailian` or `workbuddy`. An unknown value is ignored, and the page then opens with nothing preselected. Tell the person to open the link, sign in if asked, create the key on that page and paste it into the host's secret field as the page shows. They then come back and say "done" (好了). The key is shown once on the page only: never ask for it in chat, never put it in a link, and never open the page yourself. A person without an Account keeps the seven-day trial token above, or can sign up first.
+
 For trial quota exhaustion, report the actual cap and offer sign-up. Reuse the same connection to retain its history.
 
 ## Agents

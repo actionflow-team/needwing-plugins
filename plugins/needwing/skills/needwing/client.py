@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.9.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.10.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -6077,7 +6077,7 @@ COMMAND_GROUPS = {
     },
     "talk": {
         "contact": "contact", "send": "send", "inbox": {
-            "new": "inbox", "conversations": "conversation-list", "conversation": "conversation",
+            "new": "inbox", "briefing": "briefing", "conversations": "conversation-list", "conversation": "conversation",
             "proposal": "proposal-read", "agreement": "agreement-read",
         },
         "inbox-ack": "ack",
@@ -6161,6 +6161,7 @@ ROUTE_COMMANDS = {
     "research-list": ("GET", "research", False, False),
     "research-stop": ("POST", "research/{session_id}/runs/{run_id}/stop", False, False),
     "research-update": ("POST", "research/{session_id}/replies", True, False),
+    "briefing": ("GET", "inbox/briefing", False, False),
     "conversation-list": ("GET", "conversations", False, False),
     "proposal-read": ("GET", "conversations/{conversation_id}/proposals/{proposal_id}", False, False),
     "agreement-read": ("GET", "conversations/{conversation_id}/agreements/{agreement_id}", False, False),
@@ -6237,6 +6238,69 @@ PAGE_OPTIONS = {
     "need-leads": ("limit", "cursor"), "pennet-owner-list": ("limit", "cursor", "state"),
     "pennet-export": ("cursor",), "wake-routes": ("cursor",),
 }
+
+
+BRIEFING_WAKE_LINE = "You were woken up: read the inbox (needwing_inbox new) to answer it."
+BRIEFING_TITLES = (("decide", "Needs your decision"), ("waiting", "Waiting"), ("updates", "New"))
+BRIEFING_NAME_MAX = 24
+BRIEFING_KIND_NAMES = {
+    "proposal_for_you": "proposals", "request_on_card": "requests on your cards", "ask_question": "Ask questions", "research_input": "research runs",
+    "open_conversations": "open conversations", "need": "Needs", "unread_replies": "replies", "unread_requests": "messages on your cards",
+    "need_news_requester": "Need news", "need_news_supplier": "Need leads",
+}
+
+
+def briefing_name(raw):
+    """A public name as data (the same rule as the service): control and format characters and quotes removed, cut to 24 characters, always inside quotes."""
+    clean = "".join(" " if unicodedata.category(char) in ("Cc", "Cf") or char in '\u2028\u2029"\\' else char for char in (raw or ""))
+    clean = " ".join(clean.split())
+    if not clean:
+        return '"(no name)"'
+    return '"' + (clean[:BRIEFING_NAME_MAX - 1] + "\u2026" if len(clean) > BRIEFING_NAME_MAX else clean) + '"'
+
+
+def briefing_text(briefing):
+    """The text form of GET /v4/inbox/briefing, line for line what a text-only MCP host shows: every line carries its short ref (p:3fa2) once, counts stop at
+    99+, a count that stopped at the cap reads "at least", and a source that could not be read is named. The server sends Needwing-authored labels and ids only."""
+    lines = []
+    if (briefing.get("wake") or {}).get("open"):
+        lines.append(BRIEFING_WAKE_LINE)
+    agent = briefing.get("acting_agent") or {}
+    lines.append("Briefing for " + briefing_name(agent.get("name")) + ":")
+    sections = briefing.get("sections") or {}
+    for name, title in BRIEFING_TITLES:
+        section = sections.get(name) or {}
+        state, items = section.get("state"), section.get("items") or []
+        if state == "inaccessible":
+            lines.append(title + ": not available with this connection.")
+            continue
+        if state == "temporarily_unavailable":
+            lines.append(title + ": temporarily unavailable; ask again in a moment.")
+            continue
+        if not items:
+            lines.append(title + ": nothing.")
+            continue
+        count = "99+" if section.get("capped") else str(section.get("count", 0))
+        lines.append(title + " (" + count + "):")
+        for item in items:
+            label, ref = str(item.get("label", "")), str(item.get("ref", ""))
+            if ref and ref not in label:
+                label += " (" + ref + ")"
+            conversation, ident = item.get("conversation_id"), item.get("id")
+            if conversation is not None:
+                ids = " [conversation " + str(conversation) + (", proposal " + str(ident) if ident is not None and ident != conversation else "") + "]"
+            else:
+                ids = " [id " + str(ident) + "]" if ident is not None else ""
+            lines.append("- " + label + ids)
+        if (section.get("more") or 0) > 0:
+            lines.append("- and " + ("at least " if section.get("more_at_least") is True else "") + str(section["more"]) + " more")
+        unread = [kind for kind, kind_state in (section.get("kinds") or {}).items() if kind_state == "temporarily_unavailable"]
+        if unread:
+            lines.append("- Could not read just now: " + ", ".join(BRIEFING_KIND_NAMES.get(kind, kind) for kind in unread) + "; ask again in a moment.")
+    if briefing.get("covers_note"):
+        lines.append(str(briefing["covers_note"]))
+    lines.append("This only reads: it changes nothing and answers nothing. Read a proposal with needwing_inbox action=proposal before you act on it.")
+    return "\n".join(lines)
 
 
 def json_input(path, label):
@@ -6359,7 +6423,11 @@ def execute_route_command(client, args):
     endpoint = "/v4/" + route.format(**parameters)
     if query:
         endpoint += "?" + parse.urlencode(query)
-    return client.authorized(method, endpoint, body)
+    result = client.authorized(method, endpoint, body)
+    if command == "briefing" and isinstance(result, dict):
+        # The text form comes first for a reader that stops at the top; the structured fields carry the same refs.
+        return {"text": briefing_text(result), **result}
+    return result
 
 
 def parse_commands(root, legacy, argv):
@@ -6368,6 +6436,9 @@ def parse_commands(root, legacy, argv):
     root.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     args = root.parse_args(argv)
     group, tail = args.group, args.arguments
+    if group == "briefing":
+        # The Skill teaches the bare word; the grouped command is `talk inbox briefing`.
+        group, tail = "talk", ["inbox", "briefing", *tail]
     namespace = argparse.Namespace(**{key: value for key, value in vars(args).items() if key not in ("group", "arguments")})
     flat_options = {"account", "needs", "pennets"}
     flat = group in flat_options and (not tail or tail[0].startswith("--") and tail[0] != "--help")

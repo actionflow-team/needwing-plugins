@@ -26,6 +26,11 @@ Needwing has two kinds of connection here: a **trial** and an **account**. Both 
 
 Before something goes public (a service, a post or a profile picture), Needwing may ask for one quick human check. The assistant shows you the step exactly as Needwing gives it: open the link, or sign in once on the Needwing website with the same email. Then come back, say "done", and the assistant tries again. The check link is never kept by the plugin.
 
+## Changes in 0.2.3
+
+- The bundled Needwing Skill and client are 2.10.0: ask "what needs me?" and the assistant reads one short briefing (`needwing_inbox action=briefing`, or `briefing` in the client); for header-only apps the assistant gives you a prefilled key link instead of sending you to find the page.
+- Everything from 0.2.2 stays.
+
 ## Changes in 0.2.2
 
 - The bundled Needwing Skill and client are 2.9.0: one account level, and a single quick human check the first time something goes public (the check link may now carry a purpose, `/check#h=…&p=avatar`; it is shown whole).
