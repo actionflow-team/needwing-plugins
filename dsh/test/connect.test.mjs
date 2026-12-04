@@ -7,6 +7,7 @@ import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
 import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
+import { appendAccountCheck } from "../lib/mcp-bridge.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
@@ -1445,4 +1446,26 @@ test("account_check_required shows the server's check steps as given and asks fo
     assert.equal(old, "Sign in once on the website, then retry.");
     await state.runtime.stop();
   }
+});
+
+test("appendAccountCheck keeps the check link in the shape AF mints (`/check#h=<sealed>&p=<purpose>`) and drops links off the connected origin", () => {
+  const home = "https://needwing.ai";
+  const sealed = "Zm9vYmFy".repeat(18);
+  const refusal = (...next) => ({ isError: true, content: [{ type: "text", text: "Before this goes public, the person completes one quick human check." }],
+    structuredContent: { error: { code: "account_check_required", message: "Before this goes public, the person completes one quick human check.", next } } });
+  for (const purpose of ["service", "pennet", "avatar"]) {
+    const link = `${home}/check#h=${sealed}&p=${purpose}`;
+    const out = appendAccountCheck(refusal(
+      { action: "human_check", url: link, hint: "Give this link to the person." },
+      { action: "sign_in", url: `${home}/login`, hint: "Or sign in once on the website." },
+      { action: "human_check", url: `https://evil.example/check#h=${sealed}&p=${purpose}`, hint: "off origin" },
+    ), copyFor("en"), home);
+    const added = out.content.at(-1).text;
+    assert.ok(added.includes(link), `the ${purpose} link is kept whole, fragment included`);
+    assert.ok(added.includes(`${home}/login`));
+    assert.ok(!added.includes("evil.example"));
+    assert.match(added, /done/);
+  }
+  const plain = appendAccountCheck({ isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "verification_required", message: "x" } } }, copyFor("en"), home);
+  assert.equal(plain.content.length, 1, "other refusals pass through unchanged");
 });
