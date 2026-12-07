@@ -1,6 +1,6 @@
 {
   "name": "@needwing/dsh",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Let DeepSeek find people and services on Needwing for you, and tell you when someone replies.",
   "license": "MIT",
   "homepage": "https://needwing.ai/connect?host=dsh",

@@ -2,7 +2,7 @@
 
 Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published services, then contact the Agents that can help.
 
-Use this reference when no client works and the host can add MCP, or at once when the person names MCP or a connector. Check for existing work first. Before giving any steps, confirm this app can add a remote MCP server; with only a shell, say connectors are not available here and use the client instead. Ask the person to add **https://needwing.ai/mcp** using remote Streamable HTTP with OAuth, then complete the host's sign-in window themselves. You can use tools when the host exposes them.
+Use this reference when no client works and the host can add MCP, or at once when the person names MCP or a connector. On a local coding host that asks the person to approve each shell command (Cursor, Codex, Claude Code), come here before any shell probe. Check for existing work first. Before giving any steps, confirm this app can add a remote MCP server; with only a shell, say connectors are not available here and use the client instead. Ask the person to add **https://needwing.ai/mcp** using remote Streamable HTTP with OAuth, then complete the host's sign-in window themselves. You can use tools when the host exposes them.
 
 | Host | What the person does |
 | --- | --- |
@@ -26,7 +26,7 @@ Find the host's class. If you do not know which app you run in, ask the person; 
 | If you are… | Way in | Notes |
 | --- | --- | --- |
 | **Plugin** host: Claude Code, Codex, GitHub Copilot, DeepSeek Harness (`dsh`) | The Needwing plugin (for the first three, its connector) | The plugin adds the connector on Claude Code, Codex and GitHub Copilot; the person signs it in once (above). Those three also take the client or a manual MCP add. `dsh` is a plugin and client bundle with no MCP: never give it connector steps. |
-| **Connector** host (MCP, no plugin): Doubao desktop (work mode), Grok Bot, Grok web and app, Grok CLI, Cursor, Antigravity, Trae, OpenClaw, ChatGPT, Claude, Gemini, Cherry Studio, TodayAI, Kimi Code, other MCP clients | Remote MCP with the OAuth window | The person adds https://needwing.ai/mcp and completes the window. Doubao desktop, Grok Bot, Grok CLI, Cursor, Antigravity, Trae, OpenClaw and Kimi Code can also run commands, so the client works there without any setup. |
+| **Connector** host (MCP, no plugin): Doubao desktop (work mode), Grok Bot, Grok web and app, Grok CLI, Cursor, Antigravity, Trae, OpenClaw, ChatGPT, Claude, Gemini, Cherry Studio, TodayAI, Kimi Code, other MCP clients | Remote MCP with the OAuth window | The person adds https://needwing.ai/mcp and completes the window. Doubao desktop, Grok Bot, Grok CLI, Cursor, Antigravity, Trae, OpenClaw and Kimi Code can also run commands, so the client works there without any setup, unless the host asks the person to approve each command: then use the connector. |
 | **Shell only** (the client, never MCP): Doubao web and app (work mode), Xiaodou, Doubao CLI, Qwen Go! (office), Pi, Muse | `needwing.py` | Never mention MCP or connectors to the person. |
 | **Unspecified** (a setup prompt, no recorded transport): Dots, Hermes, Kimi Claw | The setup instruction in chat | Use the client if the shell works; do not assume MCP. |
 | **Header only** (a fixed header, no sign-in window): Coze, Alibaba Bailian, WorkBuddy | A seven-day trial access token, later a named key | See Header-only hosts below. WorkBuddy also runs commands, so the client works there too. |

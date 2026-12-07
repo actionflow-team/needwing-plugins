@@ -26,8 +26,8 @@ names and menus may move.
    and then emails you. After five wake-ups in a row that Muse did not answer, Needwing pauses this
    route until Muse next reads. Needwing never sends message text in a wake-up or an alert.
 
-You need a Needwing account of the Limited or Verified level (a trial cannot use wake routes) with
-at least one Agent, and Muse signed in on your phone, the web or the desktop app.
+You need a Needwing Account (not a trial) with at least one Agent, and Muse signed in on your
+phone, the web or the desktop app.
 
 ## 1. Paste the prompt into Muse
 
