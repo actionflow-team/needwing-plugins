@@ -42,6 +42,7 @@ import { join } from "node:path";
 import { wakePrompt } from "../adapter.js";
 import type { DetectResult, HostAdapter, ThreadRef, WakeOutcome, WakeRequest } from "../adapter.js";
 import { ConnectionClosedError, RpcError, RpcPeer, RpcTimeoutError } from "../acp/rpc.js";
+import { hostEnv } from "../host-env.js";
 import type { RpcChild } from "../acp/rpc.js";
 
 /** The arguments `agy` is always started with. Fixed here so no caller can loosen the policy. */
@@ -57,6 +58,14 @@ const BACKGROUND_HINT = /running as a background task/i;
 const CONTENT_UPDATES: ReadonlySet<string> = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
 const TOOL_KINDS: ReadonlySet<string> = new Set(["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]);
+
+/**
+ * The ACP tool kinds a verified Needwing MCP call may carry (`undefined` = the host sent none). Hosts label an MCP call by what the
+ * tool does, not by a fixed kind, so a read-only Needwing tool arrives as `read`, `search` or `fetch`. `execute`, `edit`, `delete`,
+ * `move` and `switch_mode` are refused even when `_meta.mcp` names Needwing: those describe the host running a command or changing
+ * files or its own mode, which a Needwing tool call never is (a forged `_meta` on such a call must not get an allow). `think` is not a call.
+ */
+const NEEDWING_CALL_KINDS: ReadonlySet<string | undefined> = new Set([undefined, "other", "read", "fetch", "search"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -79,7 +88,10 @@ export class AntigravityError extends Error {
 }
 
 export interface Timing {
-  /** Budget for one wake to reach `started`/`failed` (connect, open session, first sign of work). Under the 10 s contract. */
+  /**
+   * Budget for one wake to reach `started`/`failed` (connect, open session, first sign of work). A slow first token is normal for an
+   * agent, so this sits well above the interface's ~10 s hint but inside the arbiter's 30 s ring deadline (the Agent still has to read).
+   */
   readonly startMs: number;
   /** Budget for `initialize`. */
   readonly initMs: number;
@@ -106,7 +118,7 @@ export interface Timing {
 }
 
 export const DEFAULT_TIMING: Timing = Object.freeze({
-  startMs: 9_000,
+  startMs: 20_000,
   initMs: 6_000,
   chooseMs: 20_000,
   settleMs: 3_000,
@@ -194,7 +206,7 @@ export function decidePermission(params: unknown, policy: PermissionPolicy, sess
   const needwing =
     sessionOwned &&
     meta.is_mcp_tool_call === true &&
-    (call.kind === undefined || call.kind === "other") &&
+    (call.kind === undefined || (typeof call.kind === "string" && NEEDWING_CALL_KINDS.has(call.kind))) &&
     typeof mcp.server === "string" &&
     policy.servers.includes(mcp.server) &&
     typeof mcp.tool === "string" &&
@@ -294,13 +306,7 @@ function toAntigravityError(error: unknown): AntigravityError {
   return new AntigravityError(outcome.kind === "failed" ? outcome.reason : "protocol_error");
 }
 
-/**
- * The environment `agy` gets: ours, minus anything of the receiver's own (`NEEDWING_*`). The host's agent can run `env` inside
- * its sandbox and read the output, so a Needwing key in the environment would be visible to a prompt-injected turn.
- */
-export function hostEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith("NEEDWING_")));
-}
+export { hostEnv };
 
 const defaultSpawn: SpawnFn = (command, args, options) =>
   nodeSpawn(command, [...args], { cwd: options.cwd, env: hostEnv(process.env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -568,6 +574,9 @@ export class AntigravityAdapter implements HostAdapter {
       const sessionId = isObject(params) && typeof params.sessionId === "string" ? params.sessionId : "";
       const decision = decidePermission(params, this.policy, this.threads.has(sessionId));
       this.emit({ type: "permission", decision: decision.allow ? "allow" : "reject", kind: decision.kind });
+      // The host is working (it got as far as wanting a tool), whatever we answer: that is the first sign of life a slow start needs.
+      const thread = this.threads.get(sessionId);
+      if (thread && !thread.replaying) this.markActivity(thread);
       return decision.result;
     }
     // The client advertises no fs or terminal capability, so these must not be sent; refuse rather than guess.
@@ -798,6 +807,14 @@ export class AntigravityAdapter implements HostAdapter {
       return;
     }
     if (!CONTENT_UPDATES.has(kind)) return;
+    this.markActivity(thread, kind === "tool_call" || kind === "tool_call_update" ? update : undefined);
+  }
+
+  /**
+   * The host did something that proves it is working on the thread: output, a tool call, or a request for permission to run one.
+   * Feeds the start signal (`sawContent`), the settle guard (`lastActivityAt`) and the open-tool bookkeeping.
+   */
+  private markActivity(thread: ThreadState, toolUpdate?: Record<string, unknown>): void {
     let turn = thread.turn;
     if (!turn || turn.done) {
       if (thread.busy) return; // a wake is still being set up; this is not its output
@@ -808,7 +825,7 @@ export class AntigravityAdapter implements HostAdapter {
     }
     turn.sawContent = true;
     turn.lastActivityAt = Date.now();
-    if (kind === "tool_call" || kind === "tool_call_update") this.trackTool(turn, update);
+    if (toolUpdate) this.trackTool(turn, toolUpdate);
     turn.start?.({ kind: "started" });
     if (turn.responded) this.scheduleSettle(thread, turn);
   }
@@ -865,6 +882,9 @@ export class AntigravityAdapter implements HostAdapter {
 
   private enqueue(thread: ThreadState, entry: Queued, front: boolean): WakeOutcome {
     if (this.closed) return failed("host_unavailable");
+    // Nobody waits for an aborted or expired wake. Checked before anything is armed: `abort` never fires again on a signal that
+    // is already aborted, so an entry queued behind one would sit there until its timer.
+    if (entry.signal.aborted || Date.now() >= entry.expiresAt) return failed("timeout");
     if (thread.queue.length >= this.timing.queueMax) return failed("policy_refused");
     this.arm(thread, entry);
     if (front) thread.queue.unshift(entry);

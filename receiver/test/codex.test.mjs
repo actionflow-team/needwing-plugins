@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { realpath, stat } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 import { wakePrompt } from "../lib/adapter.js";
-import { CODEX_UNATTENDED_POLICY, CodexAdapter, CodexAdapterError, codexLaunchArgs, compareVersions, declineServerRequest, MIN_CODEX_VERSION } from "../lib/adapters/codex.js";
-import { fakeAdapter, fakeCodexBinary, request, until, FAKE_SERVER } from "./support/fixture.mjs";
+import { RpcConnection } from "../lib/adapters/codex-rpc.js";
+import { CODEX_UNATTENDED_FEATURES, CODEX_UNATTENDED_POLICY, CodexAdapter, CodexAdapterError, codexLaunchArgs, compareVersions, declineServerRequest, MIN_CODEX_VERSION } from "../lib/adapters/codex.js";
+import { fakeAdapter, fakeCodexBinary, request, scratch, until, FAKE_SERVER } from "./support/fixture.mjs";
 
 const PINNED = { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } };
 
@@ -161,7 +164,7 @@ test("a child that dies at startup is host_unavailable, then recovers once it ca
 });
 
 test("a binary that cannot be started is host_unavailable", async (t) => {
-  const adapter = new CodexAdapter({ launch: { command: "/nonexistent/needwing-codex", args: [] } });
+  const adapter = new CodexAdapter({ launch: { command: "/nonexistent/needwing-codex", args: [] }, workspaceDir: join(await scratch(t), "ws") });
   t.after(() => adapter.close());
   assert.deepEqual(await adapter.wake(request({ id: "thr_1", title: "Needwing" }, "w-1")), { kind: "failed", reason: "host_unavailable" });
 });
@@ -194,19 +197,26 @@ test("declineServerRequest covers the approval requests and rejects unknown meth
   assert.throws(() => declineServerRequest("item/tool/call"), { code: -32601 });
 });
 
-test("launch arguments pin approval, sandbox and the Needwing MCP approval", () => {
-  assert.deepEqual(codexLaunchArgs(), [
+test("launch arguments pin approval, sandbox, the shell switch and the Needwing MCP approval", () => {
+  const pins = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="read-only"', "-c", "features.shell_tool=false", "-c", "features.view_image=false", "-c", "features.multi_agent=false"];
+  assert.deepEqual(codexLaunchArgs(), ["app-server", ...pins, "-c", 'mcp_servers.needwing.default_tools_approval_mode="approve"']);
+  // A narrow list also pins the server default to `prompt`, so a wider default in the user's config cannot approve the other tools.
+  assert.deepEqual(codexLaunchArgs({ mcpServerName: "nw", approveTools: ["needwing_inbox", "needwing_send"] }), [
     "app-server",
-    "-c", 'approval_policy="never"',
-    "-c", 'sandbox_mode="read-only"',
-    "-c", 'mcp_servers.needwing.default_tools_approval_mode="approve"',
-  ]);
-  assert.deepEqual(codexLaunchArgs({ mcpServerName: "nw", approveTools: ["needwing_inbox", "needwing_send"] }).slice(5), [
+    ...pins,
+    "-c", 'mcp_servers.nw.default_tools_approval_mode="prompt"',
     "-c", 'mcp_servers.nw.tools.needwing_inbox.approval_mode="approve"',
     "-c", 'mcp_servers.nw.tools.needwing_send.approval_mode="approve"',
   ]);
+  assert.deepEqual(codexLaunchArgs({ approveTools: [] }).slice(-2), ["-c", 'mcp_servers.needwing.default_tools_approval_mode="prompt"']);
   assert.throws(() => codexLaunchArgs({ mcpServerName: 'x"\n[evil]' }), TypeError);
   assert.throws(() => codexLaunchArgs({ approveTools: ["a.b"] }), TypeError);
+});
+
+test("the shell switch is part of the frozen policy", () => {
+  assert.equal(CODEX_UNATTENDED_FEATURES.shell_tool, false);
+  assert.equal(CODEX_UNATTENDED_FEATURES.view_image, false);
+  assert.ok(Object.isFrozen(CODEX_UNATTENDED_FEATURES));
 });
 
 test("the pinned policy is the most restrictive one that still reaches MCP tools", () => {
@@ -225,11 +235,12 @@ test("detect: not installed, too old, signed out, available", async (t) => {
 
   const current = await fakeCodexBinary(t, MIN_CODEX_VERSION);
   const launch = { command: process.execPath, args: [FAKE_SERVER] };
-  const signedOut = new CodexAdapter({ command: current, launch, env: { ...process.env, FAKE_SCENARIO: "signed-out" }, startupTimeoutMs: 3000 });
+  const workspaceDir = join(await scratch(t), "ws");
+  const signedOut = new CodexAdapter({ command: current, launch, workspaceDir, env: { ...process.env, FAKE_SCENARIO: "signed-out" }, startupTimeoutMs: 3000 });
   t.after(() => signedOut.close());
   assert.deepEqual(await signedOut.detect(), { available: false, reason: "not_signed_in" });
 
-  const ready = new CodexAdapter({ command: current, launch, env: { ...process.env, FAKE_SCENARIO: "normal" }, startupTimeoutMs: 3000 });
+  const ready = new CodexAdapter({ command: current, launch, workspaceDir, env: { ...process.env, FAKE_SCENARIO: "normal" }, startupTimeoutMs: 3000 });
   t.after(() => ready.close());
   assert.deepEqual(await ready.detect(), { available: true, version: MIN_CODEX_VERSION });
 });
@@ -246,4 +257,154 @@ test("version comparison", () => {
   assert.ok(compareVersions("0.172.1", "0.172.0") > 0);
   assert.ok(compareVersions("0.99.0", "0.172.0") < 0);
   assert.ok(compareVersions("1.0.0", "0.172.0") > 0);
+});
+
+// ---- T26j: hardening ----------------------------------------------------------------------------------------------------
+
+test("the child runs in an empty 0700 workspace with NEEDWING_* scrubbed from its environment", async (t) => {
+  const { adapter, calls, dir } = await fakeAdapter(t, "normal", {}, { NEEDWING_RECEIVER_KEY: "nw-secret", needwing_lower: "x", KEEP_ME: "1" });
+  await adapter.chooseThread({});
+  const [child] = await calls("__child");
+  const workspace = join(dir, "workspace");
+  assert.equal(await realpath(child.cwd), await realpath(workspace));
+  assert.equal((await stat(workspace)).mode & 0o777, 0o700);
+  assert.deepEqual(child.needwingEnv, [], "no NEEDWING_* variable reaches the host");
+});
+
+test("an existing workspace with loose permissions is tightened to 0700, and a file in its place is refused", async (t) => {
+  const { chmod, mkdir, writeFile } = await import("node:fs/promises");
+  const base = await scratch(t);
+  await mkdir(join(base, "open"), { mode: 0o755 });
+  await chmod(join(base, "open"), 0o755);
+  const loose = await fakeAdapter(t, "normal", { workspaceDir: join(base, "open") });
+  await loose.adapter.chooseThread({});
+  assert.equal((await stat(join(base, "open"))).mode & 0o777, 0o700);
+
+  await writeFile(join(base, "file"), "x");
+  const blocked = await fakeAdapter(t, "normal", { workspaceDir: join(base, "file") });
+  assert.deepEqual(await blocked.adapter.wake(request({ id: "thr_1", title: "Needwing" }, "w-1")), { kind: "failed", reason: "host_unavailable" });
+  assert.equal((await blocked.calls("initialize")).length, 0, "nothing was spawned");
+});
+
+test("a new thread starts in the workspace; a resumed one keeps its own cwd", async (t) => {
+  const { adapter, calls, dir } = await fakeAdapter(t, "normal");
+  await adapter.chooseThread({});
+  const [start] = await calls("thread/start");
+  assert.equal(start.params.cwd, join(dir, "workspace"));
+  await adapter.chooseThread({ existingId: "thr_9" });
+  const [resume] = await calls("thread/resume");
+  assert.ok(!("cwd" in resume.params), "the user's thread keeps the user's working directory");
+});
+
+test("the effective config is read back and a host that still has a shell is refused before any thread or turn", async (t) => {
+  for (const scenario of ["shell-on", "shell-unreported"]) {
+    const { adapter, calls } = await fakeAdapter(t, scenario);
+    assert.deepEqual(await adapter.wake(request({ id: "thr_1", title: "Needwing" }, "w-1")), { kind: "failed", reason: "policy_refused" }, scenario);
+    await assert.rejects(adapter.chooseThread({}), (error) => error instanceof CodexAdapterError && error.code === "policy_refused", scenario);
+    assert.equal((await calls("thread/start")).length + (await calls("thread/resume")).length + (await calls("turn/start")).length, 0, scenario);
+  }
+  const { adapter, calls } = await fakeAdapter(t, "normal");
+  await adapter.chooseThread({});
+  const [read] = await calls("config/read");
+  assert.equal(read.params.includeLayers, false);
+});
+
+test("an aborted request is never queued, and one aborted while queued is dropped with failed/timeout", async (t) => {
+  const { adapter, thread } = await stored(t, "user-busy", {}, { FAKE_USER_TURN_MS: "60000" });
+  const delivered = [];
+  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ wakeId, outcome }));
+  const controller = new AbortController();
+  assert.equal((await adapter.wake(request(thread, "w-1", { signal: controller.signal }))).kind, "queued");
+  controller.abort();
+  await until(() => delivered.length === 1);
+  assert.deepEqual(delivered[0], { wakeId: "w-1", outcome: { kind: "failed", reason: "timeout" } });
+
+  // Aborted while the host answered "busy": nobody waits, so the wake is failed outright instead of queued.
+  const late = new AbortController();
+  const pending = adapter.wake(request(thread, "w-2", { signal: late.signal }));
+  late.abort();
+  assert.deepEqual(await pending, { kind: "failed", reason: "timeout" });
+  assert.equal(delivered.length, 1, "w-2 was never queued, so nothing is reported for it later");
+});
+
+test("a re-queued wake keeps its original deadline", async (t) => {
+  const { adapter, thread } = await stored(t, "user-busy-twice", { queuedMaxAgeMs: 700 }, { FAKE_USER_TURN_MS: "250" });
+  const delivered = [];
+  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ at: Date.now(), outcome }));
+  const began = Date.now();
+  assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
+  await until(() => delivered.length === 1, 4000);
+  const took = delivered[0].at - began;
+  assert.deepEqual(delivered[0].outcome, { kind: "failed", reason: "timeout" });
+  // First idle at ~250 ms re-queues it; a re-armed timer would end at ~250 + 700. The original deadline is 700.
+  assert.ok(took >= 600 && took < 900, `dropped at the original deadline, took ${took} ms`);
+});
+
+test("the queue is bounded", async (t) => {
+  const { adapter, thread } = await stored(t, "user-busy", { queueMax: 1 }, { FAKE_USER_TURN_MS: "60000" });
+  assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
+  assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued", "the same wake is not queued twice");
+  assert.deepEqual(await adapter.wake(request(thread, "w-2")), { kind: "failed", reason: "host_unavailable" });
+});
+
+test("turn/completed ends an active thread whose turn id we never saw", async (t) => {
+  // No thread/status/changed follows the completion here, so the turn/completed notification alone must free the thread.
+  const { adapter, thread } = await stored(t, "user-busy", {}, { FAKE_USER_TURN_MS: "200", FAKE_NO_STATUS: "1" });
+  const delivered = [];
+  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push(outcome));
+  assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
+  await until(() => delivered.length === 1);
+  assert.deepEqual(delivered[0], { kind: "started" });
+});
+
+test("a turn that completed before the turn/start response is not left marked active", async (t) => {
+  const { adapter, calls, thread } = await pair(t, "instant-turn");
+  assert.deepEqual(await adapter.wake(request(thread, "w-1")), { kind: "started" });
+  assert.deepEqual(await adapter.wake(request(thread, "w-2")), { kind: "started" }, "a new turn, not a steer into a finished one");
+  assert.equal((await calls("turn/start")).length, 2);
+  assert.equal((await calls("turn/steer")).length, 0);
+});
+
+// ---- RpcConnection.close ----------------------------------------------------------------------------------------------
+
+const STUBBORN = ["-e", "process.on('SIGTERM',()=>{});process.stdin.resume();setInterval(()=>{},1000)"];
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const noHandlers = { onNotification() {}, onServerRequest: () => ({}), onClose() {} };
+
+test("close() escalates to SIGKILL when the child ignores SIGTERM and stdin EOF", async () => {
+  const rpc = await RpcConnection.open({ command: process.execPath, args: STUBBORN }, noHandlers);
+  const pid = rpc.child.pid;
+  const began = Date.now();
+  await rpc.close(200);
+  assert.ok(Date.now() - began < 2000);
+  await until(() => !alive(pid));
+});
+
+test("close() still stops a child after the connection already failed for another reason", async () => {
+  let closedCalls = 0;
+  const rpc = await RpcConnection.open({ command: process.execPath, args: STUBBORN }, { ...noHandlers, onClose: () => closedCalls++ });
+  const pid = rpc.child.pid;
+  rpc.child.stdin.destroy(new Error("broken pipe")); // a write failure marks the connection closed while the child lives on
+  await until(() => rpc.isClosed);
+  assert.ok(alive(pid), "the child is still running: this is the leak");
+  await rpc.close(200);
+  await until(() => !alive(pid));
+  assert.equal(closedCalls, 1, "onClose is reported once");
+});
+
+test("close() is idempotent, shares one shutdown, and resolves at once for a child that already exited", async () => {
+  const rpc = await RpcConnection.open({ command: process.execPath, args: ["-e", "process.stdin.resume()"] }, noHandlers);
+  const [a, b] = [rpc.close(), rpc.close()];
+  assert.strictEqual(a, b);
+  await a;
+  const began = Date.now();
+  await rpc.close();
+  assert.ok(Date.now() - began < 100);
 });
