@@ -697,6 +697,15 @@ test("a wake aborted while the host answered busy is failed, not queued and not 
   await adapter.close();
 });
 
+test("a wake whose ring ended while the session was being opened is never prompted", async () => {
+  const peer = new FakeAgy(healthyHandlers({ "session/resume": async () => { await sleep(300); return { modes: MODES }; } }));
+  const { adapter } = rig({ peers: [peer], timing: { queueMaxWaitMs: 100 } });
+  // An existing session id: opening it (resume) takes longer than the wake's 100 ms deadline.
+  assert.deepEqual(await adapter.wake(wakeReq("w1", { id: "sess-1", title: "x" })), { kind: "failed", reason: "timeout" });
+  assert.equal(peer.count("session/prompt"), 0);
+  await adapter.close();
+});
+
 test("the start budget is longer than a slow first token but inside the 30 s ring deadline", () => {
   assert.equal(DEFAULT_TIMING.startMs, 20_000);
   assert.ok(DEFAULT_TIMING.startMs < 30_000);

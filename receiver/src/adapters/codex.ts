@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { chmod, lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { wakePrompt, type DetectResult, type HostAdapter, type ThreadRef, type WakeOutcome, type WakeRequest } from "../adapter.js";
 import { hostEnv } from "../host-env.js";
 import { RpcClosedError, RpcConnection, RpcError, type RpcHandlers } from "./codex-rpc.js";
@@ -258,7 +258,7 @@ export class CodexAdapter implements HostAdapter {
     this.startupTimeoutMs = options.startupTimeoutMs ?? 8000;
     this.queuedMaxAgeMs = options.queuedMaxAgeMs ?? 30_000;
     this.queueMax = options.queueMax ?? 32;
-    this.workspaceDir = options.workspaceDir ?? join(homedir(), ".needwing", "receiver", "codex-workspace");
+    this.workspaceDir = resolve(options.workspaceDir ?? join(homedir(), ".needwing", "receiver", "codex-workspace"));
   }
 
   // ---- HostAdapter -------------------------------------------------------------------------------------------------------
@@ -344,7 +344,9 @@ export class CodexAdapter implements HostAdapter {
   /** Never throws: every error becomes a `failed` outcome. */
   private async safeDeliver(ctx: WakeContext): Promise<WakeOutcome> {
     if (this.closed) return failed("host_unavailable");
-    const signals = [AbortSignal.timeout(this.wakeTimeoutMs)];
+    // The wake's own absolute deadline bounds the delivery too: a wake picked up from the queue just before it expires must not
+    // be started up to `wakeTimeoutMs` after its ring is over.
+    const signals = [AbortSignal.timeout(Math.max(1, Math.min(this.wakeTimeoutMs, ctx.expiresAt - Date.now())))];
     if (ctx.signal) signals.push(ctx.signal);
     const deadline = AbortSignal.any(signals);
     try {

@@ -340,6 +340,25 @@ test("a re-queued wake keeps its original deadline", async (t) => {
   assert.ok(took >= 600 && took < 900, `dropped at the original deadline, took ${took} ms`);
 });
 
+test("delivery is bounded by the wake's own deadline, not only by the wake timeout", async (t) => {
+  // The host never answers turn/start. wakeTimeoutMs alone would hold the wake for 3 s; its ring is over after 300 ms.
+  const { adapter, thread } = await pair(t, "hang", { queuedMaxAgeMs: 300, wakeTimeoutMs: 3000 });
+  const began = Date.now();
+  assert.deepEqual(await adapter.wake(request(thread, "w-1")), { kind: "failed", reason: "timeout" });
+  assert.ok(Date.now() - began < 1500, `took ${Date.now() - began} ms`);
+});
+
+test("a relative workspaceDir is resolved once, so the child cwd and thread cwd agree", async (t) => {
+  const { adapter, calls, dir } = await fakeAdapter(t, "normal", { workspaceDir: "./rel-ws-" + process.pid });
+  t.after(() => import("node:fs/promises").then((fs) => fs.rm("./rel-ws-" + process.pid, { recursive: true, force: true })));
+  await adapter.chooseThread({});
+  const [child] = await calls("__child");
+  const [start] = await calls("thread/start");
+  assert.ok(start.params.cwd.startsWith("/"), start.params.cwd);
+  assert.equal(await realpath(child.cwd), await realpath(start.params.cwd));
+  assert.ok(dir);
+});
+
 test("the queue is bounded", async (t) => {
   const { adapter, thread } = await stored(t, "user-busy", { queueMax: 1 }, { FAKE_USER_TURN_MS: "60000" });
   assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
@@ -367,7 +386,9 @@ test("a turn that completed before the turn/start response is not left marked ac
 
 // ---- RpcConnection.close ----------------------------------------------------------------------------------------------
 
-const STUBBORN = ["-e", "process.on('SIGTERM',()=>{});process.stdin.resume();setInterval(()=>{},1000)"];
+// Prints "ready" once the SIGTERM handler is installed; before that SIGTERM would simply kill it and the SIGKILL path would go untested.
+const STUBBORN = ["-e", "process.on('SIGTERM',()=>{});process.stdin.resume();setInterval(()=>{},1000);console.log('ready')"];
+const untilReady = (rpc) => new Promise((resolve) => rpc.child.stdout.once("data", resolve));
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -381,21 +402,23 @@ const noHandlers = { onNotification() {}, onServerRequest: () => ({}), onClose()
 test("close() escalates to SIGKILL when the child ignores SIGTERM and stdin EOF", async () => {
   const rpc = await RpcConnection.open({ command: process.execPath, args: STUBBORN }, noHandlers);
   const pid = rpc.child.pid;
+  await untilReady(rpc);
   const began = Date.now();
-  await rpc.close(200);
-  assert.ok(Date.now() - began < 2000);
+  await rpc.close(250);
+  const took = Date.now() - began;
+  assert.ok(took >= 200 && took < 2000, `the child ignored SIGTERM, so close() waited for the SIGKILL backstop (took ${took} ms)`);
   await until(() => !alive(pid));
 });
 
-test("close() still stops a child after the connection already failed for another reason", async () => {
+test("a connection that fails on a write error stops its child instead of leaking it", async () => {
   let closedCalls = 0;
   const rpc = await RpcConnection.open({ command: process.execPath, args: STUBBORN }, { ...noHandlers, onClose: () => closedCalls++ });
   const pid = rpc.child.pid;
-  rpc.child.stdin.destroy(new Error("broken pipe")); // a write failure marks the connection closed while the child lives on
+  await untilReady(rpc);
+  rpc.child.stdin.destroy(new Error("broken pipe")); // marks the connection closed; the child ignores EOF and SIGTERM
   await until(() => rpc.isClosed);
-  assert.ok(alive(pid), "the child is still running: this is the leak");
-  await rpc.close(200);
-  await until(() => !alive(pid));
+  await until(() => !alive(pid), 5000); // SIGKILL backstop (default 1.5 s)
+  await rpc.close(); // still resolves, and is a no-op now
   assert.equal(closedCalls, 1, "onClose is reported once");
 });
 

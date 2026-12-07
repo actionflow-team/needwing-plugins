@@ -67,8 +67,13 @@ export class RpcConnection {
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => this.onLine(line));
     // The host logs on stderr; it can carry anything, so it is drained and dropped, never stored or forwarded.
     child.stderr.on("data", () => {});
-    child.stdin.on("error", () => this.shutdown(new RpcClosedError("write", "write to app-server failed")));
-    child.on("error", () => this.shutdown(new RpcClosedError("spawn", "app-server could not start")));
+    // A broken pipe or a child error ends the connection, but the process may live on (with its MCP servers): stop it too.
+    const failAndStop = (reason: RpcClosedError): void => {
+      this.shutdown(reason);
+      void this.close();
+    };
+    child.stdin.on("error", () => failAndStop(new RpcClosedError("write", "write to app-server failed")));
+    child.on("error", () => failAndStop(new RpcClosedError("spawn", "app-server could not start")));
     child.on("exit", () => {
       this.exited = true;
       this.shutdown(new RpcClosedError("exit", "app-server exited"));

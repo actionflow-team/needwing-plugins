@@ -669,7 +669,7 @@ export class AntigravityAdapter implements HostAdapter {
     try {
       const conn = await withBudget(this.connection(deadline), deadline - Date.now());
       await this.prepareSession(thread, conn, deadline);
-      if (entry.signal.aborted) {
+      if (entry.signal.aborted || Date.now() >= entry.expiresAt) {
         this.release(thread);
         return failed("timeout");
       }
@@ -924,6 +924,12 @@ export class AntigravityAdapter implements HostAdapter {
     const entry = thread.queue.shift();
     if (!entry) return;
     this.disarm(entry);
+    if (entry.signal.aborted || Date.now() >= entry.expiresAt) {
+      // Its ring is over (the timer or abort listener has not run yet): never prompt for it.
+      this.emitDelivered(entry.agentId, entry.wakeId, failed("timeout"));
+      this.drain(thread);
+      return;
+    }
     thread.busy = true;
     void this.deliver(thread, entry).then(
       (outcome) => {
