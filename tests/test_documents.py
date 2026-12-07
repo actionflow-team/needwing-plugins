@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # The guides that say who can use wake routes.
-GUIDES = ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md")
+GUIDES = ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md", "docs/muse-setup.md")
 ACCOUNT = "a Needwing Account (not a trial)"
 # The two levels as the guides named them: in a sentence ("Limited or Verified level",
 # "Verified accounts") and as rows of the README's level table.
