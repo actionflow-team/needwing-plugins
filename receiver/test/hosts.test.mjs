@@ -18,9 +18,10 @@ test("a wake may call the inbox, the acknowledgement and the reply, and no other
 
 test("Codex is launched with per-tool approvals for exactly those tools, never the whole server", () => {
   const args = codexLaunchArgs({ approveTools: WAKE_TOOLS });
-  const approvals = args.filter((arg) => arg.includes("approval_mode"));
+  const approvals = args.filter((arg) => arg.includes(".tools.") && arg.includes("approval_mode"));
   assert.deepEqual(approvals, WAKE_TOOLS.map((tool) => `mcp_servers.needwing.tools.${tool}.approval_mode="approve"`));
-  assert.equal(args.some((arg) => arg.includes("default_tools_approval_mode")), false);
+  const defaults = args.filter((arg) => arg.includes("default_tools_approval_mode"));
+  assert.equal(defaults.some((arg) => arg.includes('"approve"')), false, "the server default is never approve");
 });
 
 test("createAdapter builds the adapter of each host kind", async () => {

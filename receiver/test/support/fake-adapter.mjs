@@ -9,7 +9,7 @@ export function fakeHost({ detect = { available: true, version: "1.0.0" }, outco
     detect: async () => { host.calls.push({ call: "detect", at: Date.now() }); return typeof detect === "function" ? detect() : detect; },
     chooseThread: async (choice) => { host.calls.push({ call: "chooseThread", choice }); return { id: choice.existingId ?? "thr_new", title: choice.title ?? "Needwing" }; },
     wake: async (request) => {
-      host.calls.push({ call: "wake", at: Date.now(), request: { ...request, signal: undefined }, hadSignal: request.signal instanceof AbortSignal });
+      host.calls.push({ call: "wake", at: Date.now(), request: { ...request, signal: undefined }, hadSignal: request.signal instanceof AbortSignal, signal: request.signal });
       const next = queue.shift();
       return typeof next === "function" ? next(request) : next ?? { kind: "started" };
     },

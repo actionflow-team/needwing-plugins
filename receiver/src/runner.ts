@@ -36,6 +36,9 @@ export interface RunnerTiming {
   readonly hostCooldownCapMs: number;
 }
 
+/** The server's ring deadline: 30 s from the offer. */
+export const RING_DEADLINE_MS = 30_000;
+
 export const DEFAULT_TIMING: RunnerTiming = Object.freeze({
   waitMs: WATCH_WAIT_MS,
   gapMs: Object.freeze([2_000, 5_000] as const),
@@ -227,6 +230,7 @@ class Runner {
         if (state.target !== target) continue;
         target.key ??= this.newKey();
         let answer: ReserveAnswer;
+        const askedAt = Date.now();
         try {
           answer = await this.api.reserve(this.config.key, {
             agent, cursor: target.cursor, idempotency_key: target.key, receiver_generation: this.config.receiver_generation,
@@ -236,7 +240,7 @@ class Runner {
           this.onReserveError(agent, state, target, error);
           continue;
         }
-        await this.onDecision(agent, state, target, answer);
+        await this.onDecision(agent, state, target, answer, askedAt);
       }
     } finally {
       state.driving = false;
@@ -283,12 +287,16 @@ class Runner {
     target.dueAt = this.clock.now() + this.backoff(target.attempts, error instanceof ApiError ? error.retryAfterSeconds : undefined);
   }
 
-  private async onDecision(agent: string, state: AgentState, target: Target, answer: ReserveAnswer): Promise<void> {
+  private async onDecision(agent: string, state: AgentState, target: Target, answer: ReserveAnswer, askedAt: number): Promise<void> {
     target.key = undefined;
     switch (answer.decision) {
       case "grant": {
         // The ring is ours and its deadline is already running: wake first, log after.
-        const outcome = await this.adapter.wake({ agentId: agent, wakeId: answer.wake_id, thread: this.config.thread, signal: this.stop.signal }).catch(
+        // The server counts the 30 s from the offer, which happened inside the reserve call: count from when we asked, never later. The signal
+        // carries that deadline (and shutdown) so a queued wake never outlives the ring.
+        const left = Math.max(1, RING_DEADLINE_MS - (Date.now() - askedAt));
+        const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(left)]);
+        const outcome = await this.adapter.wake({ agentId: agent, wakeId: answer.wake_id, thread: this.config.thread, signal }).catch(
           (): WakeOutcome => ({ kind: "failed", reason: "protocol_error" }),
         );
         this.log({ level: outcome.kind === "failed" ? "warn" : "info", event: "wake", agent, code: outcome.kind === "failed" ? outcome.reason : outcome.kind });

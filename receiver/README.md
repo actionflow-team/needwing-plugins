@@ -17,7 +17,7 @@ needwing-receiver unpair
   and picks a host (Codex first, then Antigravity, unless `--host`), chooses the thread to wake, then stores the config. Pairing again
   keeps the receiver name. It warns when the pairing reuses an existing thread (`--thread`, or a re-pair of the same host).
 - `run` calls `adapter.detect()` first, then keeps one watch long poll for all paired Agents. On a changed count it asks to reserve with a
-  fresh idempotency key; on `grant` it calls `adapter.wake` at once (the server's 30 s deadline counts from the offer). `hold` waits
+  fresh idempotency key; on `grant` it calls `adapter.wake` at once, with a signal that aborts on shutdown and at the server's 30 s ring deadline (counted from when the reserve was asked, since the server counts from the offer). `hold` waits
   `retry_after_seconds` (plus jitter) and asks again with a new key; a dropped reserve answer is retried with the same key. `paused`
   and `already_handled` wait for the next change. Only the wake id reaches the host (R1/R16).
 - `status` prints the stored config with the key shown as `stored`. `unpair` deletes the local config (the key is not revoked on the

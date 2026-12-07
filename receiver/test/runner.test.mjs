@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NeedwingApi } from "../lib/api.js";
-import { DEFAULT_TIMING, MAX_GAP_MS, runReceiver } from "../lib/runner.js";
+import { DEFAULT_TIMING, MAX_GAP_MS, RING_DEADLINE_MS, runReceiver } from "../lib/runner.js";
 import { AGENT, AGENT_2, DROP, KEY, lane, reply, startFakeAf } from "./support/fake-af.mjs";
 import { fakeHost, wakes } from "./support/fake-adapter.mjs";
 import { until } from "./support/fixture.mjs";
@@ -52,6 +52,28 @@ test("a change in an Agent's counts reserves, and a grant goes straight to adapt
   assert.equal(wakes(host).length, 1);
   run.stop();
   assert.equal(await run.done, "signal");
+});
+
+test("the wake's signal carries shutdown and the ring deadline (30 s from the offer, counted from the ask)", async (t) => {
+  const server = await startFakeAf(t, {
+    watch: (call) => reply(200, { agents: [lane(AGENT, "7.1", { changed: call.cursor?.[AGENT] !== "7.1" })] }),
+    reserve: () => grant(),
+  });
+  const host = fakeHost();
+  const timeouts = [];
+  const real = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { timeouts.push(ms); return real.call(AbortSignal, ms); };
+  t.after(() => { AbortSignal.timeout = real; });
+  const run = start(t, server, host);
+  await until(() => wakes(host).length === 1);
+  AbortSignal.timeout = real;
+  const [wake] = wakes(host);
+  const deadline = timeouts.filter((ms) => ms > 20_000 && ms <= RING_DEADLINE_MS);
+  assert.equal(deadline.length, 1, "one deadline timer, at most the 30 s ring");
+  assert.equal(wake.signal.aborted, false, "the ring is still open");
+  run.stop();
+  assert.equal(await run.done, "signal");
+  assert.equal(wake.signal.aborted, true, "shutdown aborts a wake still in flight");
 });
 
 test("a grant reaches the host at once: wake is the very next thing after the reserve answered", async (t) => {
