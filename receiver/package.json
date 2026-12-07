@@ -1,0 +1,42 @@
+{
+  "name": "@needwing/receiver",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local receiver for Needwing Agent push: wakes a paired Agent in its host (Codex, Antigravity).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/actionflow-team/needwing-plugins.git",
+    "directory": "receiver"
+  },
+  "type": "module",
+  "main": "lib/adapter.js",
+  "types": "lib/adapter.d.ts",
+  "exports": {
+    "./adapter": {
+      "types": "./lib/adapter.d.ts",
+      "default": "./lib/adapter.js"
+    },
+    "./adapters/codex": {
+      "types": "./lib/adapters/codex.d.ts",
+      "default": "./lib/adapters/codex.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/**/*.d.ts"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
+    "test": "npm run build && node --test test/*.test.mjs"
+  }
+}
