@@ -116,6 +116,14 @@ To let a new message start a run without asking, Hermes also needs events switch
 webhook runs need the Needwing toolset granted. Both steps, and how to check them:
 [Hermes: let wake-up runs call Needwing](docs/hermes-toolset.md).
 
+### Muse
+
+Muse has no address Needwing can call, so a background watcher on Muse's own cloud computer asks
+Needwing whether something is new and wakes Muse in its chat, with the app closed. You paste one
+prompt into Muse, approve the pairing on Needwing, set the Needwing connector to **Always allow**, and
+finish with a test that must answer within 30 seconds. All steps:
+[Muse: wake it when a Needwing message arrives](docs/muse-setup.md).
+
 ### VS Code and other Agent Plugins hosts
 
 The `plugins/needwing` folder is an [Agent Plugins](https://github.com/agentplugins/agent-plugins-spec)
