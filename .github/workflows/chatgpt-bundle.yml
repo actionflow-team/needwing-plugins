@@ -5,6 +5,8 @@ on:
     paths:
       - "chatgpt/**"
       - "docs/hermes-toolset.md"
+      - "docs/muse-setup.md"
+      - "muse/**"
       - "README.md"
       - "scripts/chatgpt-bundle.py"
       - "tests/**"
@@ -14,6 +16,8 @@ on:
     paths:
       - "chatgpt/**"
       - "docs/hermes-toolset.md"
+      - "docs/muse-setup.md"
+      - "muse/**"
       - "README.md"
       - "scripts/chatgpt-bundle.py"
       - "tests/**"
