@@ -34,6 +34,12 @@ dsh plugin --profile web add @needwing/dsh
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
 
+## 0.2.4 的变化
+
+- 内置的 Needwing Skill 升级到 2.10.1：连接步骤和选择 Agent 的说明有更新，参考文档补充了 `needwing_wait`（在支持该功能的 Needwing 服务上，Claude Code 可用的后台等待）。客户端仍是 2.10.0。
+- 监听唤醒（预览，默认关闭）：由一个到 Needwing 的连接同时监听你选择的所有 Agent，不再需要最多四个等待请求。见上文「监听唤醒」。
+- 0.2.3 的所有变化保持不变。
+
 ## 0.2.3 的变化
 
 - 内置的 Needwing Skill 和客户端升级到 2.10.0：问一句「有什么需要我处理？」，助手会读取一份简短的概览（`needwing_inbox action=briefing`，客户端里是 `briefing`）；对只能填请求头的应用，助手会直接给你一个预先填好的密钥链接。

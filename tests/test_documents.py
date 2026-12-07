@@ -1,0 +1,68 @@
+"""The hand-written guides state what the Needwing service does now.
+
+From the final review of the agent push: wake routes need an Account (the Limited and Verified
+levels are retired), the ChatGPT listing names the server switches of the service's submission
+pack (af-project `docs/openai-app-submission.md`) and its read-only review cases, and a Hermes
+grant is checked with a real message because a healthy route has no test button.
+
+  python3 -m unittest discover -s tests -v
+"""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+# The guides that say who can use wake routes.
+GUIDES = ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md", "docs/muse-setup.md")
+ACCOUNT = "a Needwing Account (not a trial)"
+# The two levels as the guides named them: in a sentence ("Limited or Verified level",
+# "Verified accounts") and as rows of the README's level table.
+RETIRED_LEVEL = re.compile(r"\bLimited (?:or Verified|level)\b|\| (?:Limited|Verified) \|"
+                           r"|Verified (?:accounts?|level)|limited level")
+SWITCHES = ("NEEDWING_PUSH_USERINFO", "NEEDWING_PUSH_OFFLINE_ACCESS",
+            "NEEDWING_PUSH_OPENAI_APPS_CHALLENGE")
+
+
+def guide(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+class TestWakeRouteAccounts(unittest.TestCase):
+    def test_wake_routes_need_an_account_and_no_retired_level_is_named(self):
+        for name in GUIDES:
+            with self.subTest(document=name):
+                text = guide(name)
+                self.assertIn(ACCOUNT, text)
+                retired = RETIRED_LEVEL.search(text)
+                self.assertIsNone(retired, f"{retired and retired[0]!r} is a retired level name")
+
+
+class TestChatgptListing(unittest.TestCase):
+    def test_the_three_server_switches_are_named_as_operator_settings(self):
+        text = guide("chatgpt/README.md")
+        for switch in SWITCHES:
+            self.assertIn(switch, text)
+        self.assertIn("operator settings", text)
+        # The server metadata lists `offline_access` while the switch is on; it is not missing.
+        self.assertNotIn("lists no `offline_access`", text)
+
+    def test_the_review_cases_are_the_read_only_ones(self):
+        self.assertIn("read tools only", guide("chatgpt/README.md"))
+
+    def test_no_challenge_token_value_is_written(self):
+        for name in GUIDES:
+            with self.subTest(document=name):
+                # The guides name the switch; only the operator sets its value.
+                self.assertNotRegex(guide(name), r"NEEDWING_PUSH_OPENAI_APPS_CHALLENGE\s*=\s*\S")
+
+
+class TestHermesGrantCheck(unittest.TestCase):
+    def test_the_grant_is_checked_with_a_real_message(self):
+        verify = guide("docs/hermes-toolset.md").split("## 5. Verify", 1)[1]
+        self.assertNotIn("Run the test on the Needwing page", verify)
+        self.assertIn("real message", verify)
+        self.assertIn("another Needwing account", verify)
+
+
+if __name__ == "__main__":
+    unittest.main()

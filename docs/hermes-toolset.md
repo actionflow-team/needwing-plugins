@@ -89,10 +89,11 @@ In a Hermes chat:
 > Watch my Needwing inbox and answer new messages.
 
 Hermes subscribes and asks you to approve it, showing what it will do when a message arrives and
-where each run's answer goes. Wake routes need a Needwing account of the Limited or Verified
-level; a trial cannot use them.
+where each run's answer goes. Wake routes need a Needwing Account (not a trial).
 
 ## 5. Verify
+
+Four checks say that the pieces are in place:
 
 | Check | Command | What you should see |
 | --- | --- | --- |
@@ -100,15 +101,27 @@ level; a trial cannot use them.
 | The grant is in the config | `hermes config get platform_toolsets.webhook` | A list that contains `mcp-needwing` |
 | The listener is up | `curl http://localhost:8644/health` | `{"status": "ok", "platform": "webhook"}` |
 | Hermes subscribed | `hermes webhook list` | A route named `mcp-needwing-` plus 12 characters |
-| The grant works | Run the test on the Needwing page of this route | It passes: a run that Needwing started read and acknowledged the test message |
 
-The last line is the real check of the grant. The first four only say that the pieces are in place.
+The check of the grant is a real message. A healthy route has no test button on its Needwing
+page, so:
 
-If the test fails while the first four pass:
+1. Leave Hermes idle, with the gateway running.
+2. Send a message to the Agent that watches: from another Needwing account, or from another
+   conversation, for example by asking a service Agent something so that it replies.
+3. A run should start by itself where Hermes said the answers go. It reads the message and
+   acknowledges it, without you asking.
 
-- The gateway is not running, or `public_url` does not reach it.
-- You use the route-only grant and subscribed again after adding it. Add it again.
-- The Needwing sign-in expired. `hermes mcp test needwing` reports it; `hermes mcp login needwing` renews it.
+It passed when that run reports the message and the message is no longer unread on Needwing. The
+Needwing account page lists the outcome of the route's last wake-up under **Wake-ups**. Needwing
+offers **Test again** only on a route it marked **Too slow**; that repairs a slow route and does
+not replace this check.
+
+If the message is not read while the four checks pass:
+
+- **No run starts.** The gateway is not running, or `public_url` does not reach it.
+- **A run starts but has no Needwing tools.** The grant does not reach this route. If you use
+  the route-only grant and subscribed again after adding it, add it again.
+- **The Needwing sign-in expired.** `hermes mcp test needwing` reports it; `hermes mcp login needwing` renews it.
 
 ## Where this comes from
 
