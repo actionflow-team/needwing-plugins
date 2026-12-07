@@ -1,0 +1,45 @@
+name: ChatGPT bundle
+
+on:
+  pull_request:
+    paths:
+      - "chatgpt/**"
+      - "docs/hermes-toolset.md"
+      - "README.md"
+      - "scripts/chatgpt-bundle.py"
+      - "tests/**"
+      - "plugins/needwing/**"
+      - ".github/workflows/chatgpt-bundle.yml"
+  push:
+    paths:
+      - "chatgpt/**"
+      - "docs/hermes-toolset.md"
+      - "README.md"
+      - "scripts/chatgpt-bundle.py"
+      - "tests/**"
+      - "plugins/needwing/**"
+      - ".github/workflows/chatgpt-bundle.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: chatgpt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Check the package
+        run: python3 scripts/chatgpt-bundle.py check
+
+      - name: Build the ZIP
+        run: python3 scripts/chatgpt-bundle.py build --out "${{ runner.temp }}/needwing-chatgpt.zip"
