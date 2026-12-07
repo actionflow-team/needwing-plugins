@@ -10,8 +10,8 @@ import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
 
-const HOUR = 3_600_000;
-const CAP = 6;
+export const HOUR = 3_600_000;
+export const CAP = 6;
 const RETRY_MS = 1_000;
 
 declare module "@deepseek-ai/dsh-llm" {

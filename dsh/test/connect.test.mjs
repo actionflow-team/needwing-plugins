@@ -11,6 +11,7 @@ import { appendAccountCheck } from "../lib/mcp-bridge.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
+import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
 
 const origin = "https://127.0.0.1:4567";
@@ -738,7 +739,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp } = {}) {
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -783,6 +784,10 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
         if (init.signal.aborted) reject(init.signal.reason);
         else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
       });
+    }
+    if (url.pathname.startsWith("/v4/inbox/watch")) {
+      const response = watch?.(url, init);
+      if (response) return response;
     }
     throw Error("Unknown test route");
   }, respondToMcp);
@@ -1468,4 +1473,68 @@ test("appendAccountCheck keeps the check link in the shape AF mints (`/check#h=<
   }
   const plain = appendAccountCheck({ isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "verification_required", message: "x" } } }, copyFor("en"), home);
   assert.equal(plain.content.length, 1, "other refusals pass through unchanged");
+});
+
+test("with a paired watch key one DSH process holds one watch, takes no inbox long-poll, and a reply wakes the Agent", async (t) => {
+  const state = await fixture(t);
+  process.env.NEEDWING_PUSH_DSH_WATCH = "1";
+  process.env.NEEDWING_WATCH_GAP_MS = "5";
+  process.env.NEEDWING_WATCH_WAIT_MS = "30";
+  t.after(() => { for (const name of ["NEEDWING_PUSH_DSH_WATCH", "NEEDWING_WATCH_GAP_MS", "NEEDWING_WATCH_WAIT_MS"]) delete process.env[name]; });
+  const wake = "0b9d4f9e-7c2c-4c8e-9c0b-6d1a2f3b4c5d";
+  const secret = `afw_${"B".repeat(43)}`;
+  let inboxPolls = 0;
+  let revoked = false;
+  let open = 0;
+  let widest = 0;
+  let watches = 0;
+  const reserves = [];
+  const { agent, messages } = mockModelSignIn(state, {
+    agents: [{ id: selected, name: "@0123", is_default: true }],
+    inbox() { inboxPolls += 1; },
+    async watch(url, init) {
+      const headers = new Headers(init.headers);
+      if (url.pathname === "/v4/inbox/watch/reserve") {
+        reserves.push(JSON.parse(init.body));
+        return json({ decision: "grant", agent: selected, wake_id: wake });
+      }
+      assert.equal(headers.get("authorization"), `Bearer ${secret}`);
+      watches += 1;
+      if (revoked) return json({ error: { code: "invalid_watch_key" } }, 401);
+      open += 1;
+      widest = Math.max(widest, open);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const cursor = url.searchParams.get("cursor");
+        return json({ agents: [{ agent: selected, changed: !cursor, cursor: "9.1", lanes: { conversation: 1, need: 0 }, has_unacked: true }] });
+      } finally { open -= 1; }
+    },
+  });
+  const signal = new AbortController().signal;
+  agent.status = "idle";
+  await state.runtime.guiAction({ action: "connect", session }, signal);
+  await until(() => inboxPolls > 0);
+  assert.match(await state.command("bell on"), /alerts|chat/i);
+  const connection = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
+  await state.credentials.modifyRecord(WATCH_KEY, async () => watchKeyRecord({
+    secret, deviceId: "device-1", connection, origin, receiver: "dsh-test", generation: 2, agents: [selected],
+  }));
+  await until(() => messages.length === 1);
+  assert.ok(messages[0].includes(wake));
+  assert.ok(!/private@example|synthetic-/.test(messages[0]));
+  assert.deepEqual(Object.keys(reserves[0]).sort(), ["agent", "cursor", "idempotency_key", "receiver_generation"]);
+  const polls = inboxPolls;
+  await until(() => watches >= 3);
+  assert.equal(inboxPolls, polls, "no inbox long-poll while the watch is paired");
+  assert.equal(widest, 1);
+  assert.match(await state.command("status"), /one connection/);
+  // Revoking the key stops the watch and hands the alerts back to the waiter.
+  revoked = true;
+  await until(async () => (await state.credentials.readRecord(WATCH_KEY)) === undefined);
+  await until(() => inboxPolls > polls);
+  const calls = watches;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(watches, calls);
+  assert.equal(asWatchKey(await state.credentials.readRecord(WATCH_KEY), origin), undefined);
+  assert.ok(state.logs.some((line) => /watch key was removed/.test(line)));
 });
