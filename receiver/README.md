@@ -2,7 +2,39 @@
 
 Local receiver for Needwing Agent push (private, not published yet). It wakes a paired Agent inside the host it runs in.
 `src/adapter.ts` is the interface every host adapter implements (shared with the receiver core and the other adapters; change it only
-through the coordinator). `src/adapters/codex.ts` is the Codex adapter.
+through the coordinator). `src/adapters/codex.ts` is the Codex adapter, `src/adapters/antigravity.ts` the Antigravity one.
+
+## Receiver CLI (`needwing-receiver`)
+
+```bash
+needwing-receiver pair [--name <device name>] [--host codex|antigravity] [--thread <id>] [--origin <url>]
+needwing-receiver run
+needwing-receiver status [--json]
+needwing-receiver unpair
+```
+
+- `pair` runs the RFC 8628 device flow with `kind=watch` (prints the code and URL; the owner approves and picks the Agents), detects
+  and picks a host (Codex first, then Antigravity, unless `--host`), chooses the thread to wake, then stores the config. Pairing again
+  keeps the receiver name. It warns when the pairing reuses an existing thread (`--thread`, or a re-pair of the same host).
+- `run` calls `adapter.detect()` first, then keeps one watch long poll for all paired Agents. On a changed count it asks to reserve with a
+  fresh idempotency key; on `grant` it calls `adapter.wake` at once (the server's 30 s deadline counts from the offer). `hold` waits
+  `retry_after_seconds` (plus jitter) and asks again with a new key; a dropped reserve answer is retried with the same key. `paused`
+  and `already_handled` wait for the next change. Only the wake id reaches the host (R1/R16).
+- `status` prints the stored config with the key shown as `stored`. `unpair` deletes the local config (the key is not revoked on the
+  server; the owner revokes the device in the app).
+
+Config: `$XDG_CONFIG_HOME/needwing/receiver.json` (else `~/.config/needwing/receiver.json`, override with `NEEDWING_RECEIVER_CONFIG`),
+mode 0600 in a 0700 directory; a file readable by group or others is refused. The key is never logged or printed.
+
+Host policy: Codex gets `approveTools` limited to `needwing_inbox`, `needwing_inbox_ack`, `needwing_send` (no server-wide approval);
+Antigravity gets the same tools as its only permitted ones.
+
+Robustness: network errors back off exponentially with jitter (cap 30 s). Watch gaps stay under the server's 15 s lease limit. Repeated
+`failed` wakes (a crash loop) stop the lease for a cooldown (10 s growing to 5 min) so the server can fail over, then `detect()` is
+probed before resuming; `thread_gone` and `policy_refused` stop the receiver. SIGINT/SIGTERM shut down cleanly (`adapter.close()`).
+
+Exit codes: 0 ok · 1 failed · 2 usage · 3 fenced out (a newer pairing exists: pair again) · 4 watch key revoked (pair again) ·
+5 host unavailable · 6 host config problem.
 
 ## Codex adapter
 
