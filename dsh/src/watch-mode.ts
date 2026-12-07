@@ -36,8 +36,11 @@ export interface WatchHost {
   sessionMissing(): void;
 }
 
-/** How long a granted wake keeps trying to reach a busy chat: the ring is this receiver's for 30 seconds. */
-const DELIVERY_MS = 25_000;
+/**
+ * How long a granted wake keeps trying to reach a busy chat. The ring's 30 seconds count from the offer and the Agent
+ * still has to read, so the prompt is queued within 15 seconds or not at all.
+ */
+const DELIVERY_MS = 15_000;
 
 interface Running {
   deviceId: string;
@@ -121,7 +124,7 @@ export class WatchController {
     if (!challenge) return copy("watchFailed");
     await this.cancelPairing();
     const abort = new AbortController();
-    const promise = this.pair(challenge, connectionId(grant), AbortSignal.any([this.host.signal, abort.signal]));
+    const promise = this.pair(challenge, connectionId(grant), grant.accountId, AbortSignal.any([this.host.signal, abort.signal]));
     this.pairing = { challenge, abort, promise };
     return copy("watchLink", { url: challenge.completeUrl, code: challenge.userCode });
   }
@@ -166,9 +169,9 @@ export class WatchController {
     if (reason === "unsupported") {
       // Not silent: the long-poll waiters take over until this process restarts or a new pairing is made.
       this.unsupported = true;
-      logger.warn("This Needwing service has no watch or wake-request route; using the long-poll waiter instead");
+      logger.warn("This Needwing service has no watch, wake-request route or wake arbiter for these Agents; using the long-poll waiter instead");
     } else if (reason === "revoked") {
-      logger.warn("The Needwing watch key was removed; wake-ups by watch stopped");
+      logger.warn("The Needwing watch key was removed or no longer matches this sign-in; wake-ups by watch stopped");
       void readWatchKey(this.host.ctx.credentials, this.host.origin).then(async (current) => {
         if (current?.deviceId === key.deviceId) await this.host.ctx.credentials.deleteRecord(WATCH_KEY);
       }).catch(() => undefined);
@@ -239,7 +242,7 @@ export class WatchController {
     return false;
   }
 
-  private async pair(challenge: WatchChallenge, connection: string, signal: AbortSignal): Promise<void> {
+  private async pair(challenge: WatchChallenge, connection: string, accountId: string | undefined, signal: AbortSignal): Promise<void> {
     let interval = challenge.intervalSeconds;
     try {
       while (!signal.aborted) {
@@ -252,6 +255,7 @@ export class WatchController {
           const key: WatchKey = {
             secret: step.secret, deviceId: step.deviceId, connection, origin: this.host.origin, receiver: challenge.receiver,
             agents: step.agents, ...(step.generation ? { generation: step.generation } : {}),
+            ...(accountId ? { accountId } : {}),
           };
           await this.host.ctx.credentials.modifyRecord(WATCH_KEY, async () => watchKeyRecord(key));
           await writeJson(this.cursorPath, {});

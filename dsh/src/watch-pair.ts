@@ -10,6 +10,7 @@ export const WATCH_KEY = credentialKey("needwing", "watch");
 
 const SECRET = /^afw_[A-Za-z0-9_-]{43}$/;
 const AGENT_ID = /^[0-9a-f]{16}$/;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface WatchKey {
   secret: string;
@@ -22,6 +23,8 @@ export interface WatchKey {
   receiver: string;
   /** Public ids of the Agents the owner let this device watch. */
   agents: string[];
+  /** The account the sign-in belonged to at pairing; sent as `Needwing-Expected-Account` so a moved sign-in never acts for another account. */
+  accountId?: string;
 }
 
 export function watchKeyRecord(key: WatchKey): CredentialRecord {
@@ -39,6 +42,7 @@ export function asWatchKey(record: CredentialRecord | undefined, origin: string)
   return {
     secret: value.secret, deviceId: value.deviceId, connection: value.connection, origin, receiver: value.receiver,
     ...(generation ? { generation } : {}),
+    ...(typeof value.accountId === "string" && ACCOUNT_ID.test(value.accountId) ? { accountId: value.accountId } : {}),
     agents: value.agents.filter((id): id is string => typeof id === "string" && AGENT_ID.test(id)),
   };
 }

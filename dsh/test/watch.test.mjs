@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
-import { parseAnswer, parseReserve, runWatch } from "../lib/watch.js";
+import { WATCH_GAP_MS, parseAnswer, parseReserve, runWatch } from "../lib/watch.js";
 import { WatchController } from "../lib/watch-mode.js";
 import { WATCH_KEY, asWatchKey, beginWatchPairing, pollWatchPairing, receiverName, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
@@ -17,7 +17,8 @@ const SECRET = `afw_${"A".repeat(43)}`;
 const A = "a".repeat(16);
 const B = "b".repeat(16);
 const WAKE = "0b9d4f9e-7c2c-4c8e-9c0b-6d1a2f3b4c5d";
-const key = { secret: SECRET, deviceId: "device-1", connection: "connection", origin, receiver: "dsh-test", generation: 3, agents: [A, B] };
+const ACCOUNT = "5b1c7a52-3f0e-4d4a-8a57-0d2f5a3e9c11";
+const key = { secret: SECRET, deviceId: "device-1", connection: "connection", origin, receiver: "dsh-test", generation: 3, agents: [A, B], accountId: ACCOUNT };
 
 const state = (agent, changed, cursor) => ({ agent, changed, cursor, lanes: { conversation: changed ? 1 : 0, need: 0 }, has_unacked: changed });
 
@@ -32,7 +33,7 @@ function service(t, { watches = [], reserves = [] } = {}) {
     if (path === "/v4/inbox/watch") {
       open += 1;
       maxOpen = Math.max(maxOpen, open);
-      calls.watch.push({ search: new URL(url).searchParams, auth: headers.get("authorization") });
+      calls.watch.push({ search: new URL(url).searchParams, auth: headers.get("authorization"), account: headers.get("needwing-expected-account") });
       try {
         await wait(5);
         const next = watches[Math.min(calls.watch.length - 1, watches.length - 1)];
@@ -41,7 +42,7 @@ function service(t, { watches = [], reserves = [] } = {}) {
     }
     if (path === "/v4/inbox/watch/reserve") {
       const body = JSON.parse(request.body);
-      calls.reserve.push({ body, auth: headers.get("authorization") });
+      calls.reserve.push({ body, auth: headers.get("authorization"), account: headers.get("needwing-expected-account") });
       const next = reserves[Math.min(calls.reserve.length - 1, reserves.length - 1)];
       return typeof next === "function" ? next(body) : next;
     }
@@ -89,6 +90,8 @@ test("one watch connection covers every Agent; only the changed one asks for a r
   assert.equal(body.cursor, "5.1");
   assert.equal(body.receiver_generation, 3);
   assert.equal(auth, `Bearer ${SECRET}`);
+  assert.equal(svc.calls.reserve[0].account, ACCOUNT, "reserve names the account the key was paired under");
+  assert.ok(svc.calls.watch.every((call) => call.account === ACCOUNT), "so does every watch call");
   assert.equal(svc.maxOpen(), 1, "never more than one open watch");
   assert.ok(svc.calls.watch.every((call) => call.auth === `Bearer ${SECRET}` && call.search.get("wait_ms") === "40"));
   assert.deepEqual(svc.calls.other, [], "no long-poll on /v4/inbox and nothing else");
@@ -373,4 +376,74 @@ test("the hourly cap of automatic replies still holds", async (t) => {
   await wait(100);
   assert.equal(fixture.chats["chat-a"].messages.length, 6);
   assert.equal(svc.calls.reserve.length, 6, "no seventh ask");
+});
+
+test("a watch the service says belongs to another account stops like a revoked key", async (t) => {
+  service(t, { watches: [json({ error: { code: "account_changed", details: { accepted: false, queued: false } } }, 409)] });
+  const h = harness(t);
+  await h.run();
+  assert.deepEqual(h.log.stops, ["revoked"]);
+  assert.deepEqual(h.log.woken, []);
+});
+
+test("the arbiter being off for an Agent falls back to the waiters; an Agent the key does not cover is only refused", async (t) => {
+  service(t, {
+    watches: [json({ agents: [state(A, true, "5.1")] })],
+    reserves: [json({ error: { code: "arbiter_off" } }, 409)],
+  });
+  const off = harness(t);
+  await off.run();
+  assert.deepEqual(off.log.stops, ["unsupported"]);
+  t.mock.restoreAll();
+  const svc = service(t, {
+    watches: [json({ agents: [state(A, true, "5.1")] })],
+    reserves: [json({ error: { code: "not_found", details: { resource: "agent" } } }, 404)],
+  });
+  const uncovered = harness(t);
+  const done = uncovered.run();
+  await until(() => svc.calls.reserve.length === 1 && svc.calls.watch.length >= 3);
+  uncovered.abort.abort();
+  await done;
+  assert.deepEqual(uncovered.log.stops, []);
+  assert.equal(svc.calls.reserve.length, 1);
+  assert.deepEqual(parseReserve(409, { error: { code: "account_changed" } }, A), { kind: "revoked" });
+  assert.deepEqual(parseReserve(409, { error: { code: "idempotency_conflict" } }, A), { kind: "refused" });
+});
+
+test("the gap between watch calls stays inside the service's 2 to 15 second window", () => {
+  assert.deepEqual(WATCH_GAP_MS, { min: 2_000, max: 15_000 });
+});
+
+test("/needwing watch pairs under the account's sign-in and the stored key then watches", async (t) => {
+  const forms = [];
+  const svc = service(t, { watches: [json({ agents: [] })] });
+  const watchFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    const path = new URL(url).pathname;
+    if (path === "/oauth/device_authorization" || path === "/oauth/token") {
+      forms.push({ path, body: new URLSearchParams(request.body) });
+      return path === "/oauth/token"
+        ? json({ access_token: SECRET, token_type: "Bearer", device_id: "device-5", agents: [A], receiver_generation: 2 })
+        : json({ device_code: "dc", user_code: "ABCD-EFGH", verification_uri: `${origin}/activate`, expires_in: 600, interval: 1 });
+    }
+    return watchFetch(url, request);
+  });
+  const account = "9a2f4c10-6b3d-4e8f-8c1a-2d7e5b9f0a33";
+  const fixture = await controllerFixture(t, { paired: false });
+  const withAccount = { ...sampleGrant, accountId: account };
+  const text = await fixture.controller.command("", withAccount, new AbortController().signal);
+  assert.match(text, /ABCD-EFGH/);
+  assert.match(text, new RegExp(`${origin}/activate\\?code=ABCD-EFGH`));
+  await until(async () => (await fixture.credentials.readRecord(WATCH_KEY)) !== undefined, 6_000);
+  const stored = asWatchKey(await fixture.credentials.readRecord(WATCH_KEY), origin);
+  assert.deepEqual({ deviceId: stored.deviceId, generation: stored.generation, accountId: stored.accountId, connection: stored.connection, agents: stored.agents },
+    { deviceId: "device-5", generation: 2, accountId: account, connection: "connection", agents: [A] });
+  assert.equal(forms[0].body.get("kind"), "watch");
+  assert.ok(!JSON.stringify(text).includes(SECRET));
+  assert.equal(await fixture.controller.sync(withAccount, fixture.settings), true);
+  await until(() => svc.calls.watch.length >= 1);
+  assert.equal(svc.calls.watch[0].account, account);
+  // A second ask while paired reports the state and starts no second pairing.
+  assert.match(await fixture.controller.command("", withAccount, new AbortController().signal), /one connection/);
+  assert.equal(forms.filter((form) => form.path === "/oauth/device_authorization").length, 1);
 });

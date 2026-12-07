@@ -6,11 +6,8 @@ import type { WatchKey } from "./watch-pair.js";
 
 /** The longest wait the service allows for one watch call. */
 export const WATCH_WAIT_MS = 25_000;
-/**
- * Gap between two watch calls. The service lets a receiver wait 2 to 15 seconds; the receiver's lease is 12 seconds and
- * is renewed only while a watch is open, so a longer gap would make this route unreachable for the arbiter.
- */
-export const WATCH_GAP_MS = { min: 2_000, max: 8_000 } as const;
+/** Gap between two watch calls: 2 to 15 seconds, which the service's 20-second receiver lease covers with 5 seconds to spare. */
+export const WATCH_GAP_MS = { min: 2_000, max: 15_000 } as const;
 /** How long one change keeps asking to be rung (holds included). The arbiter's own ring deadline is 30 seconds. */
 export const RESERVE_WINDOW_MS = 45_000;
 const HOLD_RETRY_MS = { min: 1_000, max: 15_000 } as const;
@@ -104,7 +101,8 @@ export async function runWatch(options: Options): Promise<void> {
         }
         const error = object(object(await response.json().catch(() => undefined)).error);
         if (response.status === 404) { stop("unsupported"); break; }
-        if (response.status === 401 || response.status === 403) { stop("revoked"); break; }
+        // 409 account_changed: the sign-in moved to another account, so this key no longer belongs to it.
+        if (response.status === 401 || response.status === 403 || error.code === "account_changed") { stop("revoked"); break; }
         if (response.status === 422 && Object.keys(cursors).length) {
           // The service does not know a cursor we sent: start over from "anything pending".
           for (const id of Object.keys(cursors)) delete cursors[id];
@@ -197,9 +195,16 @@ function readWatch(key: WatchKey, cursors: Record<string, string>, signal: Abort
   url.searchParams.set("wait_ms", String(Math.min(WATCH_WAIT_MS, wait)));
   if (Object.keys(cursors).length) url.searchParams.set("cursor", JSON.stringify(cursors));
   return proxiedFetch(url, {
-    headers: { authorization: `Bearer ${key.secret}`, accept: "application/json" },
+    headers: keyHeaders(key),
     signal: boundedSignal(signal, wait + 10_000),
   });
+}
+
+function keyHeaders(key: WatchKey): Record<string, string> {
+  return {
+    authorization: `Bearer ${key.secret}`, accept: "application/json",
+    ...(key.accountId ? { "needwing-expected-account": key.accountId } : {}),
+  };
 }
 
 /** Keep only well-formed Agent states; anything else the service might add is ignored. */
@@ -215,7 +220,13 @@ export function parseAnswer(body: unknown): WatchedAgent[] | undefined {
 }
 
 export function parseReserve(status: number, body: unknown, agent: string): ReserveOutcome {
-  if (status === 404 || status === 405) return { kind: "unsupported" };
+  const error = object(object(body).error);
+  // 404 for an Agent the device does not cover is a refusal; any other 404 means the route is not served.
+  if (status === 404) return object(error.details).resource === "agent" ? { kind: "refused" } : { kind: "unsupported" };
+  if (status === 405) return { kind: "unsupported" };
+  // The arbiter is not on for this Agent, so there is no ring to ask for: the long-poll waiters keep it covered.
+  if (status === 409 && error.code === "arbiter_off") return { kind: "unsupported" };
+  if (status === 409 && error.code === "account_changed") return { kind: "revoked" };
   if (status === 401 || status === 403) return { kind: "revoked" };
   if (status >= 500 || status === 429) return { kind: "retry" };
   if (status !== 200) return { kind: "refused" };
@@ -242,7 +253,7 @@ export function parseReserve(status: number, body: unknown, agent: string): Rese
 export async function httpReserve(origin: string, key: WatchKey, request: ReserveRequest, signal: AbortSignal): Promise<ReserveOutcome> {
   const response = await proxiedFetch(new URL("/v4/inbox/watch/reserve", origin), {
     method: "POST",
-    headers: { authorization: `Bearer ${key.secret}`, accept: "application/json", "content-type": "application/json" },
+    headers: { ...keyHeaders(key), "content-type": "application/json" },
     body: JSON.stringify({
       agent: request.agent, cursor: request.cursor, idempotency_key: request.idempotencyKey, receiver_generation: request.generation,
     }),
