@@ -103,7 +103,7 @@ test("detect: a failing `agy --version` and a missing executable at spawn are re
   const enoent = new FakeAgy(healthyHandlers({ initialize: () => new Promise(() => undefined) }));
   const gone = rig({ peers: [enoent] });
   const pending = gone.adapter.detect();
-  await sleep(10);
+  await waitFor(() => enoent.count("initialize") === 1, 1000, "the adapter to spawn and send initialize");
   enoent.events.emit("error", Object.assign(new Error("spawn agy ENOENT"), { code: "ENOENT" }));
   assert.deepEqual(await pending, { available: false, reason: "not_installed" });
 });
