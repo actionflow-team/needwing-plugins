@@ -20,6 +20,7 @@ export async function fakeAdapter(t, scenario = "normal", options = {}, env = {}
   const adapter = new CodexAdapter({
     launch: { command: process.execPath, args: [FAKE_SERVER] },
     env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1", FAKE_SCENARIO: scenario, FAKE_LOG: logFile, FAKE_MARKER: join(dir, "marker"), ...env },
+    workspaceDir: join(dir, "workspace"),
     wakeTimeoutMs: 3000,
     startupTimeoutMs: 3000,
     ...options,

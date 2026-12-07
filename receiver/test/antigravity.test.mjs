@@ -9,6 +9,7 @@ import {
   AntigravityAdapter,
   AntigravityError,
   DEFAULT_PERMISSION_POLICY,
+  DEFAULT_TIMING,
   decidePermission,
   hostEnv,
 } from "../lib/adapters/antigravity.js";
@@ -599,6 +600,116 @@ test("permissions on the wire: answered during a turn; fs and terminal requests 
   );
   assert.equal(JSON.stringify(events).includes("curl"), false, "events carry no host text");
   await adapter.close();
+});
+
+// ---- T26j: hardening ------------------------------------------------------------------------------------------------------------
+
+test("permissions: a verified Needwing call may carry the kinds a read-only tool gets; execute, edit, delete, move, switch_mode never", () => {
+  for (const kind of [undefined, "other", "read", "fetch", "search"]) {
+    const d = decide(mcpCall("needwing", "needwing_inbox", { kind }));
+    assert.equal(d.allow, true, `kind ${kind}`);
+    assert.deepEqual(d.result, { outcome: { outcome: "selected", optionId: "allow" } }, `kind ${kind}: allow_once`);
+  }
+  for (const kind of ["execute", "edit", "delete", "move", "switch_mode", "think", "banana", 7, null]) {
+    const d = decide(mcpCall("needwing", "needwing_inbox", { kind }));
+    assert.equal(d.allow, false, `kind ${kind}`);
+    assert.deepEqual(d.result, { outcome: { outcome: "selected", optionId: "deny" } }, `kind ${kind}: reject_once`);
+  }
+  // The kind widening is not a widening of identity: everything else still has to match.
+  assert.equal(decide(mcpCall("filesystem", "read_file", { kind: "read" })).allow, false);
+  assert.equal(decide({ toolCallId: "c9", title: "Run mcp_needwing_needwing_inbox", kind: "read" }).allow, false, "no host identity");
+});
+
+test("a permission request is the first sign of work: the wake starts without any output update", async () => {
+  const never = deferred();
+  const peer = new FakeAgy(
+    healthyHandlers({
+      "session/prompt": (params, p) => {
+        void p.ask("session/request_permission", { sessionId: params.sessionId, toolCall: mcpCall("needwing", "needwing_inbox", { kind: "read" }), options: OPTIONS });
+        return never.promise;
+      },
+    }),
+  );
+  const { adapter } = rig({ peers: [peer] });
+  const thread = await adapter.chooseThread({});
+  const t0 = Date.now();
+  assert.deepEqual(await adapter.wake(wakeReq("w1", thread)), { kind: "started" });
+  assert.ok(Date.now() - t0 < FAST.startMs, "resolved on the permission request, not on the start timeout");
+  never.resolve({ stopReason: "end_turn" });
+  await adapter.close();
+});
+
+test("a turn whose only activity was a permission request is not an empty turn", async () => {
+  const peer = new FakeAgy(
+    healthyHandlers({
+      "session/prompt": async (params, p) => {
+        await p.ask("session/request_permission", { sessionId: params.sessionId, toolCall: { toolCallId: "z", title: "x", kind: "execute" }, options: OPTIONS });
+        return { stopReason: "end_turn" }; // refused, so nothing else happened
+      },
+    }),
+  );
+  const { adapter, events } = rig({ peers: [peer] });
+  const thread = await adapter.chooseThread({});
+  assert.deepEqual(await adapter.wake(wakeReq("w1", thread)), { kind: "started" });
+  assert.ok(!guards(events).includes("empty_turn"));
+  await adapter.close();
+});
+
+test("a permission request for a session this adapter does not own is not activity", async () => {
+  const never = deferred();
+  const peer = new FakeAgy(
+    healthyHandlers({
+      "session/prompt": (_params, p) => {
+        void p.ask("session/request_permission", { sessionId: "other-session", toolCall: mcpCall("needwing", "needwing_inbox"), options: OPTIONS });
+        return never.promise;
+      },
+    }),
+  );
+  const { adapter } = rig({ peers: [peer] });
+  const thread = await adapter.chooseThread({});
+  assert.deepEqual(await adapter.wake(wakeReq("w1", thread)), { kind: "failed", reason: "timeout" });
+  never.resolve({ stopReason: "end_turn" });
+  await adapter.close();
+});
+
+test("a wake aborted while the host answered busy is failed, not queued and not prompted again", async () => {
+  const ring = new AbortController();
+  let prompts = 0;
+  const peer = new FakeAgy(
+    healthyHandlers({
+      "session/prompt": (params, p) => {
+        prompts++;
+        if (prompts === 1) {
+          ring.abort(); // the ring ended while the prompt was in flight
+          throw rpcFailure(-32603, "Can't add this prompt ... waiting for a permission or question answer");
+        }
+        p.update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+        return { stopReason: "end_turn" };
+      },
+    }),
+  );
+  const { adapter, delivered } = rig({ peers: [peer] });
+  const thread = await adapter.chooseThread({});
+  assert.deepEqual(await adapter.wake(wakeReq("w1", thread, "agent-1", ring.signal)), { kind: "failed", reason: "timeout" });
+  await sleep(FAST.busyRetryMs * 4);
+  assert.equal(prompts, 1, "an aborted wake is never prompted");
+  assert.equal(delivered.length, 0, "and nothing is reported for it later");
+  await adapter.close();
+});
+
+test("a wake whose ring ended while the session was being opened is never prompted", async () => {
+  const peer = new FakeAgy(healthyHandlers({ "session/resume": async () => { await sleep(300); return { modes: MODES }; } }));
+  const { adapter } = rig({ peers: [peer], timing: { queueMaxWaitMs: 100 } });
+  // An existing session id: opening it (resume) takes longer than the wake's 100 ms deadline.
+  assert.deepEqual(await adapter.wake(wakeReq("w1", { id: "sess-1", title: "x" })), { kind: "failed", reason: "timeout" });
+  assert.equal(peer.count("session/prompt"), 0);
+  await adapter.close();
+});
+
+test("the start budget is longer than a slow first token but inside the 30 s ring deadline", () => {
+  assert.equal(DEFAULT_TIMING.startMs, 20_000);
+  assert.ok(DEFAULT_TIMING.startMs < 30_000);
+  assert.ok(DEFAULT_TIMING.startMs > DEFAULT_TIMING.initMs);
 });
 
 // ---- live smoke (opt in) ---------------------------------------------------------------------------------------------------------
