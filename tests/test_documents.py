@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # The guides that say who can use wake routes.
 GUIDES = ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md")
 ACCOUNT = "a Needwing Account (not a trial)"
-RETIRED_LEVEL = re.compile(r"\bLimited\b|Verified (?:account|level)|limited level")
+# The two levels as the guides named them: in a sentence ("Limited or Verified level",
+# "Verified accounts") and as rows of the README's level table.
+RETIRED_LEVEL = re.compile(r"\bLimited (?:or Verified|level)\b|\| (?:Limited|Verified) \|"
+                           r"|Verified (?:accounts?|level)|limited level")
 SWITCHES = ("NEEDWING_PUSH_USERINFO", "NEEDWING_PUSH_OFFLINE_ACCESS",
             "NEEDWING_PUSH_OPENAI_APPS_CHALLENGE")
 
