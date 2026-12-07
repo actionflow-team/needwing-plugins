@@ -56,16 +56,28 @@ export class RpcConnection {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, Pending>();
   private nextId = 0;
+  /** No more traffic: set by close() and by any failure. NOT the same as the child being gone (see `exited`). */
   private closed = false;
+  /** The child process has really ended (`exit` event). */
+  private exited = false;
+  private closing: Promise<void> | undefined;
 
   private constructor(child: ChildProcessWithoutNullStreams, private readonly handlers: RpcHandlers) {
     this.child = child;
     createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => this.onLine(line));
     // The host logs on stderr; it can carry anything, so it is drained and dropped, never stored or forwarded.
     child.stderr.on("data", () => {});
-    child.stdin.on("error", () => this.shutdown(new RpcClosedError("write", "write to app-server failed")));
-    child.on("error", () => this.shutdown(new RpcClosedError("spawn", "app-server could not start")));
-    child.on("exit", () => this.shutdown(new RpcClosedError("exit", "app-server exited")));
+    // A broken pipe or a child error ends the connection, but the process may live on (with its MCP servers): stop it too.
+    const failAndStop = (reason: RpcClosedError): void => {
+      this.shutdown(reason);
+      void this.close();
+    };
+    child.stdin.on("error", () => failAndStop(new RpcClosedError("write", "write to app-server failed")));
+    child.on("error", () => failAndStop(new RpcClosedError("spawn", "app-server could not start")));
+    child.on("exit", () => {
+      this.exited = true;
+      this.shutdown(new RpcClosedError("exit", "app-server exited"));
+    });
   }
 
   /** Spawn the child. Rejects with {@link RpcClosedError} (`spawn`) when the binary cannot be started. */
@@ -118,17 +130,27 @@ export class RpcConnection {
     this.write({ method, params });
   }
 
-  /** Stop the child. Idempotent. Closing stdin lets app-server exit on its own; the kill is the backstop. */
-  close(): Promise<void> {
-    if (this.closed) return Promise.resolve();
-    return new Promise((resolve) => {
-      this.child.once("exit", () => resolve());
-      this.shutdown(new RpcClosedError("closed", "app-server connection closed"));
-      setTimeout(() => {
+  /**
+   * Stop the child. Idempotent. Closing stdin lets app-server exit on its own, SIGTERM asks it to, and SIGKILL after `graceMs` is the
+   * backstop (mirrors acp/rpc.ts). A connection that already failed for another reason (a broken pipe, a spawn error) has `closed`
+   * set but may still have a live child, so this never returns early on `closed`, only once the child has really exited.
+   */
+  close(graceMs = 1500): Promise<void> {
+    if (this.exited) return Promise.resolve();
+    this.closing ??= new Promise<void>((resolve) => {
+      const killer = setTimeout(() => {
         this.child.kill("SIGKILL");
         resolve();
-      }, 1500).unref();
+      }, graceMs);
+      killer.unref();
+      this.child.once("exit", () => {
+        clearTimeout(killer);
+        resolve();
+      });
+      this.shutdown(new RpcClosedError("closed", "app-server connection closed"));
+      this.child.kill("SIGTERM");
     });
+    return this.closing;
   }
 
   private write(message: Record<string, unknown>): boolean {

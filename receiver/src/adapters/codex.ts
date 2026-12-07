@@ -8,7 +8,11 @@
 // never guessed; where the protocol cannot express something the comment says so ("GAP").
 
 import { execFile } from "node:child_process";
+import { chmod, lstat, mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { wakePrompt, type DetectResult, type HostAdapter, type ThreadRef, type WakeOutcome, type WakeRequest } from "../adapter.js";
+import { hostEnv } from "../host-env.js";
 import { RpcClosedError, RpcConnection, RpcError, type RpcHandlers } from "./codex-rpc.js";
 
 /** First codex-cli release whose protocol this adapter was verified against. Older builds answer `unsupported_version`. */
@@ -31,6 +35,20 @@ export const CODEX_UNATTENDED_POLICY = Object.freeze({
 } as const);
 
 /**
+ * R16 (T26j): the read-only sandbox still lets a shell READ the whole disk (~/.ssh, ~/.aws) while a Needwing tool is auto-approved, so a
+ * prompt-injected wake could read a secret and send it out through `needwing_send`. The shell is therefore switched off for every turn
+ * this adapter runs; only MCP tools remain.
+ *
+ * `features.shell_tool = false` is the vendor's own switch: openai/codex `codex-rs/core/src/tools/spec_plan.rs::add_shell_tools` returns
+ * before registering `exec_command` / `write_stdin` when `Feature::ShellTool` (key `shell_tool`, stable, default on) is off, so the model is
+ * never offered a shell. Checked on codex-cli 0.172.0 by capturing the `tools` a turn sends to a local mock model server: with the key
+ * the list has no `exec_command`/`write_stdin`; without it it does. `view_image` (reads any image file on disk) and `multi_agent`
+ * (sub-agents) are switched off too; those two are best effort (a future release may drop the key), the shell key is verified at startup.
+ * Passed as `-c` on our own child, so it applies to every thread it loads (new or resumed) and never edits the user's config.toml.
+ */
+export const CODEX_UNATTENDED_FEATURES = Object.freeze({ shell_tool: false, view_image: false, multi_agent: false } as const);
+
+/**
  * GAP (protocol): `approvalPolicy: "never"` + a read-only sandbox does NOT let an MCP tool run. Vendor source
  * `codex-rs/codex-mcp/src/mcp/mod.rs::mcp_permission_prompt_is_auto_approved` auto-approves an MCP prompt only when the tool's
  * `approval_mode` is `approve`, or the policy is `never` AND the sandbox allows full disk write. Otherwise the prompt is unanswerable
@@ -51,8 +69,12 @@ export interface CodexLaunch {
 export interface CodexAdapterOptions {
   /** The codex executable. Default `codex`. */
   readonly command?: string;
-  /** Working directory for the app-server child; new threads inherit it as their cwd. Default: the receiver's cwd. */
-  readonly cwd?: string;
+  /**
+   * Empty directory the app-server child and every NEW thread run in, so a project's own config and files are never in reach.
+   * Default `~/.needwing/receiver/codex-workspace`, created mode 0700. (Resumed threads keep their own cwd: it is the user's.)
+   */
+  readonly workspaceDir?: string;
+  /** The environment the child starts from. `NEEDWING_*` entries are always removed. Default: the receiver's own. */
   readonly env?: NodeJS.ProcessEnv;
   /** Name of the Needwing MCP server in the user's Codex config (`[mcp_servers.<name>]`). Default `needwing`. */
   readonly mcpServerName?: string;
@@ -67,8 +89,13 @@ export interface CodexAdapterOptions {
   readonly wakeTimeoutMs?: number;
   /** Timeout for `initialize` and for `detect()` probes. Default 8000 ms. */
   readonly startupTimeoutMs?: number;
-  /** A `queued` wake is dropped with `failed/timeout` after this long. Default 10 minutes. */
+  /**
+   * A `queued` wake is dropped with `failed/timeout` this long after `wake()` was called (an absolute deadline: re-queueing never
+   * extends it). Default 30 s, the arbiter's ring deadline.
+   */
   readonly queuedMaxAgeMs?: number;
+  /** Most wakes held while their threads are busy, across all threads. More are `failed/host_unavailable`. Default 32. */
+  readonly queueMax?: number;
   /** Content-free diagnostics: codes and ids only, never host output. */
   readonly log?: (event: CodexLogEvent) => void;
 }
@@ -98,9 +125,13 @@ export function codexLaunchArgs(options: Pick<CodexAdapterOptions, "mcpServerNam
   const server = options.mcpServerName ?? DEFAULT_MCP_SERVER_NAME;
   if (!BARE_KEY.test(server)) throw new TypeError("mcpServerName must be a bare TOML key");
   const args = ["app-server", "-c", `approval_policy="${CODEX_UNATTENDED_POLICY.approvalPolicy}"`, "-c", `sandbox_mode="${CODEX_UNATTENDED_POLICY.sandbox}"`];
+  for (const [feature, enabled] of Object.entries(CODEX_UNATTENDED_FEATURES)) args.push("-c", `features.${feature}=${enabled}`);
   if (options.approveTools === undefined) {
     args.push("-c", `mcp_servers.${server}.default_tools_approval_mode="approve"`);
   } else {
+    // A narrow list: pin the server default to `prompt` (cancelled under approval `never`) so a wider default in the user's
+    // config.toml cannot approve the tools that are not listed.
+    args.push("-c", `mcp_servers.${server}.default_tools_approval_mode="prompt"`);
     for (const tool of options.approveTools) {
       if (!BARE_KEY.test(tool)) throw new TypeError("approveTools entries must be bare TOML keys");
       args.push("-c", `mcp_servers.${server}.tools.${tool}.approval_mode="approve"`);
@@ -170,6 +201,8 @@ interface ThreadState {
   activeTurnId?: string;
   /** Turns this adapter started, i.e. turns that run under {@link CODEX_UNATTENDED_POLICY}. */
   readonly ours: Set<string>;
+  /** The last turn ids that completed. `turn/completed` can arrive before the `turn/start` response; such a turn must not be marked active. */
+  readonly completed: Set<string>;
   /** Serialises wakes per thread so two rings never both `turn/start`. */
   lock: Promise<unknown>;
 }
@@ -177,16 +210,28 @@ interface ThreadState {
 interface Session {
   readonly rpc: RpcConnection;
   readonly threads: Map<string, ThreadState>;
+  /** The empty directory new threads start in. */
+  readonly workspace: string;
 }
 
-interface QueuedWake {
+/** One wake as the adapter carries it: the request plus the absolute deadline fixed when `wake()` was called. */
+interface WakeContext {
   readonly agentId: string;
   readonly wakeId: string;
   readonly threadId: string;
-  readonly timer: NodeJS.Timeout;
+  readonly signal: AbortSignal | undefined;
+  /** Epoch ms. Never moved: a wake that is queued again keeps the deadline it started with. */
+  readonly expiresAt: number;
+}
+
+interface QueuedWake extends WakeContext {
+  timer?: NodeJS.Timeout;
+  onAbort?: () => void;
 }
 
 type Deadline = AbortSignal;
+
+const COMPLETED_MEMORY = 64;
 
 const failed = (reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): WakeOutcome => ({ kind: "failed", reason });
 
@@ -198,6 +243,8 @@ export class CodexAdapter implements HostAdapter {
   private readonly wakeTimeoutMs: number;
   private readonly startupTimeoutMs: number;
   private readonly queuedMaxAgeMs: number;
+  private readonly queueMax: number;
+  private readonly workspaceDir: string;
   private session?: Promise<Session>;
   private liveSession?: Session;
   private closed = false;
@@ -209,7 +256,9 @@ export class CodexAdapter implements HostAdapter {
     this.launch = options.launch ?? { command: this.command, args: codexLaunchArgs(options) };
     this.wakeTimeoutMs = options.wakeTimeoutMs ?? 9000;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 8000;
-    this.queuedMaxAgeMs = options.queuedMaxAgeMs ?? 10 * 60_000;
+    this.queuedMaxAgeMs = options.queuedMaxAgeMs ?? 30_000;
+    this.queueMax = options.queueMax ?? 32;
+    this.workspaceDir = resolve(options.workspaceDir ?? join(homedir(), ".needwing", "receiver", "codex-workspace"));
   }
 
   // ---- HostAdapter -------------------------------------------------------------------------------------------------------
@@ -244,7 +293,11 @@ export class CodexAdapter implements HostAdapter {
       }
       const title = choice.title ?? "Needwing";
       const { approvalPolicy, approvalsReviewer, sandbox } = CODEX_UNATTENDED_POLICY;
-      const started = (await session.rpc.request("thread/start", { approvalPolicy, approvalsReviewer, sandbox }, { timeoutMs: this.startupTimeoutMs, signal })) as StartLike;
+      const started = (await session.rpc.request(
+        "thread/start",
+        { approvalPolicy, approvalsReviewer, sandbox, cwd: session.workspace },
+        { timeoutMs: this.startupTimeoutMs, signal },
+      )) as StartLike;
       this.requirePinned(started);
       const id = started.thread?.id;
       if (typeof id !== "string") throw new CodexAdapterError("protocol_error");
@@ -260,7 +313,8 @@ export class CodexAdapter implements HostAdapter {
   }
 
   async wake(request: WakeRequest): Promise<WakeOutcome> {
-    const outcome = await this.safeDeliver(request.agentId, request.wakeId, request.thread.id, request.signal);
+    const ctx: WakeContext = { agentId: request.agentId, wakeId: request.wakeId, threadId: request.thread.id, signal: request.signal, expiresAt: Date.now() + this.queuedMaxAgeMs };
+    const outcome = await this.safeDeliver(ctx);
     this.options.log?.({ event: "wake", outcome: outcome.kind, ...(outcome.kind === "failed" ? { reason: outcome.reason } : {}), threadId: request.thread.id });
     return outcome;
   }
@@ -288,21 +342,24 @@ export class CodexAdapter implements HostAdapter {
   // ---- delivery ----------------------------------------------------------------------------------------------------------
 
   /** Never throws: every error becomes a `failed` outcome. */
-  private async safeDeliver(agentId: string, wakeId: string, threadId: string, external: AbortSignal | undefined): Promise<WakeOutcome> {
+  private async safeDeliver(ctx: WakeContext): Promise<WakeOutcome> {
     if (this.closed) return failed("host_unavailable");
-    const signals = [AbortSignal.timeout(this.wakeTimeoutMs)];
-    if (external) signals.push(external);
+    // The wake's own absolute deadline bounds the delivery too: a wake picked up from the queue just before it expires must not
+    // be started up to `wakeTimeoutMs` after its ring is over.
+    const signals = [AbortSignal.timeout(Math.max(1, Math.min(this.wakeTimeoutMs, ctx.expiresAt - Date.now())))];
+    if (ctx.signal) signals.push(ctx.signal);
     const deadline = AbortSignal.any(signals);
     try {
       const session = await this.ensureSession(deadline);
-      const state = this.threadState(session, threadId);
-      return await this.serialised(state, () => this.deliver(session, state, agentId, wakeId, threadId, deadline));
+      const state = this.threadState(session, ctx.threadId);
+      return await this.serialised(state, () => this.deliver(session, state, ctx, deadline));
     } catch (error) {
       return failed(this.classify(error, "turn"));
     }
   }
 
-  private async deliver(session: Session, state: ThreadState, agentId: string, wakeId: string, threadId: string, deadline: Deadline): Promise<WakeOutcome> {
+  private async deliver(session: Session, state: ThreadState, ctx: WakeContext, deadline: Deadline): Promise<WakeOutcome> {
+    const { wakeId, threadId } = ctx;
     if (!state.ready) await this.resume(session, threadId, deadline);
 
     // The user (or anything we did not start) is on the thread: never interrupt, never add input to a turn that runs under a
@@ -310,7 +367,7 @@ export class CodexAdapter implements HostAdapter {
     // steering a foreign turn would run our prompt under the user's policy.
     const foreignTurn = state.activeTurnId !== undefined && !state.ours.has(state.activeTurnId);
     if (state.blocked || foreignTurn || (state.status === "active" && state.activeTurnId === undefined)) {
-      return this.enqueue(agentId, wakeId, threadId);
+      return this.enqueue(ctx);
     }
 
     if (state.activeTurnId !== undefined) {
@@ -324,7 +381,7 @@ export class CodexAdapter implements HostAdapter {
         if (!/no active turn/i.test(error.message)) {
           state.activeTurnId = undefined;
           state.status = "unknown";
-          return this.enqueue(agentId, wakeId, threadId);
+          return this.enqueue(ctx);
         }
         state.activeTurnId = undefined;
         state.status = "idle";
@@ -338,10 +395,13 @@ export class CodexAdapter implements HostAdapter {
     };
     const turnId = started.turn?.id;
     if (typeof turnId !== "string") return failed("protocol_error");
-    state.ours.add(turnId);
-    if (started.turn?.status === "inProgress") {
-      state.activeTurnId = turnId;
-      state.status = "active";
+    // `turn/completed` may have been read before this response: such a turn is over and must not become the active one.
+    if (!state.completed.has(turnId)) {
+      state.ours.add(turnId);
+      if (started.turn?.status === "inProgress") {
+        state.activeTurnId = turnId;
+        state.status = "active";
+      }
     }
     return { kind: "started" };
   }
@@ -400,31 +460,54 @@ export class CodexAdapter implements HostAdapter {
    * running, or the thread waits on approval/input, or we cannot tell. We deliver when `thread/status/changed` or `turn/completed`
    * says the thread went idle.
    */
-  private enqueue(agentId: string, wakeId: string, threadId: string): WakeOutcome {
-    const list = this.queue.get(threadId) ?? [];
-    if (!list.some((entry) => entry.agentId === agentId && entry.wakeId === wakeId)) {
-      const timer = setTimeout(() => this.expire(threadId, agentId, wakeId), this.queuedMaxAgeMs);
-      timer.unref();
-      list.push({ agentId, wakeId, threadId, timer });
-      this.queue.set(threadId, list);
+  private enqueue(ctx: WakeContext): WakeOutcome {
+    // Abort and the deadline are checked first: a wake nobody waits for any more must not sit in the queue.
+    if (ctx.signal?.aborted || Date.now() >= ctx.expiresAt) return failed("timeout");
+    const list = this.queue.get(ctx.threadId) ?? [];
+    if (list.some((entry) => entry.agentId === ctx.agentId && entry.wakeId === ctx.wakeId)) return { kind: "queued" };
+    if (this.queuedCount() >= this.queueMax) return failed("host_unavailable");
+    const entry: QueuedWake = { ...ctx };
+    // The timer runs to the wake's own absolute deadline, never `now + max age`, so queueing again cannot extend it.
+    entry.timer = setTimeout(() => this.drop(entry), Math.max(1, ctx.expiresAt - Date.now()));
+    entry.timer.unref();
+    if (ctx.signal) {
+      entry.onAbort = () => this.drop(entry);
+      ctx.signal.addEventListener("abort", entry.onAbort, { once: true });
     }
+    list.push(entry);
+    this.queue.set(ctx.threadId, list);
     return { kind: "queued" };
   }
 
-  private expire(threadId: string, agentId: string, wakeId: string): void {
-    const list = this.queue.get(threadId) ?? [];
-    const index = list.findIndex((entry) => entry.agentId === agentId && entry.wakeId === wakeId);
+  private queuedCount(): number {
+    let count = 0;
+    for (const list of this.queue.values()) count += list.length;
+    return count;
+  }
+
+  private disarm(entry: QueuedWake): void {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = undefined;
+    if (entry.onAbort) entry.signal?.removeEventListener("abort", entry.onAbort);
+    entry.onAbort = undefined;
+  }
+
+  /** The deadline passed or the request was aborted while the wake waited for an idle thread. */
+  private drop(entry: QueuedWake): void {
+    const list = this.queue.get(entry.threadId) ?? [];
+    const index = list.indexOf(entry);
     if (index < 0) return;
     list.splice(index, 1);
-    if (list.length === 0) this.queue.delete(threadId);
-    this.emit(agentId, wakeId, failed("timeout"));
+    if (list.length === 0) this.queue.delete(entry.threadId);
+    this.disarm(entry);
+    this.emit(entry.agentId, entry.wakeId, failed("timeout"));
   }
 
   private dropAllQueued(reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): void {
     const all = [...this.queue.values()].flat();
     this.queue.clear();
     for (const entry of all) {
-      clearTimeout(entry.timer);
+      this.disarm(entry);
       this.emit(entry.agentId, entry.wakeId, failed(reason));
     }
   }
@@ -444,12 +527,16 @@ export class CodexAdapter implements HostAdapter {
     const list = this.queue.get(threadId);
     if (!list || list.length === 0) return;
     this.queue.delete(threadId);
+    for (const entry of list) this.disarm(entry);
     for (const [index, entry] of list.entries()) {
-      clearTimeout(entry.timer);
-      const outcome = await this.safeDeliver(entry.agentId, entry.wakeId, threadId, undefined);
+      // Disarmed while earlier entries deliver, so check here whether this one is still wanted.
+      const outcome = entry.signal?.aborted || Date.now() >= entry.expiresAt ? failed("timeout") : await this.safeDeliver(entry);
       if (outcome.kind === "queued") {
-        // Still busy: safeDeliver re-queued it (with a fresh timer). Keep the rest behind it, in order.
-        for (const rest of list.slice(index + 1)) this.enqueue(rest.agentId, rest.wakeId, threadId);
+        // Still busy: safeDeliver re-queued it under its ORIGINAL deadline. Keep the rest behind it, in order.
+        for (const rest of list.slice(index + 1)) {
+          const again = this.enqueue(rest);
+          if (again.kind !== "queued") this.emit(rest.agentId, rest.wakeId, again);
+        }
         return;
       }
       this.options.log?.({ event: "wake", outcome: outcome.kind, ...(outcome.kind === "failed" ? { reason: outcome.reason } : {}), threadId });
@@ -485,8 +572,9 @@ export class CodexAdapter implements HostAdapter {
         if (!this.closed) this.dropAllQueued("host_unavailable");
       },
     };
-    const rpc = await RpcConnection.open({ command: this.launch.command, args: this.launch.args, env: this.options.env, cwd: this.options.cwd }, handlers);
-    const opened: Session = { rpc, threads: new Map() };
+    const workspace = await this.prepareWorkspace();
+    const rpc = await RpcConnection.open({ command: this.launch.command, args: this.launch.args, env: hostEnv(this.options.env ?? process.env), cwd: workspace }, handlers);
+    const opened: Session = { rpc, threads: new Map(), workspace };
     session.current = opened;
     try {
       await rpc.request(
@@ -498,12 +586,44 @@ export class CodexAdapter implements HostAdapter {
         { timeoutMs: this.startupTimeoutMs },
       );
       rpc.notify("initialized", {});
+      await this.requireShellOff(rpc, workspace);
     } catch (error) {
       await rpc.close();
       throw error;
     }
     this.liveSession = opened;
     return opened;
+  }
+
+  /**
+   * The empty, owner-only directory the child runs in. Created on first use; an existing one must be a real directory we own (not a
+   * symlink someone planted) and is tightened to 0700.
+   */
+  private async prepareWorkspace(): Promise<string> {
+    const dir = this.workspaceDir;
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const info = await lstat(dir);
+      if (!info.isDirectory()) throw new CodexAdapterError("host_unavailable");
+      if (process.platform !== "win32") {
+        if (typeof process.getuid === "function" && info.uid !== process.getuid()) throw new CodexAdapterError("host_unavailable");
+        if ((info.mode & 0o077) !== 0) await chmod(dir, 0o700);
+      }
+      return dir;
+    } catch (error) {
+      throw error instanceof CodexAdapterError ? error : new CodexAdapterError("host_unavailable");
+    }
+  }
+
+  /**
+   * R16: an unattended turn must not have a shell. A `-c` override that the host does not recognise is only a warning, and managed
+   * requirements can force a feature on, so read the EFFECTIVE config back and refuse to run unless the shell is off.
+   */
+  private async requireShellOff(rpc: RpcConnection, workspace: string): Promise<void> {
+    const response = (await rpc.request("config/read", { includeLayers: false, cwd: workspace }, { timeoutMs: this.startupTimeoutMs })) as {
+      config?: { features?: Record<string, unknown> | null } | null;
+    };
+    if (response?.config?.features?.shell_tool !== false) throw new CodexAdapterError("policy_refused");
   }
 
   private onNotification(session: Session, method: string, params: unknown): void {
@@ -513,10 +633,14 @@ export class CodexAdapter implements HostAdapter {
     const state = session.threads.get(threadId);
     if (!state) return;
     if (method === "turn/started" && typeof body.turn?.id === "string") {
+      if (state.completed.has(body.turn.id)) return; // read out of order: that turn is already over
       state.activeTurnId = body.turn.id;
       state.status = "active";
     } else if (method === "turn/completed" && typeof body.turn?.id === "string") {
-      if (state.activeTurnId === body.turn.id) {
+      state.completed.add(body.turn.id);
+      if (state.completed.size > COMPLETED_MEMORY) state.completed.delete(state.completed.values().next().value as string);
+      // Also when we never saw which turn is active (status active, id unknown): a completion then ends what we could not name.
+      if (state.activeTurnId === undefined || state.activeTurnId === body.turn.id) {
         state.activeTurnId = undefined;
         state.status = "idle";
         state.blocked = false;
@@ -542,7 +666,7 @@ export class CodexAdapter implements HostAdapter {
   private threadState(session: Session, threadId: string): ThreadState {
     let state = session.threads.get(threadId);
     if (!state) {
-      state = { ready: false, status: "unknown", blocked: false, ours: new Set(), lock: Promise.resolve() };
+      state = { ready: false, status: "unknown", blocked: false, ours: new Set(), completed: new Set(), lock: Promise.resolve() };
       session.threads.set(threadId, state);
     }
     return state;
