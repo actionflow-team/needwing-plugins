@@ -105,6 +105,11 @@ const REUSE_WARNINGS: Record<HostKind, string> = {
     "Pair without --thread to get a new session.",
 };
 
+/** Shown for every Codex pairing, new thread or reused: what an unattended Codex turn can still reach after the receiver switched the shell off. */
+const CODEX_REACH_NOTE =
+  "Note: unattended Codex turns have no shell, but tools of other MCP servers that you auto-approved in ~/.codex/config.toml, and Codex's hosted web_search,\n" +
+  "stay reachable to them.";
+
 export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
   const io: CliIo = deps.io ?? { out: (text) => process.stdout.write(`${text}\n`), err: (text) => process.stderr.write(`${text}\n`) };
@@ -172,6 +177,7 @@ async function pair(parsed: Parsed, path: string, env: NodeJS.ProcessEnv, io: Cl
     const sameHost = existing?.host === kind;
     const reused = explicitThread !== undefined ? explicitThread : sameHost ? existing.thread.id : undefined;
     if (reused !== undefined) io.err(REUSE_WARNINGS[kind]);
+    if (kind === "codex") io.err(CODEX_REACH_NOTE);
     let thread: ThreadRef;
     try {
       thread = await adapter.chooseThread({

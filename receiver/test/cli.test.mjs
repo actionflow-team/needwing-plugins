@@ -76,6 +76,28 @@ test("T26o: the reuse warning for Codex says the thread's earlier context is vis
   assert.match(text, /pre-approved/);
 });
 
+test("the Codex pairing note about other MCP servers and web_search is printed for a NEW thread and for a reused one, and not for Antigravity", async (t) => {
+  const note = (text) => {
+    assert.match(text, /other MCP servers/i);
+    assert.match(text, /~\/\.codex\/config\.toml/);
+    assert.match(text, /web_search/);
+    assert.match(text, /unattended/i);
+  };
+  const fresh = await setup(t);
+  assert.equal(await runCli(["pair", "--origin", fresh.server.origin, "--host", "codex"], { env: fresh.env, io: fresh.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
+  assert.equal(fresh.err.join("\n").includes("existing thread is reused"), false, "a new thread has no reuse warning");
+  note(fresh.err.join("\n"));
+
+  const reused = await setup(t);
+  assert.equal(await runCli(["pair", "--origin", reused.server.origin, "--host", "codex", "--thread", "thr_mine"], { env: reused.env, io: reused.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
+  note(reused.err.join("\n"));
+  assert.equal(reused.err.join("\n").split("web_search").length - 1, 1, "said once, not twice");
+
+  const agy = await setup(t);
+  assert.equal(await runCli(["pair", "--origin", agy.server.origin, "--host", "antigravity"], { env: agy.env, io: agy.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
+  assert.equal(agy.err.join("\n").includes("web_search"), false);
+});
+
 test("T26o: the reuse warning for Antigravity says only the receiver's own workspace session is accepted, and why", async (t) => {
   const s = await setup(t);
   assert.equal(await runCli(["pair", "--origin", s.server.origin, "--host", "antigravity", "--thread", "sess_mine"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
