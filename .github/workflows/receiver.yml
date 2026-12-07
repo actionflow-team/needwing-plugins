@@ -1,0 +1,51 @@
+name: Receiver
+
+on:
+  pull_request:
+    paths:
+      - "receiver/**"
+      - ".github/workflows/receiver.yml"
+  push:
+    paths:
+      - "receiver/**"
+      - ".github/workflows/receiver.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  receiver:
+    name: receiver (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The package supports Node >= 20; 24 is the version the other packages in this repo build on.
+        node: ["20", "24"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: receiver/package-lock.json
+
+      - name: Install dependencies
+        working-directory: receiver
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: receiver
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: receiver
+        run: npm run build
+
+      - name: Unit tests (fake app-server; the live smoke tests stay skipped)
+        working-directory: receiver
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node --test test/*.test.mjs
