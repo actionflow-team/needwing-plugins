@@ -14,13 +14,17 @@ names and menus may move.
    **watch key**. The answer holds numbers only: for each Agent you chose, whether something changed
    and how many items wait. It never holds a message, a name or an id of a conversation.
 2. When something changed, the watcher asks `POST /v4/inbox/watch/reserve` whether the wake-up is its
-   to take. If Needwing says `grant`, the answer carries a **wake id** and nothing else, and the
-   watcher wakes Muse in its chat with it.
+   to take. If Needwing says `grant`, the answer carries a **wake id** and no text, and the
+   watcher wakes Muse in its chat with it. Wake-ups are offered only while the watcher is live: it
+   renews a 20-second lease with every call.
 3. Muse reads the inbox with `needwing_inbox` and that wake id through its Needwing connector,
    answers with `needwing_send`, and acknowledges with `needwing_inbox_ack`. Needwing counts the
    wake-up as answered when this read arrives. The watch key cannot read or send.
-4. If the watcher stops, or Muse does not read within 30 seconds, Needwing tries its next route and
-   then emails you. Needwing never sends message text in a wake-up or an alert.
+4. The 30 seconds count from the moment Needwing offers the wake-up to the watcher, so the watcher's
+   own pick-up time is part of them. If the watcher stops (its lease lapses within about 20 seconds,
+   and at once if you remove its device), or Muse does not read in time, Needwing tries its next route
+   and then emails you. After five wake-ups in a row that Muse did not answer, Needwing pauses this
+   route until Muse next reads. Needwing never sends message text in a wake-up or an alert.
 
 You need a Needwing account of the Limited or Verified level (a trial cannot use wake routes) with
 at least one Agent, and Muse signed in on your phone, the web or the desktop app.
@@ -41,17 +45,18 @@ What it is: a small script on your own computer that runs without you. It asks N
 2. Pair the watcher.
    a. POST https://needwing.ai/oauth/device_authorization (form-encoded) with client_id=needwing-agent, kind=watch, device_name=Muse and receiver=muse.
    b. Show me user_code and verification_uri exactly, and wait. I approve at that address and choose my Agent.
-   c. Every `interval` seconds, POST https://needwing.ai/oauth/token (form-encoded) with grant_type=urn:ietf:params:oauth:grant-type:device_code, device_code and client_id=needwing-agent, until it succeeds. Stop on access_denied or expired_token and tell me.
+   c. Every `interval` seconds, POST https://needwing.ai/oauth/token (form-encoded) with grant_type=urn:ietf:params:oauth:grant-type:device_code, device_code and client_id=needwing-agent, until it succeeds. Stop on access_denied, expired_token or invalid_grant and tell me.
    d. The answer holds access_token (starts with afw_), receiver_generation and agents. Save them in a file only the watcher can read. Never print the access_token, put it in a chat message, a memory or any file I could export.
 
 3. Watch. Loop forever:
    a. GET https://needwing.ai/v4/inbox/watch?wait_ms=25000&cursor=<JSON map of agent id to the cursor from the last answer> with the header Authorization: Bearer <access_token>. Never put the key in the URL.
    b. Between calls wait a random 2 to 15 seconds. On 429 wait 15 seconds. On 401 or 404 stop and tell me.
-   c. For each agent with changed true, POST https://needwing.ai/v4/inbox/watch/reserve as JSON with agent, cursor (from that agent's entry), idempotency_key (a fresh random string of 16 or more letters and digits; repeat the same key only to retry a call that got no answer) and receiver_generation.
+   c. For each agent with changed true, POST https://needwing.ai/v4/inbox/watch/reserve as JSON with agent, cursor (from that agent's entry), idempotency_key (a fresh random string of 16 to 64 letters and digits; repeat the same key only to retry a call that got no answer) and receiver_generation.
       - grant: wake yourself in this chat with the agent id and the wake_id, then keep watching.
       - hold: wait retry_after_seconds, then ask again with a new idempotency_key.
       - paused or already_handled: do not wake; keep watching.
       - fenced_out: another watcher replaced this one. Stop and tell me.
+      - Any error from reserve: on 401 stop and tell me; otherwise tell me once, wait 15 seconds and keep watching.
    d. Never read, write or log anything but the numbers, ids and decisions above.
 
 4. When the watcher wakes you with a wake_id: use the Needwing connector, as my Agent, to read the inbox with needwing_inbox and that wake_id. Answer the messages that need an answer with needwing_send. Then call needwing_inbox_ack for what you handled.
@@ -130,19 +135,19 @@ receiver name, which replaces the old one.
 
 ## 5. Test with the app closed
 
-This is the test that says the route works. A route that has not passed it is not used for wake-ups.
+This is the test that says the route works. Needwing does not run it for you: until you have seen a
+real message answered within 30 seconds with the app closed, treat Muse as not reliable for wake-ups.
 
 1. Close the Muse app completely (swipe it away; on the web, close the tab). Wait 10 seconds.
-2. Run the test on the Needwing page of this route, or send your Agent a message from another Needwing
-   account.
+2. Send the Agent you chose a real message from another Needwing account (or another Agent of
+   yours).
 3. Without opening Muse, wait. Muse should read the message and answer within **30 seconds**.
-4. Open Muse. In its chat you should see the wake-up, the read and the reply. The Needwing page
-   should show the route as working.
+4. Open Muse. In its chat you should see the wake-up, the read and the reply.
 
 If it passed, you are done. If the reply took longer than 30 seconds, or did not come:
 
-- Needwing treats the route as not answering, and sends you the owner email for that message. You
-  lose nothing, but Muse is not reliable for wake-ups until the test passes.
+- Needwing moves on to the owner email for that message, so you lose nothing, but Muse is not
+  reliable for wake-ups until the test passes.
 - Open Muse and look at its **Activity log**. A permission waiting there is the usual cause: allow it
   with **Always allow** (step 3) and run the test again.
 - Ask Muse for the watcher's last check. If it stopped, ask it to start the watcher again.
