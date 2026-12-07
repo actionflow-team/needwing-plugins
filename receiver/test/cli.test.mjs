@@ -67,6 +67,35 @@ test("pairing again keeps the receiver name (the next generation supersedes the 
   assert.equal((await loadConfig(s.path)).thread.id, "thr_1");
 });
 
+test("T26o: the reuse warning for Codex says the thread's earlier context is visible to unattended turns", async (t) => {
+  const s = await setup(t);
+  assert.equal(await runCli(["pair", "--origin", s.server.origin, "--host", "codex", "--thread", "thr_mine"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
+  const text = s.err.join("\n");
+  assert.match(text, /earlier context/i);
+  assert.match(text, /needwing_send/);
+  assert.match(text, /pre-approved/);
+});
+
+test("T26o: the reuse warning for Antigravity says only the receiver's own workspace session is accepted, and why", async (t) => {
+  const s = await setup(t);
+  assert.equal(await runCli(["pair", "--origin", s.server.origin, "--host", "antigravity", "--thread", "sess_mine"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
+  const text = s.err.join("\n");
+  assert.match(text, /receiver's own (empty )?workspace/);
+  assert.match(text, /without asking/);
+  assert.doesNotMatch(text, /read-only sandbox/, "that is the Codex wording; agy has no such sandbox policy to keep");
+});
+
+test("T26o: pairing with an Antigravity session in a project is refused with exit 6, a plain explanation, and nothing stored", async (t) => {
+  const s = await setup(t);
+  const refused = Object.assign(new Error("policy_refused"), { code: "policy_refused" });
+  const code = await runCli(["pair", "--origin", s.server.origin, "--host", "antigravity", "--thread", "proj"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost({ chooseError: refused }) });
+  assert.equal(code, EXIT.hostConfig);
+  assert.match(s.err.join("\n"), /not in the receiver's (own )?workspace/);
+  assert.match(s.err.join("\n"), /without --thread/);
+  assert.equal(s.server.calls.device.length, 0, "the owner is not asked to approve a device that cannot be used");
+  assert.equal(await loadConfig(s.path), undefined);
+});
+
 test("pair: a denied code stores nothing; no usable host and a bad --host fail before the owner is bothered", async (t) => {
   const s = await setup(t, { token: () => reply(400, { error: "access_denied" }) });
   const host = fakeHost();

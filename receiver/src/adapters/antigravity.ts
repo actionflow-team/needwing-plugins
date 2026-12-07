@@ -34,11 +34,14 @@
 //      option, which the host would remember). Unknown agent-to-client requests (fs/*, terminal/*) get "method not found";
 //      the client advertises no capabilities.
 //   4. New sessions open in a dedicated empty workspace directory, so "workspace only" file access means nothing of the user's.
+//   5. An existing session is used only if the host reports its cwd and that cwd is the receiver's own workspace (T26o). The Default
+//      preset reads files and runs sandboxed commands inside a session's workspace WITHOUT a `session/request_permission`, so the gate in 3
+//      never sees them; in the user's project that is `.env`, readable while `needwing_send` is allowed. Unknown location = refused.
 
 import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { wakePrompt } from "../adapter.js";
 import type { DetectResult, HostAdapter, ThreadRef, WakeOutcome, WakeRequest } from "../adapter.js";
 import { ConnectionClosedError, RpcError, RpcPeer, RpcTimeoutError } from "../acp/rpc.js";
@@ -275,6 +278,16 @@ class ThreadState {
 
 const failed = (reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): WakeOutcome => ({ kind: "failed", reason });
 
+/** Same directory, however either side spells it (trailing slash, `.` segments, a symlinked parent). */
+async function sameDirectory(a: string, b: string): Promise<boolean> {
+  if (resolve(a) === resolve(b)) return true;
+  try {
+    return (await realpath(a)) === (await realpath(b));
+  } catch {
+    return false; // one of them does not exist (yet): not the same place
+  }
+}
+
 /** Map any error to the wake failure reasons the shared interface allows. */
 function failureFor(error: unknown): WakeOutcome {
   if (error instanceof AntigravityError) {
@@ -399,11 +412,16 @@ export class AntigravityAdapter implements HostAdapter {
         const known = this.threads.has(id);
         const thread = this.thread(id);
         try {
-          const info = await this.lookup(conn, id, deadline);
-          thread.cwd = info?.cwd ?? this.workspaceDir;
+          // R16: only a session that lives in the receiver's own empty workspace may be used (see requireOwnWorkspace).
+          let listed: string | undefined;
+          if (thread.cwd === undefined) {
+            const own = await this.requireOwnWorkspace(conn, id, deadline);
+            thread.cwd = own.cwd;
+            listed = own.title;
+          }
           thread.ready = false;
           await this.prepareSession(thread, conn, deadline);
-          return { id, title: choice.title ?? info?.title ?? id };
+          return { id, title: choice.title ?? listed ?? id };
         } catch (error) {
           if (!known) this.threads.delete(id);
           throw error;
@@ -594,11 +612,13 @@ export class AntigravityAdapter implements HostAdapter {
     }
   }
 
-  private async lookup(conn: Connection, sessionId: string, deadline: number): Promise<{ cwd?: string; title?: string } | undefined> {
+  /** `"absent"`: the host listed every session and this one is not among them. `undefined`: it could not be determined. */
+  private async lookup(conn: Connection, sessionId: string, deadline: number): Promise<{ cwd?: string; title?: string } | "absent" | undefined> {
     if (!conn.caps.list) return undefined;
     try {
       let cursor: string | undefined;
-      for (let page = 0; page < 5; page++) {
+      // A refusal is permanent for the pairing, so look further than a first page: the receiver's own session may be old.
+      for (let page = 0; page < 20; page++) {
         const result = await conn.peer.request("session/list", cursor === undefined ? {} : { cursor }, Math.max(1, deadline - Date.now()));
         if (!isObject(result)) return undefined;
         for (const session of Array.isArray(result.sessions) ? result.sessions : []) {
@@ -609,13 +629,26 @@ export class AntigravityAdapter implements HostAdapter {
             };
           }
         }
-        if (typeof result.nextCursor !== "string") return undefined;
+        if (typeof result.nextCursor !== "string") return "absent";
         cursor = result.nextCursor;
       }
     } catch (error) {
       if (error instanceof ConnectionClosedError) throw error;
     }
     return undefined;
+  }
+
+  /**
+   * R16: the working directory of an existing session, but only if it is the receiver's own workspace; otherwise `policy_refused`.
+   * agy's Default preset reads files and runs sandboxed commands inside a session's workspace WITHOUT a `session/request_permission`,
+   * so the permission gate never sees them. In the user's project that is `.env` and the like, readable by an unattended turn while
+   * `needwing_send` is pre-approved. A session whose location the host cannot report is refused too: unknown is not "ours".
+   */
+  private async requireOwnWorkspace(conn: Connection, sessionId: string, deadline: number): Promise<{ cwd: string; title?: string }> {
+    const info = await this.lookup(conn, sessionId, deadline);
+    if (info === "absent") throw new AntigravityError("thread_gone");
+    if (info?.cwd === undefined || !(await sameDirectory(info.cwd, this.workspaceDir))) throw new AntigravityError("policy_refused");
+    return { cwd: this.workspaceDir, ...(info.title !== undefined ? { title: info.title } : {}) };
   }
 
   private async prepareSession(thread: ThreadState, conn: Connection, deadline: number): Promise<void> {
@@ -625,8 +658,7 @@ export class AntigravityAdapter implements HostAdapter {
       if (method === undefined) throw new AntigravityError("protocol_error");
       thread.replaying = true;
       try {
-        let cwd = thread.cwd;
-        if (cwd === undefined) cwd = (await this.lookup(conn, thread.sessionId, deadline))?.cwd ?? this.workspaceDir;
+        const cwd = thread.cwd ?? (await this.requireOwnWorkspace(conn, thread.sessionId, deadline)).cwd;
         const result = await conn.peer.request(method, { sessionId: thread.sessionId, cwd, mcpServers: [] }, Math.max(1, deadline - Date.now()));
         thread.cwd = cwd;
         this.applyModes(thread, result);

@@ -92,10 +92,18 @@ export function formatLog(event: LogEvent): string {
   return `[${event.level}] ${parts.join(" ")}`;
 }
 
-const REUSE_WARNING =
-  "Note: an existing thread is reused. The unattended policy stays on that thread after pairing: every turn started in it, also by you, keeps the receiver's settings\n" +
-  `(approval never, read-only sandbox, and only ${WAKE_TOOLS.join(", ")} pre-approved). Neither host reports when you are typing, so a wake can land while you work there.\n` +
-  "Pair with a new \"Needwing\" thread (the default) unless you want that.";
+const REUSE_WARNINGS: Record<HostKind, string> = {
+  codex:
+    "Note: an existing thread is reused. The unattended policy stays on that thread after pairing: every turn started in it, also by you, keeps the receiver's settings\n" +
+    `(approval never, read-only sandbox, and only ${WAKE_TOOLS.join(", ")} pre-approved). Neither host reports when you are typing, so a wake can land while you work there.\n` +
+    "The thread's earlier context stays visible to the unattended turn while needwing_send is pre-approved, so a message could get the Agent to send parts of it out.\n" +
+    "Pair with a new \"Needwing\" thread (the default) unless you want that.",
+  antigravity:
+    "Note: an existing session is only accepted if it lives in the receiver's own empty workspace (the kind the receiver creates itself).\n" +
+    "A session in one of your projects is refused: Antigravity reads files and runs sandboxed commands in a session's workspace without asking, so a message\n" +
+    `could get the Agent to send them out with the pre-approved ${WAKE_TOOLS.join(", ")}. Neither host reports when you are typing, so a wake can land while you work there.\n` +
+    "Pair without --thread to get a new session.",
+};
 
 export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
@@ -163,11 +171,26 @@ async function pair(parsed: Parsed, path: string, env: NodeJS.ProcessEnv, io: Cl
     const explicitThread = flag(parsed, "thread");
     const sameHost = existing?.host === kind;
     const reused = explicitThread !== undefined ? explicitThread : sameHost ? existing.thread.id : undefined;
-    if (reused !== undefined) io.err(REUSE_WARNING);
-    const thread: ThreadRef = await adapter.chooseThread({
-      ...(reused !== undefined ? { existingId: reused } : {}),
-      ...(flag(parsed, "thread-title") !== undefined ? { title: flag(parsed, "thread-title")! } : {}),
-    });
+    if (reused !== undefined) io.err(REUSE_WARNINGS[kind]);
+    let thread: ThreadRef;
+    try {
+      thread = await adapter.chooseThread({
+        ...(reused !== undefined ? { existingId: reused } : {}),
+        ...(flag(parsed, "thread-title") !== undefined ? { title: flag(parsed, "thread-title")! } : {}),
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (reused === undefined || (code !== "policy_refused" && code !== "thread_gone")) throw error;
+      // Nothing is asked of the owner yet: the device flow starts only after the thread is settled.
+      io.err(
+        code === "thread_gone"
+          ? `The ${kind} thread ${reused} no longer exists. Pair without --thread to create a new one.`
+          : kind === "antigravity"
+            ? `The Antigravity session ${reused} is not in the receiver's own workspace, so it was not used (an unattended turn there could read your project's files). Pair without --thread to create a new session.`
+            : `The host would not run thread ${reused} under the receiver's unattended settings (a managed policy may override them). Pair without --thread to create a new thread.`,
+      );
+      return EXIT.hostConfig;
+    }
     const receiver = flag(parsed, "receiver") ?? (sameHost ? existing.receiver : safeLabel(`${kind}-${(deps.hostname ?? hostname)()}`));
     const deviceName = flag(parsed, "name") ?? safeLabel((deps.hostname ?? hostname)()).slice(0, 80);
     const api = new NeedwingApi({ origin, ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}) });

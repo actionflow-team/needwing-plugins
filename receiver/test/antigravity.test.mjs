@@ -182,12 +182,12 @@ test("R16: when the host cannot be put in the pinned mode nothing is prompted", 
 });
 
 test("chooseThread(existingId): resumes without replaying history, uses the session's own cwd and title, and pins the mode", async () => {
-  const peer = new FakeAgy();
+  const peer = new FakeAgy(listing([{ sessionId: "sess-1", cwd: own(), title: "Existing chat" }]));
   const { adapter } = rig({ peers: [peer] });
   const thread = await adapter.chooseThread({ existingId: "sess-1" });
   assert.deepEqual(thread, { id: "sess-1", title: "Existing chat" });
   assert.equal(peer.count("session/load"), 0, "session/resume is preferred: the history never passes through the receiver");
-  assert.deepEqual(peer.of("session/resume")[0].params, { sessionId: "sess-1", cwd: "/work/project", mcpServers: [] });
+  assert.deepEqual(peer.of("session/resume")[0].params, { sessionId: "sess-1", cwd: own(), mcpServers: [] });
   assert.deepEqual(peer.of("session/set_mode")[0].params, { sessionId: "sess-1", modeId: "default" });
   await adapter.close();
 });
@@ -195,7 +195,8 @@ test("chooseThread(existingId): resumes without replaying history, uses the sess
 test("chooseThread(existingId): falls back to session/load and ignores its history replay", async () => {
   const peer = new FakeAgy(
     healthyHandlers({
-      initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true } }),
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } } }),
+      "session/list": () => ({ sessions: [{ sessionId: "sess-7", cwd: own() }] }),
       "session/load": (params, p) => {
         p.update(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "old" } });
         p.update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old answer" } });
@@ -207,16 +208,19 @@ test("chooseThread(existingId): falls back to session/load and ignores its histo
   const { adapter, events } = rig({ peers: [peer] });
   const thread = await adapter.chooseThread({ existingId: "sess-7" });
   assert.deepEqual(thread, { id: "sess-7", title: "sess-7" });
-  assert.equal(peer.count("session/list"), 0);
   assert.equal(peer.of("session/load")[0].params.cwd, join(workspace, "agy"));
   assert.equal(guards(events).includes("unsolicited_activity"), false, "replayed history is not live work");
   assert.equal((await adapter.wake(wakeReq("w1", thread))).kind, "started", "the thread is idle, not busy with a replayed turn");
   await adapter.close();
 });
 
-test("chooseThread(existingId): a session the host does not know is thread_gone", async () => {
-  const peer = new FakeAgy(healthyHandlers({ "session/resume": () => { throw rpcFailure(-32002, "Resource not found"); } }));
-  const { adapter } = rig({ peers: [peer] });
+test("chooseThread(existingId): a session the host does not list is thread_gone; one it lists but then cannot resume is too", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "gone", cwd: own() }]));
+  const first = rig({ peers: [peer] });
+  await assert.rejects(first.adapter.chooseThread({ existingId: "nope" }), (e) => e instanceof AntigravityError && e.code === "thread_gone");
+  await first.adapter.close();
+  const resumeGone = new FakeAgy(healthyHandlers({ "session/list": () => ({ sessions: [{ sessionId: "nope", cwd: own() }] }), "session/resume": () => { throw rpcFailure(-32002, "Resource not found"); } }));
+  const { adapter } = rig({ peers: [resumeGone] });
   await assert.rejects(adapter.chooseThread({ existingId: "nope" }), (e) => e instanceof AntigravityError && e.code === "thread_gone");
   await adapter.close();
 });
@@ -698,7 +702,7 @@ test("a wake aborted while the host answered busy is failed, not queued and not 
 });
 
 test("a wake whose ring ended while the session was being opened is never prompted", async () => {
-  const peer = new FakeAgy(healthyHandlers({ "session/resume": async () => { await sleep(300); return { modes: MODES }; } }));
+  const peer = new FakeAgy(healthyHandlers({ "session/list": () => ({ sessions: [{ sessionId: "sess-1", cwd: own() }] }), "session/resume": async () => { await sleep(300); return { modes: MODES }; } }));
   const { adapter } = rig({ peers: [peer], timing: { queueMaxWaitMs: 100 } });
   // An existing session id: opening it (resume) takes longer than the wake's 100 ms deadline.
   assert.deepEqual(await adapter.wake(wakeReq("w1", { id: "sess-1", title: "x" })), { kind: "failed", reason: "timeout" });
@@ -710,6 +714,85 @@ test("the start budget is longer than a slow first token but inside the 30 s rin
   assert.equal(DEFAULT_TIMING.startMs, 20_000);
   assert.ok(DEFAULT_TIMING.startMs < 30_000);
   assert.ok(DEFAULT_TIMING.startMs > DEFAULT_TIMING.initMs);
+});
+
+// ---- T26o: a session in the user's project is never reused ---------------------------------------------------------------------
+
+// agy's Default preset reads files and runs sandboxed commands inside the session's workspace without a permission request, so
+// the R16 gate never sees them. A session may only be used when it lives in the receiver's own empty workspace.
+const listing = (sessions) => healthyHandlers({ "session/list": () => ({ sessions }) });
+const own = () => join(workspace, "agy");
+
+test("T26o: chooseThread refuses an existing session whose cwd is the user's project, before resume or any prompt", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "proj", cwd: "/home/me/project", title: "My project" }]));
+  const { adapter } = rig({ peers: [peer] });
+  await assert.rejects(adapter.chooseThread({ existingId: "proj" }), (e) => e instanceof AntigravityError && e.code === "policy_refused");
+  assert.equal(peer.count("session/resume"), 0);
+  assert.equal(peer.count("session/load"), 0);
+  assert.equal(peer.count("session/set_mode"), 0);
+  assert.equal(peer.count("session/prompt"), 0);
+  await adapter.close();
+});
+
+test("T26o: a session in the receiver's own workspace is reused (also spelled with a trailing slash or dot segment)", async () => {
+  for (const cwd of [own(), `${own()}/`, `${own()}/./`]) {
+    const peer = new FakeAgy(listing([{ sessionId: "mine", cwd, title: "Needwing" }]));
+    const { adapter } = rig({ peers: [peer] });
+    assert.deepEqual(await adapter.chooseThread({ existingId: "mine" }), { id: "mine", title: "Needwing" }, cwd);
+    assert.equal(peer.count("session/resume"), 1, cwd);
+    await adapter.close();
+  }
+});
+
+test("T26o: when the host cannot say where a session lives it is refused, not assumed to be the workspace", async () => {
+  const noList = new FakeAgy(
+    healthyHandlers({
+      initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } }, authMethods: [] }),
+    }),
+  );
+  const a = rig({ peers: [noList] });
+  await assert.rejects(a.adapter.chooseThread({ existingId: "mine" }), (e) => e instanceof AntigravityError && e.code === "policy_refused", "no session/list");
+  assert.equal(noList.count("session/resume"), 0);
+  await a.adapter.close();
+
+  const missing = new FakeAgy(listing([{ sessionId: "other", cwd: own() }]));
+  const b = rig({ peers: [missing] });
+  await assert.rejects(b.adapter.chooseThread({ existingId: "mine" }), (e) => e instanceof AntigravityError && e.code === "thread_gone", "not in the complete list: gone, not refused");
+  assert.equal(missing.count("session/resume"), 0);
+  await b.adapter.close();
+
+  const noCwd = new FakeAgy(listing([{ sessionId: "mine", title: "x" }]));
+  const c = rig({ peers: [noCwd] });
+  await assert.rejects(c.adapter.chooseThread({ existingId: "mine" }), (e) => e instanceof AntigravityError && e.code === "policy_refused", "no cwd reported");
+  await c.adapter.close();
+});
+
+test("T26o: a stored pairing that points at a session in a project (paired before this check) is refused at wake time", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "proj", cwd: "/home/me/project" }]));
+  const { adapter, delivered } = rig({ peers: [peer] });
+  assert.deepEqual(await adapter.wake(wakeReq("w1", { id: "proj", title: "x" })), { kind: "failed", reason: "policy_refused" });
+  assert.equal(peer.count("session/resume"), 0);
+  assert.equal(peer.count("session/prompt"), 0, "nothing was sent into the user's project");
+  assert.equal(delivered.length, 0);
+  await adapter.close();
+});
+
+test("T26o: a stored pairing that points at the receiver's own session still wakes it (run after pair, re-pair)", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "mine", cwd: own() }]));
+  const { adapter } = rig({ peers: [peer] });
+  assert.equal((await adapter.wake(wakeReq("w1", { id: "mine", title: "Needwing" }))).kind, "started");
+  assert.equal(peer.count("session/resume"), 1);
+  assert.equal((await adapter.wake(wakeReq("w2", { id: "mine", title: "Needwing" }))).kind === "failed", false);
+  await adapter.close();
+});
+
+test("T26o: a session this adapter created needs no lookup", async () => {
+  const peer = new FakeAgy(healthyHandlers());
+  const { adapter } = rig({ peers: [peer] });
+  const thread = await adapter.chooseThread({});
+  assert.equal((await adapter.wake(wakeReq("w1", thread))).kind, "started");
+  assert.equal(peer.count("session/list"), 0);
+  await adapter.close();
 });
 
 // ---- live smoke (opt in) ---------------------------------------------------------------------------------------------------------
