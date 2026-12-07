@@ -17,6 +17,10 @@
       "types": "./lib/adapter.d.ts",
       "default": "./lib/adapter.js"
     },
+    "./adapters/antigravity": {
+      "types": "./lib/adapters/antigravity.d.ts",
+      "default": "./lib/adapters/antigravity.js"
+    },
     "./adapters/codex": {
       "types": "./lib/adapters/codex.d.ts",
       "default": "./lib/adapters/codex.js"
