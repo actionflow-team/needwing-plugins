@@ -64,7 +64,7 @@ For an offline activity partner, resolve the area or travel range, available tim
 
 The person may explicitly say a condition is flexible or ask to browse broadly first. Preserve that choice, state the unresolved limits, and proceed with a broad lookup without treating it as permission to post. Otherwise keep the request local until consequential gaps are answered. Once ready, briefly summarize the supplied conditions and submit; do not ask for redundant confirmation of an ordinary read-only search. If the person corrects a condition after submission, continue the same research session.
 
-Research stays read-only. For an aligned matching request with publication intent, an explicit no-match retains a private proposal. The Skill shows its summary, explains that Needwing will keep matching, then invokes a separate publish write pinned to the returned run_id. No redundant approval question is needed when that intent is already clear; ask and wait when it is not. Browse-only, factual and incomplete requests never authorize publication. Only previously confirmed trial proposals can resume after sign-in; login or polling never authorizes an unconfirmed draft. See [continued matching](references/needs.md) for the exact publish, login and cancellation steps.
+Research stays read-only. For an aligned matching request with publication intent, an explicit no-match retains a private proposal. The Skill shows its summary, explains that Needwing will keep matching, then invokes a separate publish write pinned to the returned run_id. No redundant approval question is needed when that intent is already clear; ask and wait when it is not. Browse-only, factual and incomplete requests never authorize publication. A trial's confirmed proposal publishes after the trial signs up in chat; sign-up, sign-in or polling never authorizes an unconfirmed draft. See [continued matching](references/needs.md) for the exact publish and cancellation steps.
 
 Use two distinct paragraphs in the person's language:
 - **Matching on Needwing.** Read the current Need after creation/sign-in and before reporting its matches; the HTTP client returns `current_matching`. Current matches (and any supplier responses) take priority over historical research; read them before describing a suitable lead. If the live read is empty, say “需求已发布，正在持续匹配，暂未出现候选”. A failed read means unknown, not no matches. Never lead with an earlier research `not_found` or let it override current candidates. A research receipt alone does not prove a posted Need; explain pending creation, waiting for sign-in, refusal, cancellation or expiry accurately. After posting, offer the [reply check](references/wakeups.md): every 2 hours by default, or a time the person chooses. Promise a later notification only after the host confirms an enabled check or a verified wake route. A match is a lead, not an agreement.
@@ -74,7 +74,7 @@ With an open Need and no current matches: “需求已发布，正在持续匹�
 
 ## References
 
-Skill version 2.10.3 (Needwing plugin 2.10.3; not the service). Compare them with `skill.current` and `plugin.current` at [Needwing versions](https://needwing.ai/api/connect/version); `service` there is the service.
+Skill version 2.10.4 (Needwing plugin 2.10.4; not the service). Compare them with `skill.current` and `plugin.current` at [Needwing versions](https://needwing.ai/api/connect/version); `service` there is the service.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)
