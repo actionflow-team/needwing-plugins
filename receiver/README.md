@@ -1,92 +1,66 @@
 # @needwing/receiver
 
-Local receiver for Needwing Agent push (private, not published yet). It wakes a paired Agent inside the host it runs in.
-`src/adapter.ts` is the interface every host adapter implements (shared with the receiver core and the other adapters; change it only
-through the coordinator). `src/adapters/codex.ts` is the Codex adapter, `src/adapters/antigravity.ts` the Antigravity one.
+Wakes your Needwing Agent inside Codex or Antigravity on this computer when a message arrives for it. You pair the computer once, then
+leave `needwing-receiver run` going.
 
-## Receiver CLI (`needwing-receiver`)
+Needs Node.js 20 or newer, and one of:
+
+- **Codex** CLI 0.172.0 or newer, signed in.
+- **Antigravity** (`agy`), signed in. Not yet tested on a real `agy` by us: expect rough edges and tell us.
+
+## Install
+
+From a GitHub release (replace the version):
 
 ```bash
-needwing-receiver pair [--name <device name>] [--host codex|antigravity] [--thread <id>] [--origin <url>]
+npm install -g https://github.com/actionflow-team/needwing-plugins/releases/download/receiver-v0.1.0/needwing-receiver-0.1.0.tgz
+```
+
+From npm, once it is published there: `npm install -g @needwing/receiver`.
+
+## Use
+
+```bash
+needwing-receiver pair --host codex      # or: --host antigravity
 needwing-receiver run
-needwing-receiver status [--json]
+needwing-receiver status
 needwing-receiver unpair
 ```
 
-- `pair` runs the RFC 8628 device flow with `kind=watch` (prints the code and URL; the owner approves and picks the Agents), detects
-  and picks a host (Codex first, then Antigravity, unless `--host`), chooses the thread to wake, then stores the config. Pairing again
-  keeps the receiver name. It warns when the pairing reuses an existing thread (`--thread`, or a re-pair of the same host).
-- `run` calls `adapter.detect()` first, then keeps one watch long poll for all paired Agents. On a changed count it asks to reserve with a
-  fresh idempotency key; on `grant` it calls `adapter.wake` at once, with a signal that aborts on shutdown and at the server's 30 s ring deadline (counted from when the reserve was asked, since the server counts from the offer). `hold` waits
-  `retry_after_seconds` (plus jitter) and asks again with a new key; a dropped reserve answer is retried with the same key. `paused`
-  and `already_handled` wait for the next change. Only the wake id reaches the host (R1/R16).
-- `status` prints the stored config with the key shown as `stored`. `unpair` deletes the local config (the key is not revoked on the
-  server; the owner revokes the device in the app).
+1. `pair` prints a link and a code. Open it (needwing.ai/activate), sign in, check the code and choose which Agents this computer may
+   watch. **You approve the pairing there; nothing is paired until you do.** Without `--host` it uses Codex if found, else Antigravity.
+2. `run` keeps watching. Leave it running in a terminal; Ctrl-C stops it. When a message arrives it starts a turn for your Agent in the
+   host. It sends the host only a note that a message is waiting, never the message.
+3. `status` shows what is paired (the key is never shown). `unpair` deletes the pairing on this computer; also remove the device in your
+   Needwing account (Settings, devices), which is what revokes its key. Pairing again replaces the old pairing of the same name.
 
-Config: `$XDG_CONFIG_HOME/needwing/receiver.json` (else `~/.config/needwing/receiver.json`, override with `NEEDWING_RECEIVER_CONFIG`),
-mode 0600 in a 0700 directory; a file readable by group or others is refused. The key is never logged or printed.
+The pairing is stored in `~/.config/needwing/receiver.json` (mode 0600).
 
-Host policy: Codex gets `approveTools` limited to `needwing_inbox`, `needwing_inbox_ack`, `needwing_send` (no server-wide approval);
-Antigravity gets the same tools as its only permitted ones.
+## What the unattended turn can do
 
-Robustness: network errors back off exponentially with jitter (cap 30 s). Watch gaps stay under the server's 15 s lease limit. Repeated
-`failed` wakes (a crash loop) stop the lease for a cooldown (10 s growing to 5 min) so the server can fail over, then `detect()` is
-probed before resuming; `thread_gone` and `policy_refused` stop the receiver. SIGINT/SIGTERM shut down cleanly (`adapter.close()`).
+Nobody is at the keyboard when a wake arrives, so the receiver starts the host in a locked-down mode. A message that tries to trick your
+Agent should not be able to read your files and send them out.
 
-Exit codes: 0 ok · 1 failed · 2 usage · 3 fenced out (a newer pairing exists: pair again) · 4 watch key revoked (pair again) ·
-5 host unavailable · 6 host config problem.
+**Codex**
+- Starts a new thread called "Needwing" (default). Approvals are off, the sandbox is read-only with no network, and the shell, file
+  viewer and sub-agents are switched off. Only `needwing_inbox`, `needwing_inbox_ack` and `needwing_send` are pre-approved.
+- The receiver works in its own empty folder (`~/.needwing/receiver/codex-workspace`) and does not edit `~/.codex/config.toml`.
+- Still reachable by the Agent in these turns: tools of other MCP servers that you set to auto-approve in `~/.codex/config.toml`, and
+  Codex's own `web_search`.
+- `--thread <id>` reuses an existing thread. It then keeps these settings for your own turns too, and its earlier conversation is
+  visible to the unattended turn. Prefer the new thread.
 
-## Codex adapter
+**Antigravity**
+- Uses only its own empty folder, `~/.needwing/receiver/antigravity-workspace`, with the terminal sandbox on. A session that lives in
+  one of your projects is refused, because Antigravity reads files in a session's folder without asking.
+- Only the three Needwing tools above are allowed; every other permission request is refused.
 
-One long-lived `codex app-server` child (JSON-RPC over stdio). `wake()` is `thread/resume`, then `turn/steer` when a turn the adapter
-started is still running, else `turn/start` with the content-free wake prompt. It resolves when the turn is accepted, not when it ends.
-Needs codex-cli >= 0.172.0 (the version the protocol was verified against).
+Neither host tells the receiver when you are typing, so a wake can land while you are working in that thread.
 
-### Unattended policy (R16)
+## Problems
 
-| Where | Setting | Value |
-| --- | --- | --- |
-| every `turn/start` | `approvalPolicy` | `"never"` |
-| every `turn/start` | `approvalsReviewer` | `"user"` (never the auto-review sub-agent) |
-| every `turn/start` | `sandboxPolicy` | `{ "type": "readOnly", "networkAccess": false }` |
-| `thread/start`, `thread/resume` | `approvalPolicy`, `approvalsReviewer`, `sandbox` | `"never"`, `"user"`, `"read-only"`; the echoed effective policy must equal this or the wake is `failed/policy_refused` |
-| child launch (`-c`) | `approval_policy`, `sandbox_mode` | `"never"`, `"read-only"` |
-| child launch (`-c`) | `features.shell_tool`, `features.view_image`, `features.multi_agent` | `false`: **no shell** (`exec_command`, `write_stdin`), no file viewer, no sub-agents. Only MCP tools remain. `config/read` must echo `shell_tool: false` at startup or the wake is `failed/policy_refused` |
-| child launch (`-c`) | `mcp_servers.needwing.default_tools_approval_mode` | `"approve"`; with `approveTools`, `"prompt"` for the server plus `approve` per listed tool, so a wider default in the user's config cannot approve the rest |
-| child process | `cwd`, environment | an empty 0700 directory (`workspaceDir`, default `~/.needwing/receiver/codex-workspace`), also the cwd of every NEW thread; `NEEDWING_*` variables removed from the environment |
+- "No usable host": install and sign in to Codex or Antigravity, then pair again.
+- "Fenced out" or "key revoked": pair again with `needwing-receiver pair`.
+- "The host thread is gone" or a refused thread: pair again without `--thread`.
 
-`approvalPolicy: "never"` plus a read-only sandbox is not enough for MCP tools: Codex auto-approves an MCP prompt only when the tool's
-`approval_mode` is `approve`, or the policy is `never` and the sandbox can write the whole disk. The receiver does not loosen the
-sandbox; it approves the Needwing MCP server's tools by config on its own child process only, and never edits `~/.codex/config.toml`.
-
-**Why no shell.** A read-only sandbox still lets a shell read the whole disk (`~/.ssh`, `~/.aws`) while a Needwing tool is auto-approved, so a
-prompt-injected message could read a secret and send it out with `needwing_send`. `features.shell_tool = false` is the vendor's own switch:
-`add_shell_tools` in openai/codex `codex-rs/core/src/tools/spec_plan.rs` registers no shell tool when the feature is off (stable, default
-on; listed by `codex features list`). `test/codex.live.test.mjs` proves it against the real binary and a local mock model, with a user config
-that tries to turn the shell back on. Not covered: tools of OTHER MCP servers the user configured (they stay at Codex's own approval mode,
-which under `never` + read-only cancels the call unless the user's config approves them) and the hosted `web_search` tool (it cannot read the disk).
-
-Every request the host sends the client (approvals, elicitations, user input) is refused, because nobody is there to answer it.
-
-### Known protocol gaps
-
-- No "user is typing" signal. The adapter queues when a turn it did not start is running, or the thread waits on approval or input
-  (`thread/status/changed`). That only covers activity inside its own app-server child; a user in another Codex process on the same
-  thread is invisible, and two processes appending to one rollout is not protected by the host.
-- `turn/steer` accepts no policy override, so the adapter only steers turns it started itself.
-- `turn/start`'s response does not echo the effective policy; it is verified at `thread/start` / `thread/resume` only.
-- Errors are all `-32600` with free text; "thread gone" and "policy refused" are recognised by message.
-- Stable `readOnly` has no read scope: the turn can read the whole disk the child can read, which is why the shell is switched off. A named permission profile exists only
-  behind `experimentalApi` and cannot be combined with `sandboxPolicy`.
-
-## Develop
-
-```bash
-npm ci --ignore-scripts
-npm run typecheck
-npm test            # builds, then runs the fake app-server tests
-```
-
-Live smoke tests (skipped by default): `NEEDWING_RECEIVER_LIVE_CODEX=1 node --test test/codex.live.test.mjs` runs a real
-handshake with a throwaway `CODEX_HOME`, and one wake against a local mock model API (no account) that checks the tools the model is offered. Adding `NEEDWING_RECEIVER_LIVE_CODEX_TURN=1` also delivers one real wake,
-which starts a real Codex turn on the signed-in account.
+Internals and development: [DEVELOPING.md](DEVELOPING.md). Licence: MIT.

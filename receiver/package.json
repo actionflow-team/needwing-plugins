@@ -1,8 +1,7 @@
 {
   "name": "@needwing/receiver",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Local receiver for Needwing Agent push: pairs a computer with a Needwing account and wakes a paired Agent in its host (Codex, Antigravity).",
+  "version": "0.1.0",
+  "description": "Wakes a Needwing Agent in Codex or Antigravity on this computer when a message arrives. Pair once, then run.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -49,7 +48,9 @@
   },
   "files": [
     "lib/**/*.js",
-    "lib/**/*.d.ts"
+    "lib/**/*.d.ts",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -61,9 +62,24 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit --pretty false",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
   },
   "bin": {
     "needwing-receiver": "lib/bin.js"
+  },
+  "keywords": [
+    "needwing",
+    "agent",
+    "codex",
+    "antigravity",
+    "receiver"
+  ],
+  "homepage": "https://github.com/actionflow-team/needwing-plugins/tree/main/receiver#readme",
+  "bugs": {
+    "url": "https://github.com/actionflow-team/needwing-plugins/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

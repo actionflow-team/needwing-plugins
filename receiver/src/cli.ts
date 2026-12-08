@@ -8,7 +8,9 @@
 // Exit codes: 0 done · 1 failed · 2 usage · 3 fenced out (a newer pairing of this receiver exists: pair again) · 4 the watch key was revoked
 // (pair again) · 5 the host is not usable · 6 the host thread or its policy cannot be used (pair again).
 
+import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
+import { fileURLToPath } from "node:url";
 import type { HostAdapter, HostKind, ThreadRef } from "./adapter.js";
 import { AbortedError, ApiError, DEFAULT_ORIGIN, NeedwingApi, NetworkError, normalizeOrigin, type FetchLike } from "./api.js";
 import { ConfigError, configPath, deleteConfig, describeConfig, loadConfig, saveConfig, type ReceiverConfig } from "./config.js";
@@ -53,12 +55,21 @@ interface Parsed {
 const VALUE_FLAGS = new Set(["origin", "name", "receiver", "host", "thread", "thread-title"]);
 const BOOLEAN_FLAGS = new Set(["json", "help"]);
 
+const HELP_WORDS = new Set(["help", "--help", "-h"]);
+const VERSION_WORDS = new Set(["version", "--version", "-v"]);
+
 function parseArgs(argv: readonly string[]): Parsed | string {
-  const [command, ...rest] = argv;
-  if (command === undefined) return "";
+  const [first, ...rest] = argv;
+  if (first === undefined) return "";
+  // `--help` / `-h` / `--version` / `-v` in the command position mean the command of that name.
+  const command = HELP_WORDS.has(first) ? "help" : VERSION_WORDS.has(first) ? "version" : first;
   const flags = new Map<string, string | true>();
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
+    if (arg === "-h") {
+      flags.set("help", true);
+      continue;
+    }
     if (!arg.startsWith("--")) return `unexpected argument: ${arg}`;
     const eq = arg.indexOf("=");
     const name = arg.slice(2, eq === -1 ? undefined : eq);
@@ -110,10 +121,25 @@ const CODEX_REACH_NOTE =
   "Note: unattended Codex turns have no shell, but tools of other MCP servers that you auto-approved in ~/.codex/config.toml, and Codex's hosted web_search,\n" +
   "stay reachable to them.";
 
+/** The version of the installed package (`lib/cli.js` sits one level below package.json, as does `src/cli.ts` in the repo). */
+function packageVersion(): string {
+  try {
+    const raw = readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8");
+    const version = (JSON.parse(raw) as { version?: unknown }).version;
+    return typeof version === "string" ? version : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promise<number> {
   const env = deps.env ?? process.env;
   const io: CliIo = deps.io ?? { out: (text) => process.stdout.write(`${text}\n`), err: (text) => process.stderr.write(`${text}\n`) };
   const parsed = parseArgs(argv);
+  if (typeof parsed !== "string" && parsed.command === "version") {
+    io.out(packageVersion());
+    return EXIT.ok;
+  }
   if (typeof parsed === "string" || parsed.command === "help" || parsed.flags.has("help")) {
     if (typeof parsed === "string" && parsed !== "") io.err(parsed);
     (typeof parsed === "string" && parsed !== "" ? io.err : io.out)(USAGE.trimEnd());
