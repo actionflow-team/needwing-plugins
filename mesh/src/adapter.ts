@@ -1,4 +1,4 @@
-// needwing-plugins: receiver/src/adapter.ts
+// needwing-plugins: mesh/src/adapter.ts
 // Shared by T20a (receiver core), T20b (Codex), T20c (Antigravity). Copy this file VERBATIM into your branch;
 // do not edit it in an adapter ticket (identical content merges cleanly; a change needs the coordinator).
 

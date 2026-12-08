@@ -1,6 +1,6 @@
 // A scripted host adapter: records every call, answers `wake` from a queue of outcomes.
 
-export function fakeHost({ detect = { available: true, version: "1.0.0" }, outcomes = [], chooseError } = {}) {
+export function fakeHost({ detect = { available: true, version: "1.0.0" }, outcomes = [], chooseError, replaceLegacySession } = {}) {
   const queue = [...outcomes];
   const host = {
     kind: "codex",
@@ -15,6 +15,7 @@ export function fakeHost({ detect = { available: true, version: "1.0.0" }, outco
     },
     onQueuedDelivered: (listener) => { host.queuedListener = listener; },
     close: async () => { host.closed += 1; },
+    ...(replaceLegacySession ? { replaceLegacySession: async (stored) => { host.calls.push({ call: "replaceLegacySession", stored }); return replaceLegacySession(stored); } } : {}),
   };
   return host;
 }

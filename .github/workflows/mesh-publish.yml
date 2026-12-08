@@ -1,13 +1,13 @@
-name: Publish receiver
+name: Publish Needwing Mesh
 
-# Ships receiver/ (@needwing/receiver) when a GitHub release with tag receiver-v<version> is published:
+# Ships mesh/ (@needwing/mesh) when a GitHub release with tag mesh-v<version> is published:
 #   1. build: tag matches package.json, typecheck, tests, npm pack, check the tarball and install it into a scratch prefix.
 #   2. release-asset: attach that exact tarball to the GitHub release (the only job with contents: write).
 #   3. npm: publish that exact tarball with npm trusted publishing (OIDC, no stored token) and a provenance record.
 #      npm trusted publishing cannot do the FIRST publish of a package: it must exist on npm before a trusted publisher can be attached
 #      to it. So until it exists this job ends with a notice instead of failing, and the GitHub release asset is still there.
 #      First publish by hand (maintainer): npm publish --access public from a signed-in machine, then add the trusted publisher
-#      (repository actionflow-team/needwing-plugins, workflow receiver-publish.yml, environment npm) in the package settings on npmjs.com.
+#      (repository actionflow-team/needwing-plugins, workflow mesh-publish.yml, environment npm) in the package settings on npmjs.com.
 
 on:
   release:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    if: startsWith(github.event.release.tag_name, 'receiver-v')
+    if: startsWith(github.event.release.tag_name, 'mesh-v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,43 +32,43 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="$(node -p 'require("./receiver/package.json").version')"
-          if [ "$TAG" != "receiver-v${version}" ]; then
-            echo "::error::release tag '$TAG' does not match receiver/package.json version ${version} (expected receiver-v${version})"
+          version="$(node -p 'require("./mesh/package.json").version')"
+          if [ "$TAG" != "mesh-v${version}" ]; then
+            echo "::error::release tag '$TAG' does not match mesh/package.json version ${version} (expected mesh-v${version})"
             exit 1
           fi
 
       - name: Install dependencies
-        working-directory: receiver
+        working-directory: mesh
         run: npm ci --ignore-scripts
 
       - name: Typecheck
-        working-directory: receiver
+        working-directory: mesh
         run: npm run typecheck
 
       - name: Unit tests
-        working-directory: receiver
+        working-directory: mesh
         env:
           TMPDIR: ${{ runner.temp }}
         run: npm test
 
       - name: Pack
-        working-directory: receiver
+        working-directory: mesh
         run: |
-          mkdir -p "$RUNNER_TEMP/receiver-pack"
-          npm pack --pack-destination "$RUNNER_TEMP/receiver-pack"
-          ls -l "$RUNNER_TEMP/receiver-pack"
+          mkdir -p "$RUNNER_TEMP/mesh-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/mesh-pack"
+          ls -l "$RUNNER_TEMP/mesh-pack"
 
       - name: Check the tarball and install it
-        working-directory: receiver
+        working-directory: mesh
         env:
           TMPDIR: ${{ runner.temp }}
-        run: node scripts/check-pack.mjs --tarball "$RUNNER_TEMP"/receiver-pack/needwing-receiver-*.tgz
+        run: node scripts/check-pack.mjs --tarball "$RUNNER_TEMP"/mesh-pack/needwing-mesh-*.tgz
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: receiver-tarball
-          path: ${{ runner.temp }}/receiver-pack/*.tgz
+          name: mesh-tarball
+          path: ${{ runner.temp }}/mesh-pack/*.tgz
           if-no-files-found: error
           retention-days: 7
 
@@ -81,7 +81,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: receiver-tarball
+          name: mesh-tarball
           path: dist
 
       - name: Attach the tarball to the release
@@ -91,7 +91,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          file="$(ls dist/needwing-receiver-*.tgz)"
+          file="$(ls dist/needwing-mesh-*.tgz)"
           gh release upload "$TAG" "$file" --repo "$REPO" --clobber
           echo "Attached $(basename "$file") to $TAG" >> "$GITHUB_STEP_SUMMARY"
 
@@ -111,14 +111,14 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: receiver-tarball
+          name: mesh-tarball
           path: dist
 
       - name: Is there anything to publish to
         id: target
         run: |
           set -u
-          file="$(ls dist/needwing-receiver-*.tgz)"
+          file="$(ls dist/needwing-mesh-*.tgz)"
           name="$(tar -xzOf "$file" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).name')"
           version="$(tar -xzOf "$file" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).version')"
           echo "file=$file" >> "$GITHUB_OUTPUT"

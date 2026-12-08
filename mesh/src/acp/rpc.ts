@@ -1,4 +1,4 @@
-// needwing-plugins: receiver/src/acp/rpc.ts
+// needwing-plugins: mesh/src/acp/rpc.ts
 // A minimal JSON-RPC 2.0 peer for the Agent Client Protocol stdio transport: one JSON message per line, UTF-8,
 // no embedded newlines, nothing but ACP messages on stdout; stderr is logging only and is drained and dropped here
 // (it can carry host output, and this receiver never records host output).
