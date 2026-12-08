@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The `needwing-receiver` executable: signals stop `run` cleanly (the host child is closed); a second one exits at once.
+// The `needwing-mesh` executable: signals stop `run` cleanly (the host child is closed); a second one exits at once.
 
 import { runCli } from "./cli.js";
 

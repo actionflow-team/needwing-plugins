@@ -1,4 +1,4 @@
-// needwing-plugins: receiver/src/host-env.ts
+// needwing-plugins: mesh/src/host-env.ts
 // Shared by the Codex and Antigravity adapters.
 
 /**

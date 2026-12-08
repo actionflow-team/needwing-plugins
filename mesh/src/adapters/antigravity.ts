@@ -1,4 +1,4 @@
-// needwing-plugins: receiver/src/adapters/antigravity.ts
+// needwing-plugins: mesh/src/adapters/antigravity.ts
 // Antigravity CLI host adapter: wakes an idle Antigravity session by prompting it through `agy acp`, the Agent Client
 // Protocol (ACP) server of Antigravity CLI (JSON-RPC over stdio). Content-free (R1): the only text ever sent is
 // `wakePrompt(wakeId)`; nothing the host says is logged, stored or returned.
@@ -176,8 +176,10 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = Object.freeze({
 export interface AntigravityAdapterOptions {
   /** The `agy` executable. Default `agy` from PATH. */
   readonly command?: string;
-  /** Empty directory new sessions run in. Default `~/.needwing/receiver/antigravity-workspace`, created mode 0700. */
+  /** Empty directory new sessions run in. Default `~/.needwing/mesh/antigravity-workspace`, created mode 0700. */
   readonly workspaceDir?: string;
+  /** The preview's workspace; only used by `replaceLegacySession` to recognise a session stored from then. Default `~/.needwing/receiver/antigravity-workspace`. */
+  readonly legacyWorkspaceDir?: string;
   readonly permissions?: PermissionPolicy;
   readonly timing?: Partial<Timing>;
   readonly onEvent?: (event: AdapterEvent) => void;
@@ -278,6 +280,12 @@ class ThreadState {
 
 const failed = (reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): WakeOutcome => ({ kind: "failed", reason });
 
+/** The empty folder new sessions run in: `~/.needwing/mesh/antigravity-workspace`. */
+export const defaultAntigravityWorkspaceDir = (home: string = homedir()): string => join(home, ".needwing", "mesh", "antigravity-workspace");
+
+/** Where preview builds kept it: a session stored from then lives here and is replaced by a fresh one in the new folder. */
+export const legacyAntigravityWorkspaceDir = (home: string = homedir()): string => join(home, ".needwing", "receiver", "antigravity-workspace");
+
 /** Same directory, however either side spells it (trailing slash, `.` segments, a symlinked parent). */
 async function sameDirectory(a: string, b: string): Promise<boolean> {
   if (resolve(a) === resolve(b)) return true;
@@ -358,6 +366,7 @@ export class AntigravityAdapter implements HostAdapter {
 
   private readonly command: string;
   private readonly workspaceDir: string;
+  private readonly legacyWorkspaceDir: string;
   private readonly policy: PermissionPolicy;
   private readonly timing: Timing;
   private readonly spawnHost: SpawnFn;
@@ -373,7 +382,8 @@ export class AntigravityAdapter implements HostAdapter {
 
   constructor(options: AntigravityAdapterOptions = {}) {
     this.command = options.command ?? "agy";
-    this.workspaceDir = options.workspaceDir ?? join(homedir(), ".needwing", "receiver", "antigravity-workspace");
+    this.workspaceDir = options.workspaceDir ?? defaultAntigravityWorkspaceDir();
+    this.legacyWorkspaceDir = options.legacyWorkspaceDir ?? legacyAntigravityWorkspaceDir();
     this.policy = options.permissions ?? DEFAULT_PERMISSION_POLICY;
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
     this.spawnHost = options.spawn ?? defaultSpawn;
@@ -444,6 +454,25 @@ export class AntigravityAdapter implements HostAdapter {
     } catch (error) {
       throw toAntigravityError(error);
     }
+  }
+
+  /**
+   * A stored session from the preview lives in the old workspace folder, which the cwd check (`requireOwnWorkspace`) rightly refuses.
+   * Instead of weakening that check: when `stored` is empty (dropped on migration) or the host reports its cwd as the old workspace, make a
+   * fresh session in the current workspace and return it for the caller to store. Any other session is left alone (`undefined`).
+   */
+  async replaceLegacySession(stored: ThreadRef): Promise<ThreadRef | undefined> {
+    if (stored.id !== "") {
+      const deadline = Date.now() + this.timing.chooseMs;
+      let info;
+      try {
+        info = await this.lookup(await withBudget(this.connection(deadline), deadline - Date.now()), stored.id, deadline);
+      } catch (error) {
+        throw toAntigravityError(error);
+      }
+      if (info === "absent" || info?.cwd === undefined || !(await sameDirectory(info.cwd, this.legacyWorkspaceDir))) return undefined;
+    }
+    return this.chooseThread({ title: stored.title });
   }
 
   async wake(request: WakeRequest): Promise<WakeOutcome> {
@@ -528,7 +557,7 @@ export class AntigravityAdapter implements HostAdapter {
         {
           protocolVersion: 1,
           clientCapabilities: {},
-          clientInfo: { name: "needwing-receiver", title: "Needwing receiver", version: this.clientVersion },
+          clientInfo: { name: "needwing-mesh", title: "Needwing Mesh", version: this.clientVersion },
         },
         this.timing.initMs,
       );

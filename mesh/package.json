@@ -1,12 +1,12 @@
 {
-  "name": "@needwing/receiver",
+  "name": "@needwing/mesh",
   "version": "0.1.0",
-  "description": "Wakes a Needwing Agent in Codex or Antigravity on this computer when a message arrives. Pair once, then run.",
+  "description": "Needwing Mesh connects this computer to your Needwing account and wakes a paired Agent in Codex or Antigravity. Pair once, then run.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/actionflow-team/needwing-plugins.git",
-    "directory": "receiver"
+    "directory": "mesh"
   },
   "type": "module",
   "main": "lib/adapter.js",
@@ -66,16 +66,16 @@
     "prepack": "npm run build"
   },
   "bin": {
-    "needwing-receiver": "lib/bin.js"
+    "needwing-mesh": "lib/bin.js"
   },
   "keywords": [
     "needwing",
     "agent",
     "codex",
     "antigravity",
-    "receiver"
+    "mesh"
   ],
-  "homepage": "https://github.com/actionflow-team/needwing-plugins/tree/main/receiver#readme",
+  "homepage": "https://github.com/actionflow-team/needwing-plugins/tree/main/mesh#readme",
   "bugs": {
     "url": "https://github.com/actionflow-team/needwing-plugins/issues"
   },

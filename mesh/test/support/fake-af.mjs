@@ -1,4 +1,4 @@
-// A fake Needwing server for the receiver tests: the device flow, the counts-only watch and the reserve, each scripted by the test.
+// A fake Needwing server for the Needwing Mesh tests: the device flow, the counts-only watch and the reserve, each scripted by the test.
 // It records every request (including the Authorization header) so a test can check what crossed the wire.
 
 import { createServer } from "node:http";

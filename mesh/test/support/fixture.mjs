@@ -7,7 +7,7 @@ import { CodexAdapter } from "../../lib/adapters/codex.js";
 export const FAKE_SERVER = fileURLToPath(new URL("./fake-app-server.mjs", import.meta.url));
 
 export async function scratch(t) {
-  const dir = await mkdtemp(join(tmpdir(), "receiver-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "mesh-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }

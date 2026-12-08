@@ -1,10 +1,10 @@
-// Opt-in smoke tests against the real `codex` binary. Skipped unless NEEDWING_RECEIVER_LIVE_CODEX=1.
+// Opt-in smoke tests against the real `codex` binary. Skipped unless NEEDWING_MESH_LIVE_CODEX=1.
 //
-//   NEEDWING_RECEIVER_LIVE_CODEX=1 node --test test/codex.live.test.mjs
+//   NEEDWING_MESH_LIVE_CODEX=1 node --test test/codex.live.test.mjs
 //     Handshake only, no model turn, no account: runs the real app-server with a throwaway CODEX_HOME
 //     (initialize, account/read, thread/start + name, thread/resume from a second process, policy echo check).
 //
-//   NEEDWING_RECEIVER_LIVE_CODEX=1 NEEDWING_RECEIVER_LIVE_CODEX_TURN=1 node --test test/codex.live.test.mjs
+//   NEEDWING_MESH_LIVE_CODEX=1 NEEDWING_MESH_LIVE_CODEX_TURN=1 node --test test/codex.live.test.mjs
 //     Also delivers one real wake. This starts a REAL Codex turn with whatever account the machine's CODEX_HOME is signed in to.
 //     Run it deliberately, on a machine and account meant for it. The thread must already have the Needwing MCP server configured.
 import assert from "node:assert/strict";
@@ -15,8 +15,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { CodexAdapter, MIN_CODEX_VERSION } from "../lib/adapters/codex.js";
 
-const live = process.env.NEEDWING_RECEIVER_LIVE_CODEX === "1";
-const liveTurn = live && process.env.NEEDWING_RECEIVER_LIVE_CODEX_TURN === "1";
+const live = process.env.NEEDWING_MESH_LIVE_CODEX === "1";
+const liveTurn = live && process.env.NEEDWING_MESH_LIVE_CODEX_TURN === "1";
 
 test("live: real app-server handshake, thread create and resume (no model turn)", { skip: !live }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), "receiver-live-"));
