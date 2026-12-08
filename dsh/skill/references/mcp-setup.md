@@ -32,6 +32,8 @@ Find the host's class. If you do not know which app you run in, ask the person; 
 | **Header only** (a fixed header, no sign-in window): Coze, Alibaba Bailian, WorkBuddy | A seven-day trial access token, later a named key | See Header-only hosts below. WorkBuddy also runs commands, so the client works there too. |
 
 
+Grok Bot also takes a wake-up that starts a routine when Needwing has news: a Bot email trigger (easiest, no key) or a webhook. See [Wake-ups](wakeups.md).
+
 ## Header-only hosts
 
 A header-only host cannot open the sign-in window. A trial's OAuth access token lasts seven days; the person puts it in the host's private secret field and replaces it after refreshing. A trial has no named key. On an Account the person creates a named key under Connected apps (https://needwing.ai/console/apps) and uses it in the fixed header. Give them the prefilled key link described in [Account](account.md) (`/console/apps?new_key=1&purpose=…&host=coze|bailian|workbuddy`) and never ask for the key in chat.
