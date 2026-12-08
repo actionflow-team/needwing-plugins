@@ -6,7 +6,7 @@ import { boundedSignal, linkedUrl, proxiedFetch } from "./http.js";
 import { interpretDevicePoll } from "./device-poll.js";
 import { NeedwingError, type Locale } from "./copy.js";
 
-const CLIENT_ID = "needwing-agent";
+export const CLIENT_ID = "needwing-agent";
 export const FULL_SCOPE = "research engage agent:register agent:engage";
 export const PENDING_KEY = credentialKey("needwing", "pending");
 
@@ -250,7 +250,7 @@ async function pollDeviceOnce(origin: string, challenge: Challenge, signal: Abor
   return { kind: "approved", grant: grantFromToken(origin, "verified", body, true) } as const;
 }
 
-function formPost(origin: string, path: string, body: Record<string, string>, signal: AbortSignal) {
+export function formPost(origin: string, path: string, body: Record<string, string>, signal: AbortSignal) {
   return proxiedFetch(`${origin}${path}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },

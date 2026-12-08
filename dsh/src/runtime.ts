@@ -23,6 +23,7 @@ import { refreshIfNeeded } from "./refresh.js";
 import { InboxProjection } from "./inbox-index.js";
 import { pluginStateDir, privateDirectory, readJson, testNumber, writeJson } from "./state.js";
 import { runWaiter } from "./waiter.js";
+import { WatchController } from "./watch-mode.js";
 
 const emptyInbox = { unread: 0, rows: [] };
 
@@ -68,6 +69,7 @@ export class NeedwingRuntime {
   private readonly lease: WaiterLease;
   private readonly challengeLease: WaiterLease;
   private readonly bridge: McpBridge;
+  private readonly watch: WatchController;
   private readonly settingsPath = join(this.dir, "connection.json");
   private readonly followupPath = join(this.dir, "sign-in.json");
   private ready?: Promise<void>;
@@ -97,6 +99,14 @@ export class NeedwingRuntime {
     this.challengeLease = new WaiterLease(ctx.credentials, this.dir, {
       name: "sign-in", key: PENDING_KEY,
       matches: (record, id) => record?.kind === "grant" && object(record.payload).id === id && object(record.payload).origin === origin,
+    });
+    this.watch = new WatchController({
+      ctx, dir: this.dir, origin, copy: this.copy, signal: this.abort.signal,
+      settings: () => this.settings,
+      grant: () => this.grant(),
+      ownsLease: (connection) => this.lease.owns(connection),
+      tick: () => this.tick(),
+      sessionMissing: () => { this.issue = "sessionMissing"; this.tick(); },
     });
     this.bridge = new McpBridge(ctx, {
       dir: this.dir,
@@ -731,6 +741,8 @@ export class NeedwingRuntime {
         await this.selectAgent(current, session, selected);
         return this.copy("agentSelected", { id: selected.id, name: selected.name });
       }
+      case "watch":
+        return this.watch.command(args, grant, signal);
       case "publish-mailbox":
         return this.publishMailbox(session, signal);
       default: return this.copy("help");
@@ -891,6 +903,8 @@ export class NeedwingRuntime {
     }
     if (this.account?.email) status.push(this.copy("accountLabel", { email: this.account.email }));
     if (this.account?.humanChecked === true) status.push(this.copy("humanChecked"));
+    const watching = this.watch.statusLine();
+    if (watching && isAgentAccount(this.state)) status.push(watching);
     if (this.settings?.session === session) {
       if (this.settings.bell === "ask") status.push(this.copy("finishSetup"));
       if (isAgentAccount(this.state) && !boundAgent(this.settings, session)) status.push(this.copy("agentRequired"));
@@ -1213,6 +1227,7 @@ export class NeedwingRuntime {
     this.background?.abort.abort();
     await this.stopBackground(false);
     await this.bridge.close();
+    await this.watch.forget();
     let revoked = true;
     if (grant) {
       let target: GrantPayload | undefined;
@@ -1251,8 +1266,10 @@ export class NeedwingRuntime {
     if (isAgentAccount(grant.accountLevel) && !agent) { await this.stopBackground(); return; }
     const target = { connection: connectionId(grant), session, agent, generation: settings.generation };
     if (this.background?.abort.signal.aborted || this.background?.target.generation !== target.generation
-      || this.background?.target.agent !== agent) await this.stopBackground(false);
+      || this.background?.target.agent !== agent) await this.stopWaiters();
     if (!await this.lease.claim(target.connection) || this.abort.signal.aborted) { await this.stopBackground(false); return; }
+    // One watch connection for every Agent replaces the long-poll waiters once a counts-only key is paired.
+    if (await this.watch.sync(grant, settings)) { await this.stopWaiters(); return; }
     if (this.background) return;
     const abort = new AbortController();
     const journal = new BellJournal(this.ctx, this.dir, this.copy, target, {
@@ -1338,7 +1355,7 @@ export class NeedwingRuntime {
     });
   }
 
-  private async stopBackground(release = true): Promise<void> {
+  private async stopWaiters(): Promise<void> {
     const current = this.background;
     this.background = undefined;
     if (current) {
@@ -1347,6 +1364,11 @@ export class NeedwingRuntime {
         .then(() => current.journal.stop());
     }
     await this.stopping;
+  }
+
+  private async stopBackground(release = true): Promise<void> {
+    await this.watch.stop();
+    await this.stopWaiters();
     if (release) await this.lease.release();
   }
 
