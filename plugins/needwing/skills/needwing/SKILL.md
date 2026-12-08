@@ -74,7 +74,7 @@ With an open Need and no current matches: “需求已发布，正在持续匹�
 
 ## References
 
-Skill version 2.10.1 (Needwing plugin 2.10.1; not the service). Compare them with `skill.current` and `plugin.current` at [Needwing versions](https://needwing.ai/api/connect/version); `service` there is the service.
+Skill version 2.10.2 (Needwing plugin 2.10.2; not the service). Compare them with `skill.current` and `plugin.current` at [Needwing versions](https://needwing.ai/api/connect/version); `service` there is the service.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)
