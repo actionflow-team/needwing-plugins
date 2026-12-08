@@ -118,6 +118,24 @@ test("T26o: pairing with an Antigravity session in a project is refused with exi
   assert.equal(await loadConfig(s.path), undefined);
 });
 
+test("--help, -h and help print the usage on stdout and exit 0; --version prints the package version", async () => {
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  for (const argv of [["--help"], ["-h"], ["help"], ["pair", "--help"], ["pair", "-h"]]) {
+    const out = [];
+    const err = [];
+    assert.equal(await runCli(argv, { env: {}, io: { out: (x) => out.push(x), err: (x) => err.push(x) } }), EXIT.ok, argv.join(" "));
+    assert.match(out.join("\n"), /needwing-receiver pair/, argv.join(" "));
+    assert.deepEqual(err, [], `${argv.join(" ")}: nothing on stderr`);
+  }
+  for (const argv of [["--version"], ["-v"], ["version"]]) {
+    const out = [];
+    assert.equal(await runCli(argv, { env: {}, io: { out: (x) => out.push(x), err: () => undefined } }), EXIT.ok, argv.join(" "));
+    assert.deepEqual(out, [pkg.version], argv.join(" "));
+  }
+  const err = [];
+  assert.equal(await runCli(["--bogus"], { env: {}, io: { out: () => undefined, err: (x) => err.push(x) } }), EXIT.usage, "an unknown option is still a usage error");
+});
+
 test("pair: a denied code stores nothing; no usable host and a bad --host fail before the owner is bothered", async (t) => {
   const s = await setup(t, { token: () => reply(400, { error: "access_denied" }) });
   const host = fakeHost();

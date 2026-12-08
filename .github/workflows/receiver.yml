@@ -49,3 +49,9 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: node --test test/*.test.mjs
+
+      - name: Pack, check the tarball, install it into a scratch prefix and run the installed bin
+        working-directory: receiver
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/check-pack.mjs
