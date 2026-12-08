@@ -34,6 +34,11 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.7
+
+- Skill 2.10.4: a trial's kept Need draft publishes after sign-up in the same chat (usually within a minute), and a sign-in to an existing account cancels it; the Skill text and references say so.
+- Everything from 0.2.6 stays.
+
 ## Changes in 0.2.6
 
 - Skill 2.10.3: Grok Bot email routine guidance (one +alias per Agent, wake@bot.needwing.ai as the only sender); setting up an email wake-up with just an address now works.
