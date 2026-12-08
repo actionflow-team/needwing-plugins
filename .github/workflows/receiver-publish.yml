@@ -1,0 +1,153 @@
+name: Publish receiver
+
+# Ships receiver/ (@needwing/receiver) when a GitHub release with tag receiver-v<version> is published:
+#   1. build: tag matches package.json, typecheck, tests, npm pack, check the tarball and install it into a scratch prefix.
+#   2. release-asset: attach that exact tarball to the GitHub release (the only job with contents: write).
+#   3. npm: publish that exact tarball with npm trusted publishing (OIDC, no stored token) and a provenance record.
+#      npm trusted publishing cannot do the FIRST publish of a package: it must exist on npm before a trusted publisher can be attached
+#      to it. So until it exists this job ends with a notice instead of failing, and the GitHub release asset is still there.
+#      First publish by hand (maintainer): npm publish --access public from a signed-in machine, then add the trusted publisher
+#      (repository actionflow-team/needwing-plugins, workflow receiver-publish.yml, environment npm) in the package settings on npmjs.com.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: startsWith(github.event.release.tag_name, 'receiver-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Check the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(node -p 'require("./receiver/package.json").version')"
+          if [ "$TAG" != "receiver-v${version}" ]; then
+            echo "::error::release tag '$TAG' does not match receiver/package.json version ${version} (expected receiver-v${version})"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        working-directory: receiver
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        working-directory: receiver
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: receiver
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: npm test
+
+      - name: Pack
+        working-directory: receiver
+        run: |
+          mkdir -p "$RUNNER_TEMP/receiver-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/receiver-pack"
+          ls -l "$RUNNER_TEMP/receiver-pack"
+
+      - name: Check the tarball and install it
+        working-directory: receiver
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/check-pack.mjs --tarball "$RUNNER_TEMP"/receiver-pack/needwing-receiver-*.tgz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: receiver-tarball
+          path: ${{ runner.temp }}/receiver-pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  release-asset:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: receiver-tarball
+          path: dist
+
+      - name: Attach the tarball to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          file="$(ls dist/needwing-receiver-*.tgz)"
+          gh release upload "$TAG" "$file" --repo "$REPO" --clobber
+          echo "Attached $(basename "$file") to $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  npm:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: receiver-tarball
+          path: dist
+
+      - name: Is there anything to publish to
+        id: target
+        run: |
+          set -u
+          file="$(ls dist/needwing-receiver-*.tgz)"
+          name="$(tar -xzOf "$file" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).name')"
+          version="$(tar -xzOf "$file" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).version')"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          # A public read: use an empty npm config so the placeholder auth token setup-node writes cannot turn a 404 into a 401.
+          : > "$RUNNER_TEMP/empty-npmrc"
+          view() { npm view "$@" --userconfig "$RUNNER_TEMP/empty-npmrc" --registry https://registry.npmjs.org; }
+          set +e
+          out="$(view "$name" name 2>&1)"
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            if view "${name}@${version}" version >/dev/null 2>&1; then
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "::notice title=npm publish skipped::${name}@${version} is already on npm."
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif printf '%s' "$out" | grep -q 'E404'; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=npm publish skipped::${name} does not exist on npm yet. Trusted publishing cannot create a package: publish ${version} once by hand (npm publish --access public), attach the trusted publisher in the package settings, and later releases publish from here. The GitHub release asset was still uploaded."
+            echo "npm publish skipped: ${name} is not on npm yet (first publish must be done by hand). The GitHub release asset was uploaded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::could not tell whether ${name} exists on npm:"
+            printf '%s\n' "$out"
+            exit 1
+          fi
+
+      - name: Publish
+        if: steps.target.outputs.publish == 'true'
+        env:
+          FILE: ${{ steps.target.outputs.file }}
+        run: npm publish "$FILE" --provenance --access public
