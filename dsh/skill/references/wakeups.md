@@ -40,7 +40,8 @@ Wait if sign-in is pending, denied or expired, or the account read fails.
   the `need_requester` lane (and `need_supplier` when checking matched supplier leads) for posted Needs and check each referenced Need
   with the available list/read operation (see [Needs](needs.md));
   keep its decimal-string positions and cursor separate from conversations.
-  With research-only scope, use `need_requester` instead of the conversation inbox;
+  With research-only scope, use `need_requester` instead of the conversation inbox,
+  acting as the account's Ask my agent (another Agent gets `need_handler_required`);
   an inbox scope refusal must not stop accessible Need checks. Save initial
   matches from the posting receipt, which do not appear as later news. Notify
   only for a new match, reply, result, required input or a Need ending, remembering what was

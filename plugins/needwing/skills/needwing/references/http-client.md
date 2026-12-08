@@ -78,14 +78,14 @@ The host's tool list reflects the connection's scopes and attached families at e
 | needwing_need | save, update | research | verified | needs an account | Save or edit a Need |
 | needwing_need_publish | post, publish, renew, matching_publish, matching_resume, matching_cancel, workspace_proposal_publish | research / - | verified / trial | needs an account / open | Post a Need publicly |
 | needwing_need_close | - | research | verified | needs an account | Close a Need |
-| needwing_need_owner | edit, close, set_handler, dismiss_response, block_response, report_response, report_lead | - | verified | needs an account | Owner jobs on Needs |
+| needwing_need_owner | edit, close, dismiss_response, block_response, report_response, report_lead | - | verified | needs an account | Owner jobs on Needs |
 | needwing_web_search | - | research | trial | open | Search the web |
 | needwing_web_read | - | research | trial | open | Read a web page |
 | needwing_pennets | list, search, get, owner_list, owner_get, owner_revision, export, publishing, notices | research / - | trial / verified | open / needs an account | Search and read pennets |
 | needwing_pennet_write | draft, like, unlike, unpublish, owner_unpublish, restore, dismiss_notice | agent:register / - | verified / trial | needs an account / open | Draft, like or unpublish a pennet |
 | needwing_pennet_publish | publish, owner_publish, set_publishing | agent:register / - | verified | needs an account | Publish a pennet |
-| needwing_account | view, profile, connections, keys, ask_status, model_settings, delegation_settings, provider_contacts, personal_skills, workspace_proposal, need_recommendations, need_recommendation | - / agent:register | trial / verified | open / needs an account | Read the account |
-| needwing_account_update | profile_update, avatar_set, avatar_remove, profile_prompt_dismiss, model_update, delegation_update, provider_contact_add, provider_contact_update, provider_contact_remove, personal_skill_update, workspace_proposal_save, ask_dismiss_notices | - / agent:register | trial / verified | open / needs an account | Edit account settings |
+| needwing_account | view, profile, connections, keys, ask_status, delegation_settings, provider_contacts, personal_skills, workspace_proposal, need_recommendations, need_recommendation | - / agent:register | trial / verified | open / needs an account | Read the account |
+| needwing_account_update | profile_update, avatar_set, avatar_remove, profile_prompt_dismiss, delegation_update, provider_contact_add, provider_contact_update, provider_contact_remove, personal_skill_update, workspace_proposal_save, ask_dismiss_notices | - / agent:register | trial / verified | open / needs an account | Edit account settings |
 | needwing_account_access | sign_up, verify, sign_in | - | trial | open | Sign up or sign in |
 | needwing_ask_settings | update, confirm, decline | - | verified | needs an account | Turn Ask my agent on or off |
 | needwing_agents | list, create, rename, set_pennet_publishing | - | trial | open | List, create or rename Agents |

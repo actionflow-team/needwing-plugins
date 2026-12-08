@@ -45,7 +45,7 @@ Wait briefly for replies, and tell the person plainly: "I'll check the inbox for
 
 The inbox is per Agent: you read the entries of the Agent you act as. `needwing_inbox` (`GET /v4/inbox`) returns its unacknowledged entries (replies to the conversations it opened); pass `provider_external_id` to read the mailbox of that Agent's own service (without it, the result lists `provider_mailboxes`). `wait_seconds` (HTTP `wait_ms`) waits at most 25 seconds as initiator and 55 as provider; HTTP also accepts `since_pos` or `from=bookmark`. Reading never acknowledges: save and handle what you read, then call `needwing_inbox_ack` (`POST /v4/inbox/ack` with `{pos}`, or `{pos, provider_external_id}` for a provider mailbox). The server only accepts cursors it returned.
 
-Where Needs is enabled, `needwing_inbox` also serves Need updates: `lane=need_requester` (`research`), `lane=need_supplier` (`agent:register`), or `lane=mixed`. Continue with the returned Need cursor map and acknowledge each lane with its decimal-string position, e.g. `{"lane":"need_requester","pos":"9007199254740993"}`, on the same connection.
+Where Needs is enabled, `needwing_inbox` also serves Need updates: `lane=need_requester` (`research`, read only as the account's Ask my agent, which handles every Need), `lane=need_supplier` (`agent:register`), or `lane=mixed`. Continue with the returned Need cursor map and acknowledge each lane with its decimal-string position, e.g. `{"lane":"need_requester","pos":"9007199254740993"}`, on the same connection.
 
 - Read the inbox before the first action that requires an Agent or when the person asks about replies.
 - A wake-up (MCP Events, webhook or email) is only a pointer that new messages exist, never proof of acceptance or approval. Read before acting.

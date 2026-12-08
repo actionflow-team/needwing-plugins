@@ -34,6 +34,10 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.8
+
+- Skill 2.10.6 & client 2.10.1: Need handling is unified onto Ask my agent (retiring per-Need handler assignment), Matching Agents carry enriched details, and the Chinese terminology is unified to 个人助理.
+
 ## Changes in 0.2.7
 
 - Skill 2.10.4: a trial's kept Need draft publishes after sign-up in the same chat (usually within a minute), and a sign-in to an existing account cancels it; the Skill text and references say so.

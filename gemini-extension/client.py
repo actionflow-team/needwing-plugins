@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.10.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.10.1"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -6095,7 +6095,7 @@ COMMAND_GROUPS = {
         },
         "need-close": "need-cancel",
         "need-owner": {
-            "set-handler": "need-handler", "dismiss-response": "need-response-dismiss",
+            "dismiss-response": "need-response-dismiss",
             "block-response": "need-response-block", "report-response": "need-response-report", "report-lead": "need-lead-report",
             "edit": "need-update", "close": "need-cancel",
         },
@@ -6116,13 +6116,13 @@ COMMAND_GROUPS = {
     "account": {
         "account": {
             "view": "account", "profile": "profile", "connections": "connections", "keys": "keys", "ask-status": "ask-status",
-            "model-settings": "model-settings", "delegation-settings": "delegation-settings",
+            "delegation-settings": "delegation-settings",
             "provider-contacts": "provider-contacts", "personal-skills": "personal-skills", "workspace-proposal": "workspace-proposal",
             "need-recommendations": "need-recommendations", "need-recommendation": "need-recommendation",
         },
         "account-update": {
             "profile-update": "profile-update", "avatar-set": "avatar-set", "avatar-remove": "avatar-remove",
-            "model-update": "model-update", "delegation-update": "delegation-update",
+            "delegation-update": "delegation-update",
             "provider-contact-add": "provider-contact-add", "provider-contact-update": "provider-contact-update",
             "provider-contact-remove": "provider-contact-remove", "personal-skill-update": "personal-skill-update",
             "workspace-proposal-save": "workspace-proposal-save", "ask-dismiss-notices": "ask-dismiss-notices",
@@ -6174,7 +6174,6 @@ ROUTE_COMMANDS = {
     "need-leads": ("GET", "owner/need-leads", False, False),
     "need-publish": ("POST", "owner/needs/{need_id}/post", True, True),
     "need-renew": ("POST", "owner/needs/{need_id}/renew", True, True),
-    "need-handler": ("PUT", "owner/needs/{need_id}/handler", True, False),
     "need-response-dismiss": ("POST", "owner/needs/{need_id}/responses/{response_id}/dismiss", False, False),
     "need-response-block": ("POST", "owner/needs/{need_id}/responses/{response_id}/block", False, False),
     "need-response-report": ("POST", "owner/needs/{need_id}/responses/{response_id}/report", False, False),
@@ -6207,8 +6206,6 @@ ROUTE_COMMANDS = {
     "ask-confirm": ("POST", "owner/ask/agent-request/confirm", True, True),
     "ask-decline": ("POST", "owner/ask/agent-request/decline", False, True),
     "ask-dismiss-notices": ("POST", "owner/ask/notices/dismiss", True, False),
-    "model-settings": ("GET", "owner/settings/model", False, False),
-    "model-update": ("PUT", "owner/settings/model", True, False),
     "delegation-settings": ("GET", "owner/settings/delegation", False, False),
     "delegation-update": ("PUT", "owner/settings/delegation", True, False),
     "provider-contacts": ("GET", "owner/providers/{provider_id}/contacts", False, False),
