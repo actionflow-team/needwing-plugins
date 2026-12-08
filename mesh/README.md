@@ -36,7 +36,8 @@ needwing-mesh unpair
 
 The pairing is stored in `~/.config/needwing/mesh.json` (mode 0600). A pairing made with the preview build (`receiver.json` in the same
 folder) is moved there the first time you run any command, so you do not need to pair again. The preview command was called
-`needwing-receiver`; remove it with `npm uninstall -g @needwing/receiver`.
+`needwing-receiver`; remove it with `npm uninstall -g @needwing/receiver`. An Antigravity pairing from the preview used the old folder
+(`~/.needwing/receiver/antigravity-workspace`), which is refused now, so the first `run` creates a fresh session in the new folder and says so once.
 
 ## What the unattended turn can do
 
@@ -46,15 +47,15 @@ Agent should not be able to read your files and send them out.
 **Codex**
 - Starts a new thread called "Needwing" (default). Approvals are off, the sandbox is read-only with no network, and the shell, file
   viewer and sub-agents are switched off. Only `needwing_inbox`, `needwing_inbox_ack` and `needwing_send` are pre-approved.
-- Needwing Mesh works in its own empty folder (`~/.needwing/receiver/codex-workspace`; the folder name is from the preview and kept so existing
-  pairings keep working) and does not edit `~/.codex/config.toml`.
+- Needwing Mesh works in its own empty folder (`~/.needwing/mesh/codex-workspace`) and does not edit `~/.codex/config.toml`. A thread you
+  paired with the preview build keeps working as it is.
 - Still reachable by the Agent in these turns: tools of other MCP servers that you set to auto-approve in `~/.codex/config.toml`, and
   Codex's own `web_search`.
 - `--thread <id>` reuses an existing thread. It then keeps these settings for your own turns too, and its earlier conversation is
   visible to the unattended turn. Prefer the new thread.
 
 **Antigravity**
-- Uses only its own empty folder, `~/.needwing/receiver/antigravity-workspace`, with the terminal sandbox on. A session that lives in
+- Uses only its own empty folder, `~/.needwing/mesh/antigravity-workspace`, with the terminal sandbox on. A session that lives in
   one of your projects is refused, because Antigravity reads files in a session's folder without asking.
 - Only the three Needwing tools above are allowed; every other permission request is refused.
 

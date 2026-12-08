@@ -248,3 +248,61 @@ test("a pairing from the preview build (receiver.json) is found by status and re
   assert.match(s.out.join("\n"), /Removed /);
   assert.equal(await readFile(legacy).catch(() => "gone"), "gone");
 });
+
+const AGY_PAIRED = (server, thread) => paired(server, { host: "antigravity", thread });
+
+test("run: a stored Antigravity session from the old folder is replaced by a fresh one, saved, and said once", async (t) => {
+  const s = await setup(t, {});
+  await saveConfig(s.path, AGY_PAIRED(s.server, { id: "sess-old", title: "Needwing" }));
+  const host = fakeHost({ replaceLegacySession: async (stored) => ({ id: "sess-new", title: stored.title }) });
+  const stop = new AbortController();
+  stop.abort();
+  assert.equal(await runCli(["run"], { env: s.env, io: s.io, createAdapter: () => host, signal: stop.signal, timing: FAST }), EXIT.ok);
+  assert.deepEqual(host.calls.filter((c) => c.call === "replaceLegacySession").map((c) => c.stored), [{ id: "sess-old", title: "Needwing" }]);
+  assert.equal((await loadConfig(s.path)).thread.id, "sess-new");
+  assert.equal(s.err.filter((line) => /mesh\/antigravity-workspace/.test(line)).length, 1, "said once");
+  // the next run finds nothing to replace and stays quiet
+  s.err.length = 0;
+  const again = fakeHost({ replaceLegacySession: async () => undefined });
+  await runCli(["run"], { env: s.env, io: s.io, createAdapter: () => again, signal: stop.signal, timing: FAST });
+  assert.equal((await loadConfig(s.path)).thread.id, "sess-new");
+  assert.equal(s.err.filter((line) => /mesh\/antigravity-workspace/.test(line)).length, 0);
+});
+
+test("run: a migrated Antigravity pairing (no session id yet) gets one on the first run; status says so before", async (t) => {
+  const s = await setup(t, {});
+  await saveConfig(join(s.dir, "needwing", "receiver.json"), paired(s.server, { host: "antigravity", thread: { id: "sess-old", title: "My title" } }));
+  assert.equal(await runCli(["status"], { env: s.env, io: s.io }), EXIT.ok);
+  assert.match(s.out.join("\n"), /no session yet/);
+  const host = fakeHost({ replaceLegacySession: async (stored) => ({ id: "sess-1", title: stored.title }) });
+  const stop = new AbortController();
+  stop.abort();
+  assert.equal(await runCli(["run"], { env: s.env, io: s.io, createAdapter: () => host, signal: stop.signal, timing: FAST }), EXIT.ok);
+  assert.deepEqual((await loadConfig(s.path)).thread, { id: "sess-1", title: "My title" });
+});
+
+test("run: a Codex pairing is not touched, and an Antigravity host that cannot make a session stops with an error", async (t) => {
+  const s = await setup(t, {});
+  await saveConfig(s.path, paired(s.server));
+  const host = fakeHost();
+  const stop = new AbortController();
+  stop.abort();
+  await runCli(["run"], { env: s.env, io: s.io, createAdapter: () => host, signal: stop.signal, timing: FAST });
+  assert.equal(host.calls.some((c) => c.call === "replaceLegacySession"), false);
+  assert.equal((await loadConfig(s.path)).thread.id, "thr_1");
+  await saveConfig(s.path, AGY_PAIRED(s.server, { id: "sess-old", title: "Needwing" }));
+  const broken = fakeHost({ replaceLegacySession: async () => { throw Object.assign(new Error("x"), { code: "host_unavailable" }); } });
+  assert.equal(await runCli(["run"], { env: s.env, io: s.io, createAdapter: () => broken, signal: stop.signal, timing: FAST }), EXIT.hostUnavailable);
+  assert.equal((await loadConfig(s.path)).thread.id, "sess-old", "nothing was changed");
+  assert.equal(host.closed >= 1 && broken.closed >= 1, true);
+});
+
+test("pair again after a migration does not try to reuse the dropped session", async (t) => {
+  const s = await setup(t, { token: () => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_7", agents: [AGENT], receiver_generation: 2 }) });
+  await saveConfig(s.path, AGY_PAIRED(s.server, { id: "", title: "Needwing" }));
+  const host = fakeHost();
+  host.kind = "antigravity";
+  const code = await runCli(["pair", "--host", "antigravity"], { env: s.env, io: s.io, createAdapter: () => host, clock: instant });
+  assert.equal(code, EXIT.ok, s.text());
+  assert.equal(host.calls.find((c) => c.call === "chooseThread").choice.existingId, undefined);
+});

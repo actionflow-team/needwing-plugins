@@ -11,7 +11,9 @@ import {
   DEFAULT_PERMISSION_POLICY,
   DEFAULT_TIMING,
   decidePermission,
+  defaultAntigravityWorkspaceDir,
   hostEnv,
+  legacyAntigravityWorkspaceDir,
 } from "../lib/adapters/antigravity.js";
 import { FakeAgy, MODES, deferred, healthyHandlers, rpcFailure, sleep, waitFor } from "./support/fake-agy.mjs";
 
@@ -44,6 +46,7 @@ function rig({ peers, timing = {}, probe, permissions } = {}) {
   const delivered = [];
   const adapter = new AntigravityAdapter({
     workspaceDir: join(workspace, "agy"),
+    legacyWorkspaceDir: join(workspace, "old-agy"),
     timing: { ...FAST, ...timing },
     onEvent: (event) => events.push(event),
     probe: probe ?? (async (args) => ({ missing: false, code: 0, stdout: args[0] === "--version" ? "agy 1.5.18\n" : "usage\n" })),
@@ -813,3 +816,73 @@ test(
     }
   },
 );
+
+// ---- the workspace moved from ~/.needwing/receiver/ to ~/.needwing/mesh/ -----------------------------------------
+const legacyDir = () => join(workspace, "old-agy");
+
+test("the default workspaces are under ~/.needwing/mesh; the preview folder is only remembered to recognise old sessions", () => {
+  assert.equal(defaultAntigravityWorkspaceDir("/home/u"), "/home/u/.needwing/mesh/antigravity-workspace");
+  assert.equal(legacyAntigravityWorkspaceDir("/home/u"), "/home/u/.needwing/receiver/antigravity-workspace");
+});
+
+test("a new adapter without options creates sessions in ~/.needwing/mesh/antigravity-workspace", async () => {
+  const home = await mkdtemp(join(tmpdir(), "t03-home-"));
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const peer = new FakeAgy();
+    const spawns = [];
+    const adapter = new AntigravityAdapter({
+      timing: FAST,
+      probe: async (args) => ({ missing: false, code: 0, stdout: args[0] === "--version" ? "agy 1.5.18\n" : "usage\n" }),
+      spawn: (command, args, options) => { spawns.push(options); return peer; },
+    });
+    await adapter.chooseThread({});
+    assert.equal(peer.of("session/new")[0].params.cwd, join(home, ".needwing", "mesh", "antigravity-workspace"));
+    assert.equal(spawns[0].cwd, join(home, ".needwing", "mesh", "antigravity-workspace"));
+    await adapter.close();
+  } finally {
+    if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("replaceLegacySession: a session in the preview's folder is replaced by a fresh one in the new folder, without resuming the old one", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "old", cwd: legacyDir(), title: "Needwing" }]));
+  const { adapter } = rig({ peers: [peer] });
+  const fresh = await adapter.replaceLegacySession({ id: "old", title: "Needwing" });
+  assert.equal(fresh.title, "Needwing");
+  assert.notEqual(fresh.id, "old");
+  assert.deepEqual(peer.of("session/new")[0].params, { cwd: own(), mcpServers: [] });
+  assert.equal(peer.count("session/resume") + peer.count("session/load") + peer.count("session/prompt"), 0, "the old session is never opened");
+  await adapter.close();
+});
+
+test("replaceLegacySession: an empty id (dropped on migration) makes a fresh session without listing anything", async () => {
+  const peer = new FakeAgy(healthyHandlers());
+  const { adapter } = rig({ peers: [peer] });
+  const fresh = await adapter.replaceLegacySession({ id: "", title: "My title" });
+  assert.equal(fresh.title, "My title");
+  assert.equal(peer.count("session/new"), 1);
+  assert.equal(peer.count("session/list"), 0);
+  await adapter.close();
+});
+
+test("replaceLegacySession: a session already in the new folder, in a project, gone, or of unknown location is left alone", async () => {
+  for (const sessions of [[{ sessionId: "s", cwd: own() }], [{ sessionId: "s", cwd: "/home/me/project" }], [{ sessionId: "other", cwd: legacyDir() }], [{ sessionId: "s" }]]) {
+    const peer = new FakeAgy(listing(sessions));
+    const { adapter } = rig({ peers: [peer] });
+    assert.equal(await adapter.replaceLegacySession({ id: "s", title: "Needwing" }), undefined, JSON.stringify(sessions));
+    assert.equal(peer.count("session/new"), 0);
+    await adapter.close();
+  }
+});
+
+test("the cwd gate is not weakened: a session in the preview's folder is still refused by chooseThread and by a wake", async () => {
+  const peer = new FakeAgy(listing([{ sessionId: "old", cwd: legacyDir(), title: "Needwing" }]));
+  const { adapter } = rig({ peers: [peer] });
+  await assert.rejects(adapter.chooseThread({ existingId: "old" }), (e) => e instanceof AntigravityError && e.code === "policy_refused");
+  assert.deepEqual(await adapter.wake(wakeReq("wk", { id: "old", title: "Needwing" })), { kind: "failed", reason: "policy_refused" });
+  assert.equal(peer.count("session/prompt"), 0);
+  await adapter.close();
+});

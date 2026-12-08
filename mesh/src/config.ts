@@ -77,7 +77,9 @@ export function parseConfig(raw: unknown): ReceiverConfig {
   if (!Array.isArray(raw.agents) || raw.agents.length === 0 || !raw.agents.every((id) => typeof id === "string" && AGENT_ID.test(id))) bad("agents");
   if (raw.host !== "codex" && raw.host !== "antigravity") bad("host");
   const thread = raw.thread;
-  if (!isObject(thread) || typeof thread.id !== "string" || thread.id === "" || typeof thread.title !== "string") bad("thread");
+  // An empty id means "no session yet": only Antigravity, after a migration from the preview folder (`run` makes a new session).
+  const emptyOk = raw.host === "antigravity";
+  if (!isObject(thread) || typeof thread.id !== "string" || (thread.id === "" && !emptyOk) || typeof thread.title !== "string") bad("thread");
   if (raw.device_name !== undefined && typeof raw.device_name !== "string") bad("device_name");
   if (typeof raw.paired_at !== "string") bad("paired_at");
   const t = thread as Record<string, unknown>;
@@ -123,8 +125,11 @@ export async function loadConfig(path: string, legacyPath?: string): Promise<Rec
  * written to `path` first (0600, in a 0700 directory) and only then removed, so a failure part-way never loses the pairing.
  */
 async function migrateLegacy(path: string, legacyPath: string): Promise<ReceiverConfig | undefined> {
-  const config = await loadConfig(legacyPath);
-  if (config === undefined) return undefined;
+  const old = await loadConfig(legacyPath);
+  if (old === undefined) return undefined;
+  // The preview kept Antigravity sessions in its own folder, which Needwing Mesh no longer uses and its cwd check refuses: forget the
+  // session id so `run` makes a fresh one. (A Codex thread keeps its own cwd and stays.)
+  const config: ReceiverConfig = old.host === "antigravity" ? { ...old, thread: { id: "", title: old.thread.title } } : old;
   await saveConfig(path, config);
   if (process.platform !== "win32") await chmod(dirname(path), 0o700);
   await rm(legacyPath, { force: true });

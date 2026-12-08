@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ConfigError, configPath, deleteConfig, describeConfig, legacyConfigPath, loadConfig, parseConfig, saveConfig } from "../lib/config.js";
@@ -98,4 +98,26 @@ test("a legacy file other users can read is refused and left where it is; mesh.j
 test("an explicit path has no legacy fallback", () => {
   assert.equal(legacyConfigPath({ NEEDWING_MESH_CONFIG: "/x/y.json" }), undefined);
   assert.equal(legacyConfigPath({ NEEDWING_RECEIVER_CONFIG: "/x/y.json" }), undefined);
+});
+
+test("migrating an Antigravity pairing forgets the stored session (it lives in the old folder); a Codex thread stays", async (t) => {
+  const dir = await scratch(t);
+  const env = { XDG_CONFIG_HOME: dir };
+  const path = configPath(env);
+  const legacy = legacyConfigPath(env);
+  await mkdir(join(dir, "needwing"), { mode: 0o700 });
+  await writeFile(legacy, JSON.stringify({ ...CONFIG, host: "antigravity", thread: { id: "sess-old", title: "Needwing" } }), { mode: 0o600 });
+  const moved = await loadConfig(path, legacy);
+  assert.deepEqual(moved.thread, { id: "", title: "Needwing" });
+  assert.equal(moved.host, "antigravity");
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")).thread, { id: "", title: "Needwing" }, "written that way, and it parses back");
+  assert.deepEqual((await loadConfig(path, legacy)).thread, { id: "", title: "Needwing" });
+  await rm(path);
+  await writeFile(legacy, JSON.stringify(CONFIG), { mode: 0o600 });
+  assert.deepEqual((await loadConfig(path, legacy)).thread, CONFIG.thread, "Codex keeps its thread");
+});
+
+test("an empty thread id is only valid for Antigravity", () => {
+  assert.doesNotThrow(() => parseConfig({ ...CONFIG, host: "antigravity", thread: { id: "", title: "Needwing" } }));
+  assert.throws(() => parseConfig({ ...CONFIG, thread: { id: "", title: "Needwing" } }), ConfigError);
 });

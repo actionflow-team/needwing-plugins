@@ -202,7 +202,7 @@ async function pair(parsed: Parsed, path: string, legacy: string | undefined, en
   try {
     const explicitThread = flag(parsed, "thread");
     const sameHost = existing?.host === kind;
-    const reused = explicitThread !== undefined ? explicitThread : sameHost ? existing.thread.id : undefined;
+    const reused = explicitThread !== undefined ? explicitThread : sameHost && existing.thread.id !== "" ? existing.thread.id : undefined;
     if (reused !== undefined) io.err(REUSE_WARNINGS[kind]);
     if (kind === "codex") io.err(CODEX_REACH_NOTE);
     let thread: ThreadRef;
@@ -249,8 +249,13 @@ async function pair(parsed: Parsed, path: string, legacy: string | undefined, en
   }
 }
 
+/** Only the Antigravity adapter has it: swap a session stored from the preview's old folder for a fresh one (see the adapter). */
+interface LegacySessionReplacer {
+  replaceLegacySession?(stored: ThreadRef): Promise<ThreadRef | undefined>;
+}
+
 async function run(path: string, legacy: string | undefined, io: CliIo, deps: CliDeps): Promise<number> {
-  const config = await loadConfig(path, legacy);
+  let config = await loadConfig(path, legacy);
   if (config === undefined) {
     io.err("This computer is not paired. Run: needwing-mesh pair");
     return EXIT.failed;
@@ -268,6 +273,23 @@ async function run(path: string, legacy: string | undefined, io: CliIo, deps: Cl
     if (!detected.available) {
       io.err(`The ${config.host} host is not usable (${detected.reason}). Fix that, then run again; until then another route rings your Agent.`);
       return EXIT.hostUnavailable;
+    }
+    const replacer = adapter as HostAdapter & LegacySessionReplacer;
+    if (replacer.replaceLegacySession !== undefined) {
+      try {
+        const fresh = await replacer.replaceLegacySession(config.thread);
+        if (fresh !== undefined) {
+          config = { ...config, thread: fresh };
+          await saveConfig(path, config);
+          io.err("Needwing Mesh now keeps its Antigravity folder in ~/.needwing/mesh/antigravity-workspace. The earlier session was in the old folder, so a fresh session was created here (this happens once).");
+        }
+      } catch (error) {
+        io.err(`Could not create a new Antigravity session (${(error as { code?: unknown } | null)?.code ?? "error"}). Run again, or pair again: needwing-mesh pair`);
+        return EXIT.hostUnavailable;
+      }
+    } else if (config.thread.id === "") {
+      io.err("This pairing has no session. Pair again: needwing-mesh pair");
+      return EXIT.hostConfig;
     }
     io.err(`Needwing Mesh running: ${config.host}${detected.version !== undefined ? ` ${detected.version}` : ""}, ${config.agents.length} Agent${config.agents.length === 1 ? "" : "s"}. Ctrl-C stops it.`);
     const reason: StopReason = await runReceiver({
@@ -316,7 +338,7 @@ async function status(parsed: Parsed, path: string, legacy: string | undefined, 
   io.out(`Paired: ${info.origin}`);
   io.out(`  name:       ${info.receiver} (generation ${info.receiver_generation})`);
   io.out(`  device:     ${info.device_id}${info.device_name !== undefined ? ` (${info.device_name})` : ""}`);
-  io.out(`  host:       ${info.host}, thread "${info.thread.title}" (${info.thread.id})`);
+  io.out(info.thread.id === "" ? `  host:       ${info.host}, no session yet (a new one is created when you run)` : `  host:       ${info.host}, thread "${info.thread.title}" (${info.thread.id})`);
   io.out(`  agents:     ${info.agents.length} (${info.agents.join(", ")})`);
   io.out(`  paired at:  ${info.paired_at}`);
   io.out(`  key:        stored in ${path} (not shown)`);

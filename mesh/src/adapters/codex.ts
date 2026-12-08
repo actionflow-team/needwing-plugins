@@ -16,6 +16,9 @@ import { hostEnv } from "../host-env.js";
 import { RpcClosedError, RpcConnection, RpcError, type RpcHandlers } from "./codex-rpc.js";
 
 /** First codex-cli release whose protocol this adapter was verified against. Older builds answer `unsupported_version`. */
+/** The empty folder new Codex threads start in: `~/.needwing/mesh/codex-workspace` (preview builds used `~/.needwing/receiver/`; a stored thread keeps its own cwd). */
+export const defaultCodexWorkspaceDir = (home: string = homedir()): string => join(home, ".needwing", "mesh", "codex-workspace");
+
 export const MIN_CODEX_VERSION = "0.172.0";
 
 /**
@@ -71,7 +74,7 @@ export interface CodexAdapterOptions {
   readonly command?: string;
   /**
    * Empty directory the app-server child and every NEW thread run in, so a project's own config and files are never in reach.
-   * Default `~/.needwing/receiver/codex-workspace`, created mode 0700. (Resumed threads keep their own cwd: it is the user's.)
+   * Default `~/.needwing/mesh/codex-workspace`, created mode 0700. (Resumed threads keep their own cwd: it is the user's.)
    */
   readonly workspaceDir?: string;
   /** The environment the child starts from. `NEEDWING_*` entries are always removed. Default: the receiver's own. */
@@ -258,7 +261,7 @@ export class CodexAdapter implements HostAdapter {
     this.startupTimeoutMs = options.startupTimeoutMs ?? 8000;
     this.queuedMaxAgeMs = options.queuedMaxAgeMs ?? 30_000;
     this.queueMax = options.queueMax ?? 32;
-    this.workspaceDir = resolve(options.workspaceDir ?? join(homedir(), ".needwing", "receiver", "codex-workspace"));
+    this.workspaceDir = resolve(options.workspaceDir ?? defaultCodexWorkspaceDir());
   }
 
   // ---- HostAdapter -------------------------------------------------------------------------------------------------------

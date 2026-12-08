@@ -32,6 +32,12 @@ legacy)` applies the same checks to it, writes it to `mesh.json` (0600, director
 Host policy: Codex gets `approveTools` limited to `needwing_inbox`, `needwing_inbox_ack`, `needwing_send` (no server-wide approval);
 Antigravity gets the same tools as its only permitted ones.
 
+Workspace folders moved from `~/.needwing/receiver/` to `~/.needwing/mesh/{codex,antigravity}-workspace`. The Antigravity cwd gate stays
+as it was (a session is used only if the host reports its cwd as the current workspace). Instead, a session stored from the preview is
+recognised by its cwd being the old folder: migration forgets the Antigravity session id (`thread.id` is `""`, valid for Antigravity only),
+and at startup `run` calls the adapter's `replaceLegacySession` (also for a non-empty id whose cwd is the old folder), which creates a
+fresh session in the new folder; `run` saves it and logs one line. A stored Codex thread keeps its own cwd and is untouched.
+
 Robustness: network errors back off exponentially with jitter (cap 30 s). Watch gaps stay under the server's 15 s lease limit. Repeated
 `failed` wakes (a crash loop) stop the lease for a cooldown (10 s growing to 5 min) so the server can fail over, then `detect()` is
 probed before resuming; `thread_gone` and `policy_refused` stop `run`. SIGINT/SIGTERM shut down cleanly (`adapter.close()`).
@@ -56,7 +62,7 @@ Needs codex-cli >= 0.172.0 (the version the protocol was verified against).
 | child launch (`-c`) | `approval_policy`, `sandbox_mode` | `"never"`, `"read-only"` |
 | child launch (`-c`) | `features.shell_tool`, `features.view_image`, `features.multi_agent` | `false`: **no shell** (`exec_command`, `write_stdin`), no file viewer, no sub-agents. Only MCP tools remain. `config/read` must echo `shell_tool: false` at startup or the wake is `failed/policy_refused` |
 | child launch (`-c`) | `mcp_servers.needwing.default_tools_approval_mode` | `"approve"`; with `approveTools`, `"prompt"` for the server plus `approve` per listed tool, so a wider default in the user's config cannot approve the rest |
-| child process | `cwd`, environment | an empty 0700 directory (`workspaceDir`, default `~/.needwing/receiver/codex-workspace`; the folder names keep the preview name because an Antigravity session is only accepted if it lives in the adapter's own workspace, so renaming would orphan existing pairings), also the cwd of every NEW thread; `NEEDWING_*` variables removed from the environment |
+| child process | `cwd`, environment | an empty 0700 directory (`workspaceDir`, default `~/.needwing/mesh/codex-workspace`; preview builds used `~/.needwing/receiver/`), also the cwd of every NEW thread; `NEEDWING_*` variables removed from the environment |
 
 `approvalPolicy: "never"` plus a read-only sandbox is not enough for MCP tools: Codex auto-approves an MCP prompt only when the tool's
 `approval_mode` is `approve`, or the policy is `never` and the sandbox can write the whole disk. Needwing Mesh does not loosen the

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { wakePrompt } from "../lib/adapter.js";
 import { RpcConnection } from "../lib/adapters/codex-rpc.js";
-import { CODEX_UNATTENDED_FEATURES, CODEX_UNATTENDED_POLICY, CodexAdapter, CodexAdapterError, codexLaunchArgs, compareVersions, declineServerRequest, MIN_CODEX_VERSION } from "../lib/adapters/codex.js";
+import { CODEX_UNATTENDED_FEATURES, CODEX_UNATTENDED_POLICY, CodexAdapter, CodexAdapterError, codexLaunchArgs, defaultCodexWorkspaceDir, compareVersions, declineServerRequest, MIN_CODEX_VERSION } from "../lib/adapters/codex.js";
 import { fakeAdapter, fakeCodexBinary, request, scratch, until, FAKE_SERVER } from "./support/fixture.mjs";
 
 const PINNED = { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "readOnly", networkAccess: false } };
@@ -284,6 +284,18 @@ test("an existing workspace with loose permissions is tightened to 0700, and a f
   const blocked = await fakeAdapter(t, "normal", { workspaceDir: join(base, "file") });
   assert.deepEqual(await blocked.adapter.wake(request({ id: "thr_1", title: "Needwing" }, "w-1")), { kind: "failed", reason: "host_unavailable" });
   assert.equal((await blocked.calls("initialize")).length, 0, "nothing was spawned");
+});
+
+test("the default workspace is ~/.needwing/mesh/codex-workspace, and a new thread starts there", async (t) => {
+  assert.equal(defaultCodexWorkspaceDir("/home/u"), "/home/u/.needwing/mesh/codex-workspace");
+  const home = await scratch(t);
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved; });
+  const { adapter, calls } = await fakeAdapter(t, "normal", { workspaceDir: undefined });
+  await adapter.chooseThread({});
+  const [start] = await calls("thread/start");
+  assert.equal(await realpath(start.params.cwd), await realpath(join(home, ".needwing", "mesh", "codex-workspace")));
 });
 
 test("a new thread starts in the workspace; a resumed one keeps its own cwd", async (t) => {
