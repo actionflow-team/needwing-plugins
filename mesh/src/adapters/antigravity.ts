@@ -528,7 +528,7 @@ export class AntigravityAdapter implements HostAdapter {
         {
           protocolVersion: 1,
           clientCapabilities: {},
-          clientInfo: { name: "needwing-receiver", title: "Needwing receiver", version: this.clientVersion },
+          clientInfo: { name: "needwing-mesh", title: "Needwing Mesh", version: this.clientVersion },
         },
         this.timing.initMs,
       );

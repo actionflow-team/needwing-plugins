@@ -1,21 +1,21 @@
-name: Receiver
+name: Needwing Mesh
 
 on:
   pull_request:
     paths:
-      - "receiver/**"
-      - ".github/workflows/receiver.yml"
+      - "mesh/**"
+      - ".github/workflows/mesh.yml"
   push:
     paths:
-      - "receiver/**"
-      - ".github/workflows/receiver.yml"
+      - "mesh/**"
+      - ".github/workflows/mesh.yml"
 
 permissions:
   contents: read
 
 jobs:
-  receiver:
-    name: receiver (node ${{ matrix.node }})
+  mesh:
+    name: mesh (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -30,28 +30,28 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-          cache-dependency-path: receiver/package-lock.json
+          cache-dependency-path: mesh/package-lock.json
 
       - name: Install dependencies
-        working-directory: receiver
+        working-directory: mesh
         run: npm ci --ignore-scripts
 
       - name: Typecheck
-        working-directory: receiver
+        working-directory: mesh
         run: npm run typecheck
 
       - name: Build
-        working-directory: receiver
+        working-directory: mesh
         run: npm run build
 
       - name: Unit tests (fake app-server; the live smoke tests stay skipped)
-        working-directory: receiver
+        working-directory: mesh
         env:
           TMPDIR: ${{ runner.temp }}
         run: node --test test/*.test.mjs
 
       - name: Pack, check the tarball, install it into a scratch prefix and run the installed bin
-        working-directory: receiver
+        working-directory: mesh
         env:
           TMPDIR: ${{ runner.temp }}
         run: node scripts/check-pack.mjs

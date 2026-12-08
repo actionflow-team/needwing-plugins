@@ -18,7 +18,7 @@ async function setup(t, scripts) {
   const err = [];
   const env = { XDG_CONFIG_HOME: dir };
   const io = { out: (text) => out.push(text), err: (text) => err.push(text) };
-  const path = join(dir, "needwing", "receiver.json");
+  const path = join(dir, "needwing", "mesh.json");
   return { dir, server, out, err, env, io, path, text: () => [...out, ...err].join("\n") };
 }
 const paired = (server, extra = {}) => ({
@@ -98,11 +98,11 @@ test("the Codex pairing note about other MCP servers and web_search is printed f
   assert.equal(agy.err.join("\n").includes("web_search"), false);
 });
 
-test("T26o: the reuse warning for Antigravity says only the receiver's own workspace session is accepted, and why", async (t) => {
+test("T26o: the reuse warning for Antigravity says only Needwing Mesh's own workspace session is accepted, and why", async (t) => {
   const s = await setup(t);
   assert.equal(await runCli(["pair", "--origin", s.server.origin, "--host", "antigravity", "--thread", "sess_mine"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost() }), EXIT.ok);
   const text = s.err.join("\n");
-  assert.match(text, /receiver's own (empty )?workspace/);
+  assert.match(text, /Needwing Mesh's own (empty )?workspace/);
   assert.match(text, /without asking/);
   assert.doesNotMatch(text, /read-only sandbox/, "that is the Codex wording; agy has no such sandbox policy to keep");
 });
@@ -112,7 +112,7 @@ test("T26o: pairing with an Antigravity session in a project is refused with exi
   const refused = Object.assign(new Error("policy_refused"), { code: "policy_refused" });
   const code = await runCli(["pair", "--origin", s.server.origin, "--host", "antigravity", "--thread", "proj"], { env: s.env, io: s.io, clock: instant, createAdapter: () => fakeHost({ chooseError: refused }) });
   assert.equal(code, EXIT.hostConfig);
-  assert.match(s.err.join("\n"), /not in the receiver's (own )?workspace/);
+  assert.match(s.err.join("\n"), /not in Needwing Mesh's (own )?workspace/);
   assert.match(s.err.join("\n"), /without --thread/);
   assert.equal(s.server.calls.device.length, 0, "the owner is not asked to approve a device that cannot be used");
   assert.equal(await loadConfig(s.path), undefined);
@@ -124,7 +124,7 @@ test("--help, -h and help print the usage on stdout and exit 0; --version prints
     const out = [];
     const err = [];
     assert.equal(await runCli(argv, { env: {}, io: { out: (x) => out.push(x), err: (x) => err.push(x) } }), EXIT.ok, argv.join(" "));
-    assert.match(out.join("\n"), /needwing-receiver pair/, argv.join(" "));
+    assert.match(out.join("\n"), /needwing-mesh pair/, argv.join(" "));
     assert.deepEqual(err, [], `${argv.join(" ")}: nothing on stderr`);
   }
   for (const argv of [["--version"], ["-v"], ["version"]]) {
@@ -229,4 +229,22 @@ test("usage: no command, an unknown command and an unknown option", async (t) =>
   assert.equal(await runCli(["frobnicate"], { env: s.env, io: s.io }), EXIT.usage);
   assert.equal(await runCli(["pair", "--bogus"], { env: s.env, io: s.io }), EXIT.usage);
   assert.equal(await runCli(["pair", "--origin"], { env: s.env, io: s.io }), EXIT.usage);
+});
+
+test("a pairing from the preview build (receiver.json) is found by status and removed by unpair", async (t) => {
+  const s = await setup(t);
+  const legacy = join(s.dir, "needwing", "receiver.json");
+  await saveConfig(legacy, paired(s.server));
+  assert.equal(await runCli(["status"], { env: s.env, io: s.io }), EXIT.ok);
+  assert.match(s.out.join("\n"), /Paired:/);
+  assert.equal(await readFile(s.path, "utf8").then(() => "moved", () => "missing"), "moved");
+  assert.equal(await readFile(legacy).catch(() => "gone"), "gone");
+  // unpair also clears a legacy file that was never migrated (no mesh.json yet)
+  assert.equal(await runCli(["unpair"], { env: s.env, io: s.io }), EXIT.ok);
+  assert.equal(await readFile(s.path).catch(() => "gone"), "gone");
+  await saveConfig(legacy, paired(s.server));
+  s.out.length = 0;
+  assert.equal(await runCli(["unpair"], { env: s.env, io: s.io }), EXIT.ok);
+  assert.match(s.out.join("\n"), /Removed /);
+  assert.equal(await readFile(legacy).catch(() => "gone"), "gone");
 });

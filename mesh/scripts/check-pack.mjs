@@ -1,5 +1,5 @@
 // Checks the package the way a user gets it: the tarball has what it needs and nothing else, and installing it gives a working
-// `needwing-receiver`. Used by CI and by the publish workflow.
+// `needwing-mesh`. Used by CI and by the publish workflow.
 //
 //   node scripts/check-pack.mjs                  packs the current tree (npm pack runs the build), then checks
 //   node scripts/check-pack.mjs --tarball FILE   checks that tarball (the one the publish workflow uploads)
@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-const scratch = mkdtempSync(join(tmpdir(), "receiver-pack-"));
+const scratch = mkdtempSync(join(tmpdir(), "mesh-pack-"));
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const run = (command, args, options = {}) => execFileSync(command, args, { encoding: "utf8", ...options });
 
@@ -36,16 +36,16 @@ try {
   for (const entry of list) {
     assert.ok(!/^(src|test|scripts)\//.test(entry) && !entry.endsWith(".tgz") && entry !== "DEVELOPING.md" && entry !== "tsconfig.json", `the tarball must not contain ${entry}`);
   }
-  assert.equal(basename(tarball), `needwing-receiver-${pkg.version}.tgz`, "unexpected tarball name (the install command in the README depends on it)");
+  assert.equal(basename(tarball), `needwing-mesh-${pkg.version}.tgz`, "unexpected tarball name (the install command in the README depends on it)");
 
   // Install it like the owner will, into a scratch prefix, and run the installed bin.
   const prefix = join(scratch, "prefix");
   run(npm, ["install", "-g", "--prefix", prefix, "--ignore-scripts", "--no-audit", "--no-fund", tarball]);
-  const bin = process.platform === "win32" ? join(prefix, "needwing-receiver.cmd") : join(prefix, "bin", "needwing-receiver");
-  const env = { ...process.env, NEEDWING_RECEIVER_CONFIG: join(scratch, "none", "receiver.json") };
+  const bin = process.platform === "win32" ? join(prefix, "needwing-mesh.cmd") : join(prefix, "bin", "needwing-mesh");
+  const env = { ...process.env, NEEDWING_MESH_CONFIG: join(scratch, "none", "mesh.json") };
   const help = run(bin, ["--help"], { env });
-  assert.match(help, /needwing-receiver pair/);
-  assert.match(help, /needwing-receiver run/);
+  assert.match(help, /needwing-mesh pair/);
+  assert.match(help, /needwing-mesh run/);
   const status = run(bin, ["status"], { env });
   assert.match(status, /Not paired/);
   console.log(`installed ${pkg.name}@${pkg.version}: --help and status work`);

@@ -580,7 +580,7 @@ export class CodexAdapter implements HostAdapter {
       await rpc.request(
         "initialize",
         {
-          clientInfo: { name: "needwing_receiver", title: "Needwing receiver", version: "0.0.0" },
+          clientInfo: { name: "needwing_mesh", title: "Needwing Mesh", version: "0.0.0" },
           capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: [...OPT_OUT_NOTIFICATIONS] },
         },
         { timeoutMs: this.startupTimeoutMs },

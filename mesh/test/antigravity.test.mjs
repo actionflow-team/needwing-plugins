@@ -798,8 +798,8 @@ test("T26o: a session this adapter created needs no lookup", async () => {
 // ---- live smoke (opt in) ---------------------------------------------------------------------------------------------------------
 
 test(
-  "live: a real `agy acp` accepts a wake prompt (opt in with NEEDWING_RECEIVER_LIVE_AGY=1; uses your signed-in agy)",
-  { skip: process.env.NEEDWING_RECEIVER_LIVE_AGY !== "1" && "set NEEDWING_RECEIVER_LIVE_AGY=1" },
+  "live: a real `agy acp` accepts a wake prompt (opt in with NEEDWING_MESH_LIVE_AGY=1; uses your signed-in agy)",
+  { skip: process.env.NEEDWING_MESH_LIVE_AGY !== "1" && "set NEEDWING_MESH_LIVE_AGY=1" },
   async () => {
     const adapter = new AntigravityAdapter({ workspaceDir: join(workspace, "live") });
     try {
