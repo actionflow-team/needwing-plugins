@@ -34,6 +34,12 @@ dsh plugin --profile web add @needwing/dsh
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
 
+## 0.2.5 的变化
+
+- 开发用的锁文件现在使用 undici、zod 和 MCP 客户端的已修复版本。这不会改变你实际运行的内容：这些包由 DeepSeek Harness 自己提供，请更新 DeepSeek Harness 以获得它的修复。插件自身的代码不变。
+- 内置的 Needwing Skill 升级到 2.10.2：连接器宿主列表加入 Muse。客户端仍是 2.10.0。
+- 0.2.4 的所有变化保持不变。
+
 ## 0.2.4 的变化
 
 - 内置的 Needwing Skill 升级到 2.10.1：连接步骤和选择 Agent 的说明有更新，参考文档补充了 `needwing_wait`（在支持该功能的 Needwing 服务上，Claude Code 可用的后台等待）。客户端仍是 2.10.0。
