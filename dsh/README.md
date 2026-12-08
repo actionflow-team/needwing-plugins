@@ -36,7 +36,7 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 ## Changes in 0.2.5
 
-- Security updates of the packages the plugin builds against: undici 8.12.2, zod 4.6.6 and the MCP client 2.4.0, which close the open Dependabot alerts on the lockfile. Nothing changes in how the plugin behaves.
+- The development lockfile now uses fixed versions of undici, zod and the MCP client. This does not change what runs for you: DeepSeek Harness supplies these packages itself, so update DeepSeek Harness to get its fixes. The plugin's own code is unchanged.
 - The bundled Needwing Skill is 2.10.2: Muse is listed as a connector host. The client stays 2.10.0.
 - Everything from 0.2.4 stays.
 

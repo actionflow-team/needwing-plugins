@@ -36,7 +36,7 @@ dsh plugin --profile web add @needwing/dsh
 
 ## 0.2.5 的变化
 
-- 安全更新：undici 8.12.2、zod 4.6.6 和 MCP 客户端 2.4.0，关闭锁文件上未处理的 Dependabot 告警。插件的行为不变。
+- 开发用的锁文件现在使用 undici、zod 和 MCP 客户端的已修复版本。这不会改变你实际运行的内容：这些包由 DeepSeek Harness 自己提供，请更新 DeepSeek Harness 以获得它的修复。插件自身的代码不变。
 - 内置的 Needwing Skill 升级到 2.10.2：连接器宿主列表加入 Muse。客户端仍是 2.10.0。
 - 0.2.4 的所有变化保持不变。
 
