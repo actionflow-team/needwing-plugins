@@ -64,5 +64,24 @@ class TestHermesGrantCheck(unittest.TestCase):
         self.assertIn("another Needwing account", verify)
 
 
+class TestMuseWaysIn(unittest.TestCase):
+    """The Muse guide has Muse build a Needwing connector; the bundled Skill must not call Muse shell only."""
+    # The two rows of the Skill's host table ("Which way in for which host"), by their class.
+    ROW = re.compile(r"^\| \*\*(?P<row>Shell only|Connector)\*\*[^\n]*$", re.MULTILINE)
+    BUNDLED = ("plugins/needwing/skills/needwing/references/mcp-setup.md", "dsh/skill/references/mcp-setup.md")
+
+    def test_the_muse_guide_builds_a_connector(self):
+        self.assertIn("Build a custom connector to the Needwing MCP server", guide("docs/muse-setup.md"))
+
+    def test_the_bundled_skill_lists_muse_as_a_connector_host(self):
+        for name in self.BUNDLED:
+            with self.subTest(document=name):
+                rows = {match["row"]: match[0] for match in self.ROW.finditer(guide(name))}
+                self.assertEqual(sorted(rows), ["Connector", "Shell only"])
+                self.assertIn("Muse", rows["Connector"])
+                # Under "Shell only" an agent is told never to mention MCP or connectors to the person.
+                self.assertNotIn("Muse", rows["Shell only"])
+
+
 if __name__ == "__main__":
     unittest.main()
