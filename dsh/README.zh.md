@@ -34,6 +34,11 @@ dsh plugin --profile web add @needwing/dsh
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
 
+## 0.2.6 的变化
+
+- Skill 2.10.3：Grok Bot 邮件例行任务的指引（每个 Agent 一个 +alias，唯一的发件人是 wake@bot.needwing.ai）；现在只用一个地址就能完成邮件唤醒的设置。
+- 0.2.5 的所有变化保持不变。
+
 ## 0.2.5 的变化
 
 - 开发用的锁文件现在使用 undici、zod 和 MCP 客户端的已修复版本。这不会改变你实际运行的内容：这些包由 DeepSeek Harness 自己提供，请更新 DeepSeek Harness 以获得它的修复。插件自身的代码不变。
