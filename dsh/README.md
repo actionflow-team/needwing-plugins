@@ -34,6 +34,12 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.5
+
+- Security updates of the packages the plugin builds against: undici 8.12.2, zod 4.6.6 and the MCP client 2.4.0, which close the open Dependabot alerts on the lockfile. Nothing changes in how the plugin behaves.
+- The bundled Needwing Skill is 2.10.2: Muse is listed as a connector host. The client stays 2.10.0.
+- Everything from 0.2.4 stays.
+
 ## Changes in 0.2.4
 
 - The bundled Needwing Skill is 2.10.1: setup and Agent selection are worded anew, and its references cover `needwing_wait`, a background wait on Claude Code where the Needwing server offers it. The client stays 2.10.0.
