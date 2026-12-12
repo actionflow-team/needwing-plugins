@@ -1,8 +1,8 @@
 {
   "source": "plugins/needwing/skills/needwing",
-  "plugin": "2.10.6",
-  "skill": "2.10.6",
-  "sha256": "6e340d7f48cde69241abe81f865050e386470689b410c6c4491e795417034fc2",
+  "plugin": "2.12.0",
+  "skill": "2.12.0",
+  "sha256": "0b8bc061803cd3be78a74b92d12876da43c0d893b02f7446bc033905b6914a58",
   "files": [
     "SKILL.md",
     "client.py",
@@ -13,8 +13,8 @@
     "references/errors.md",
     "references/http-client.md",
     "references/mcp-setup.md",
+    "references/memos.md",
     "references/needs.md",
-    "references/pennets.md",
     "references/provider.md",
     "references/research.md",
     "references/wakeups.md"

@@ -14,7 +14,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
 
     served = (args.homepage_root / "apps/portal/public/api/connect/client.py").read_bytes()
-    for bundled in ("plugins/needwing/skills/needwing/client.py", "gemini-extension/client.py"):
+    for bundled in ("plugins/needwing/skills/needwing/client.py", "gemini-extension/client.py",
+                    "dsh/skill/client.py"):
         if (root / bundled).read_bytes() != served:
             parser.exit(1, f"{bundled} differs from the served client\n")
 
@@ -29,6 +30,15 @@ def main():
             parser.exit(1, f"{bundled} differs from the generated asset\n")
 
     versions = (args.service_root / "packages/contracts/src/client-version.ts").read_text(encoding="utf-8")
+    current = re.search(r'^export const CLIENT_VERSION = "(\d+\.\d+\.\d+)";$', versions, re.MULTILINE)
+    minimum = re.search(r'^export const CLIENT_MIN_VERSION = "(\d+\.\d+\.\d+)";$', versions, re.MULTILINE)
+    client = re.search(rb'^CLIENT_VERSION = "(\d+\.\d+\.\d+)"', served, re.MULTILINE)
+    if current is None or minimum is None or client is None:
+        parser.exit(1, "Could not locate the client version contract\n")
+    if client[1].decode() != current[1]:
+        parser.exit(1, "Served client version differs from CLIENT_VERSION\n")
+    if tuple(map(int, current[1].split("."))) < tuple(map(int, minimum[1].split("."))):
+        parser.exit(1, "Bundled client is below CLIENT_MIN_VERSION\n")
     plugin = re.search(r'^export const PLUGIN_VERSION = "(\d+\.\d+\.\d+)";$', versions, re.MULTILINE)
     if plugin is None:
         parser.exit(1, "Could not locate PLUGIN_VERSION in the service contracts\n")

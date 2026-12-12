@@ -9,8 +9,16 @@ on:
       - "muse/**"
       - "README.md"
       - "scripts/chatgpt-bundle.py"
+      - "scripts/check-assets.py"
       - "tests/**"
       - "plugins/needwing/**"
+      - "gemini-extension/**"
+      - "dsh/skill/**"
+      - "dsh/package*.json"
+      - "dsh/scripts/sync-skill.mjs"
+      - "server.json"
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
       - ".github/workflows/chatgpt-bundle.yml"
   push:
     paths:
@@ -20,8 +28,16 @@ on:
       - "muse/**"
       - "README.md"
       - "scripts/chatgpt-bundle.py"
+      - "scripts/check-assets.py"
       - "tests/**"
       - "plugins/needwing/**"
+      - "gemini-extension/**"
+      - "dsh/skill/**"
+      - "dsh/package*.json"
+      - "dsh/scripts/sync-skill.mjs"
+      - "server.json"
+      - ".claude-plugin/marketplace.json"
+      - ".agents/plugins/marketplace.json"
       - ".github/workflows/chatgpt-bundle.yml"
 
 permissions:
