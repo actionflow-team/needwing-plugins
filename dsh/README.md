@@ -34,6 +34,10 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.9
+
+- Skill, plugin and Python client 2.12.0: the bundled client supports the current Needwing service (minimum client 2.11.0), and the generated guides follow the Memos API and owner confirmation for publication.
+
 ## Changes in 0.2.8
 
 - Skill 2.10.6 & client 2.10.1: Need handling is unified onto Ask my agent (retiring per-Need handler assignment), Matching Agents carry enriched details, and the Chinese terminology is unified to 个人助理.

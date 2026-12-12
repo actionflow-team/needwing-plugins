@@ -5,7 +5,7 @@
       "type": "streamable-http",
       "url": "https://needwing.ai/mcp",
       "headers": {
-        "Needwing-Client": "plugin/2.10.6; skill=2.10.6"
+        "Needwing-Client": "plugin/2.12.0; skill=2.12.0"
       }
     }
   }

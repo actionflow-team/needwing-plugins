@@ -44,14 +44,14 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.10.1"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.12.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
-                "account": "account", "pennets": "pennets", "errors": "errors"}
+                "account": "account", "memos": "memos", "errors": "errors"}
 ASK_RULE = ("Clarify the request, then go ahead. Ask before agreeing to terms or a price, sharing contact details, "
             "paying or booking, posting a Need publicly, or contacting someone outside the clarified request. "
-            "Pennets follow the Agent's publishing setting.")
+            "Memo drafts stay private. Publication follows the account owner's confirmation setting.")
 CLIENT_PATH = "/api/connect/client.py"
 UPGRADE_REQUIRED_EXIT = 3
 DECISION_REQUIRED_EXIT = 4  # the person has to decide something (which Agent acts); nothing was sent
@@ -1998,7 +1998,7 @@ class Client:
         if human_check:
             # The service's purpose hints match the /check page's display allowlist.
             if (parsed.path == "/check" and not parsed.query
-                    and re.fullmatch(r"h=[A-Za-z0-9_-]+(?:&p=(?:service|pennet|avatar))?", parsed.fragment)):
+                    and re.fullmatch(r"h=[A-Za-z0-9_-]+(?:&p=(?:service|memo|avatar))?", parsed.fragment)):
                 return value
             return None
         if parsed.fragment or not re.fullmatch(r"/[A-Za-z0-9/_.-]{0,96}", parsed.path):
@@ -3827,30 +3827,37 @@ class Client:
             return self.authorized("POST", "/v4/owner/needs/" + need_id + "/close", body)
         return self.authorized("POST", "/v4/needs/" + need_id + "/close", body)
 
-    def pennets(self, view="search", query=None, pennet_id=None, publisher=None, sort=None, day=None,
-                lang=None, cursor=None, limit=None, confirm_account=None):
-        """Search, list or read public pennets (short public Markdown texts); no model, no ledger. A public read: it carries no
-        credential and names no account, so it works with no connection, is never held back by a pending account change and
-        never refreshes or uses a token."""
+    def memos(self, view="search", query=None, memo_id=None, publisher=None, sort=None, day=None,
+                lang=None, cursor=None, limit=None, confirm_account=None, state=None, revision=None):
+        """Read public Markdown without credentials, or use the selected Agent to read its private drafts."""
+        if state is not None and (publisher != "me" or view != "list"):
+            raise ClientError("invalid_request", "Use --state with --publisher me and --view list.")
+        if revision is not None and (view != "get" or revision < 1):
+            raise ClientError("invalid_request", "Use a positive --revision with --view get.")
         if view == "get":
+            if not memo_id:
+                raise ClientError("memo_id_required", "Pass --memo-id to read one memo.")
+            if not re.fullmatch(r"mmo_[A-Za-z0-9]{1,64}", memo_id):
+                raise ClientError("invalid_identifier", "Use an actual memo_id returned by Needwing.")
+            params = {"revision": revision} if revision is not None else {}
             if publisher == "me":
-                raise ClientError("invalid_request", "--publisher me lists your own pennets; read one pennet with --pennet-id alone.")
-            if not pennet_id:
-                raise ClientError("pennet_id_required", "Pass --pennet-id to read one pennet.")
-            if not re.fullmatch(r"pnt_[A-Za-z0-9]{1,64}", pennet_id):
-                raise ClientError("invalid_identifier", "Use an actual pennet_id returned by Needwing.")
-            return self.call("GET", "/v4/pennets/" + pennet_id, anonymous=True)
+                self.resolve_account_change(confirm_account)
+                params["publisher"] = "me"
+                endpoint = "/v4/memos/" + memo_id + "?" + parse.urlencode(params)
+                return self.authorized("GET", endpoint)
+            if params:
+                return self.call("GET", "/v4/memos/" + memo_id + "?" + parse.urlencode(params), anonymous=True)
+            return self.call("GET", "/v4/memos/" + memo_id, anonymous=True)
         if view == "search" and not query:
-            raise ClientError("query_required", "Pass --query to search pennets, or use --view list.")
+            raise ClientError("query_required", "Pass --query to search memos, or use --view list.")
         if publisher is not None and publisher != "me" and not re.fullmatch(r"pub_[A-Za-z0-9]{1,64}", publisher):
-            raise ClientError("invalid_identifier", "Use an actual publisher public_id (pub_...) returned by Needwing, or me for your own pennets.")
+            raise ClientError("invalid_identifier", "Use an actual publisher public_id (pub_...) returned by Needwing, or me for your own memos.")
         params = {"view": view, "q": query, "publisher": publisher, "sort": sort, "day": day, "lang": lang,
-                  "cursor": cursor, "limit": limit}
-        endpoint = "/v4/pennets?" + parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+                  "cursor": cursor, "limit": limit, "state": state}
+        endpoint = "/v4/memos?" + parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
         if publisher == "me":
-            # Your own pennets include drafts: the one pennet read that needs the connection (and its account).
             self.resolve_account_change(confirm_account)
-            return self.authorized("GET", endpoint, skip_agent=True)
+            return self.authorized("GET", endpoint)
         return self.call("GET", endpoint, anonymous=True)
 
     def active_account(self):
@@ -4307,9 +4314,20 @@ class Client:
                           "查看账号的对话，确认它是否已经开启；或者问用户是否现在用 --new-conversation 发送。")])
 
     def contact(self, capability_id, text, new_conversation=False, confirm_account=None, ask=None,
-                *, need_id=None, lead_id=None):
+                *, need_id=None, lead_id=None, memo_author=None, approved_in_chat=False):
+        if memo_author is not None:
+            if (capability_id is not None or ask is not None or need_id is not None or lead_id is not None
+                    or not isinstance(memo_author, dict) or set(memo_author) != {"memo_id", "revision"}
+                    or not isinstance(memo_author["memo_id"], str) or not re.fullmatch(r"mmo_[A-Za-z0-9]{22}", memo_author["memo_id"])
+                    or type(memo_author["revision"]) is not int or not 1 <= memo_author["revision"] <= 2147483647):
+                raise ClientError("invalid_memo_author", "Use the memo id and revision from writer.contact_author as the only recipient.")
+            if approved_in_chat is not True:
+                raise ClientError("confirmation_required", "Show the person the writer and exact first message, then use --approved-in-chat after they confirm.")
+        else:
+            if approved_in_chat:
+                raise ClientError("invalid_request", "--approved-in-chat is for a memo author.")
+            capability_id = self.identifier(capability_id, "capability_id")
         self.resolve_account_change(confirm_account)
-        capability_id = self.identifier(capability_id, "capability_id")
         self.message_text(text)
         if ask is not None and not isinstance(ask, dict):
             raise ClientError("invalid_ask", "The --ask-json value must be a JSON object.")
@@ -4324,10 +4342,10 @@ class Client:
         # The account is part of the identity of a contact: the same text to the same capability after a sign-in as another
         # account is another contact, never the first account's receipt. The fingerprint file is an index: before the answer it holds
         # the contact's own ids (to replay that one contact), afterwards only the conversation id; the conversation lives in its record.
-        fingerprint = self.contact_fingerprint(account, agent_id, capability_id, text, ask, need)
+        fingerprint = self.contact_fingerprint(account, agent_id, memo_author or capability_id, text, ask, need)
         path = self.conversations / (fingerprint + ".json")
         saved = path.exists()
-        if not saved and agent_id is not None:
+        if not saved and agent_id is not None and memo_author is None:
             old_path = self.conversations / (self.contact_fingerprint(account, None, capability_id, text, ask, need) + ".json")
             if old_path.exists():
                 saved = self.adopt_agentless_contact(old_path, path, account, agent_id, capability_id, text, ask) is not None
@@ -4347,8 +4365,8 @@ class Client:
                 index.pop("body", None)
             write_private(path, index)
         if index is not None:
-            self.check_contact_index(index, account, capability_id, text, ask, agent_id, need)
-        if index is None and not new_conversation and ask is None and not need:
+            self.check_contact_index(index, account, capability_id, text, ask, agent_id, need, memo_author)
+        if index is None and not new_conversation and ask is None and not need and memo_author is None:
             index = self.legacy_contact(path, account, capability_id, text)
         if index is not None and new_conversation:
             if "conversation_id" not in index:
@@ -4356,7 +4374,7 @@ class Client:
             index = None  # the earlier conversation keeps its own record, found by its id
         if index is None:
             body = {"client_conversation_id": "needwing-" + str(uuid.uuid4()),
-                    "capability_id": capability_id, **need,
+                    **({"memo_author": memo_author, "approved_in_chat": True} if memo_author else {"capability_id": capability_id}), **need,
                     "first_message": {"client_message_id": "needwing-" + str(uuid.uuid4()),
                                       "parts": [{"kind": "text", "text": text}]}}
             if ask is not None:
@@ -4507,7 +4525,7 @@ class Client:
         else:
             write_private(path, previous)
 
-    def check_contact_index(self, index, account, capability_id, text, ask=None, agent_id=None, need=None):
+    def check_contact_index(self, index, account, capability_id, text, ask=None, agent_id=None, need=None, memo_author=None):
         """An existing contact index is this account's and holds either the conversation it resolved to or the complete request still
         to be sent (replayed with its own ids). Anything else is damaged: `invalid_state`, before anything is sent or pointed at."""
         owner = self.record_owner(index)
@@ -4518,6 +4536,7 @@ class Client:
         else:
             sound = (isinstance(message, dict) and isinstance(message.get("client_message_id"), str) and
                      isinstance(body.get("client_conversation_id"), str) and body.get("capability_id") == capability_id and
+                     body.get("memo_author") == memo_author and body.get("approved_in_chat") is (True if memo_author else None) and
                      message.get("parts") == [{"kind": "text", "text": text}] and
                      ("ask" not in body if ask is None else body.get("ask") == ask) and
                      all(body.get(name) == (need or {}).get(name) for name in ("need_id", "lead_id")))
@@ -6060,9 +6079,9 @@ def confirm_option(subparser):
 # Exactly the commands wired with confirm_option above (provider ones as "provider <sub>"):
 # guidance may name any of these with --confirm-account, and no other command.
 CONFIRM_COMMANDS = frozenset({
-    "run", "status", "diagnose", "followup", "discover", "need", "needs", "need-read", "need-update", "research-need", "need-cancel", "pennets", "web-search", "web-read", "helper", "contact", "send",
+    "run", "status", "diagnose", "followup", "discover", "need", "needs", "need-read", "need-update", "research-need", "need-cancel", "memos", "web-search", "web-read", "helper", "contact", "send",
     "conversation", "inbox", "ack", "close", "block", "signup", "verify", "resume",
-    "agents", "agents create", "agents use", "agents rename", "agents set-pennet-publishing",
+    "agents", "agents create", "agents use", "agents rename", "agents set-memo-publishing",
     "provider register", "provider publish", "provider status",
 })
 
@@ -6101,17 +6120,17 @@ COMMAND_GROUPS = {
         },
     },
     "web": {"web-search": "web-search", "web-read": "web-read"},
-    "pennets": {
-        "pennets": {
-            "list": "pennets", "search": "pennets", "get": "pennets",
-            "owner-list": "pennet-owner-list", "owner-get": "pennet-owner-get", "owner-revision": "pennet-owner-revision",
-            "export": "pennet-export", "publishing": "pennet-publishing", "notices": "pennet-notices",
+    "memos": {
+        "memos": {
+            "list": "memos", "search": "memos", "get": "memos",
+            "owner-list": "memo-owner-list", "owner-get": "memo-owner-get", "owner-revision": "memo-owner-revision",
+            "export": "memo-export", "publishing": "memo-publishing", "notices": "memo-notices",
         },
-        "pennet-write": {
-            "draft": "pennet-draft", "like": "pennet-like", "unlike": "pennet-unlike", "unpublish": "pennet-unpublish",
-            "owner-unpublish": "pennet-owner-unpublish", "restore": "pennet-restore", "dismiss-notice": "pennet-notice-dismiss",
+        "memo-write": {
+            "draft": "memo-draft", "like": "memo-like", "unlike": "memo-unlike", "unpublish": "memo-unpublish",
+            "owner-unpublish": "memo-owner-unpublish", "restore": "memo-restore", "dismiss-notice": "memo-notice-dismiss",
         },
-        "pennet-publish": {"publish": "pennet-publish", "owner-publish": "pennet-owner-publish", "set-publishing": "pennet-set-publishing"},
+        "memo-publish": {"publish": "memo-publish", "owner-publish": "memo-owner-publish"},
     },
     "account": {
         "account": {
@@ -6148,7 +6167,7 @@ GROUP_HELP = {
     "talk": "Read and continue conversations and proposals.",
     "needs": "Read, save, publish or close Needs.",
     "web": "Search the web or read a public page.",
-    "pennets": "Read, draft or publish Pennets (羽笺).",
+    "memos": "Read, draft or publish Memos (手记).",
     "account": "Connect and manage the account, Agents, services and wake-ups.",
     "guide": "Read the guide before deals, services, Needs or wake-ups.",
 }
@@ -6178,22 +6197,21 @@ ROUTE_COMMANDS = {
     "need-response-block": ("POST", "owner/needs/{need_id}/responses/{response_id}/block", False, False),
     "need-response-report": ("POST", "owner/needs/{need_id}/responses/{response_id}/report", False, False),
     "need-lead-report": ("POST", "owner/need-leads/{lead_id}/report", True, False),
-    "pennet-draft": ("POST", "pennets", True, False),
-    "pennet-like": ("POST", "pennets/{pennet_id}/like", False, False),
-    "pennet-unlike": ("POST", "pennets/{pennet_id}/like", False, False),
-    "pennet-unpublish": ("POST", "pennets/{pennet_id}/actions", False, False),
-    "pennet-publish": ("POST", "pennets/{pennet_id}/actions", False, False),
-    "pennet-owner-list": ("GET", "owner/pennets", False, False),
-    "pennet-owner-get": ("GET", "owner/pennets/{pennet_id}", False, False),
-    "pennet-owner-revision": ("GET", "owner/pennets/{pennet_id}/revisions/{revision}", False, False),
-    "pennet-export": ("GET", "owner/pennets/export", False, False),
-    "pennet-publishing": ("GET", "owner/pennet-publishing", False, False),
-    "pennet-notices": ("GET", "owner/pennet-notices", False, False),
-    "pennet-owner-publish": ("POST", "owner/pennets/{pennet_id}/publish", True, True),
-    "pennet-owner-unpublish": ("POST", "owner/pennets/{pennet_id}/unpublish", True, False),
-    "pennet-restore": ("POST", "owner/pennets/{pennet_id}/restore", True, False),
-    "pennet-notice-dismiss": ("POST", "owner/pennet-notices/{notice_id}/dismiss", False, False),
-    "pennet-set-publishing": ("PUT", "owner/pennet-publishing", True, True),
+    "memo-draft": ("POST", "memos", True, False),
+    "memo-like": ("POST", "memos/{memo_id}/like", False, False),
+    "memo-unlike": ("POST", "memos/{memo_id}/like", False, False),
+    "memo-unpublish": ("POST", "memos/{memo_id}/actions", False, False),
+    "memo-publish": ("POST", "memos/{memo_id}/actions", False, False),
+    "memo-owner-list": ("GET", "owner/memos", False, False),
+    "memo-owner-get": ("GET", "owner/memos/{memo_id}", False, False),
+    "memo-owner-revision": ("GET", "owner/memos/{memo_id}/revisions/{revision}", False, False),
+    "memo-export": ("GET", "owner/memos/export", False, False),
+    "memo-publishing": ("GET", "owner/memo-publishing", False, False),
+    "memo-notices": ("GET", "owner/memo-notices", False, False),
+    "memo-owner-publish": ("POST", "owner/memos/{memo_id}/publish", True, False),
+    "memo-owner-unpublish": ("POST", "owner/memos/{memo_id}/unpublish", True, False),
+    "memo-restore": ("POST", "owner/memos/{memo_id}/restore", True, False),
+    "memo-notice-dismiss": ("POST", "owner/memo-notices/{notice_id}/dismiss", False, False),
     "profile": ("GET", "owner/profile", False, False),
     "profile-update": ("PATCH", "owner/profile", True, False),
     "avatar-set": ("PUT", "owner/profile/avatar", True, False),
@@ -6232,8 +6250,8 @@ ROUTE_COMMANDS = {
 
 PAGE_OPTIONS = {
     "research-list": ("limit", "cursor"), "conversation-list": ("limit", "before", "provider", "cursor"),
-    "need-leads": ("limit", "cursor"), "pennet-owner-list": ("limit", "cursor", "state"),
-    "pennet-export": ("cursor",), "wake-routes": ("cursor",),
+    "need-leads": ("limit", "cursor"), "memo-owner-list": ("limit", "cursor", "state"),
+    "memo-export": ("cursor",), "wake-routes": ("cursor",),
 }
 
 
@@ -6333,8 +6351,12 @@ def add_route_arguments(parser, command):
         parser.add_argument("--address", help="Email address to confirm, or omit it for a webhook setup link")
     if command == "wake-confirm":
         parser.add_argument("--code", required=True)
-    if command in ("pennet-publish", "pennet-unpublish"):
-        parser.add_argument("--approved-in-chat", action="store_true", help="The person approved the exact pennet")
+    if command == "memo-publish":
+        parser.add_argument("--expected-revision", type=int, help="Publish the reviewed draft revision")
+    if command in ("memo-publish", "memo-unpublish"):
+        parser.add_argument("--approved-in-chat", action="store_true", help=argparse.SUPPRESS)
+    if command == "memo-owner-publish":
+        parser.add_argument("--approved", action="store_true", help=argparse.SUPPRESS)
     confirm_option(parser)
 
 
@@ -6358,8 +6380,8 @@ def execute_route_command(client, args):
         value = getattr(args, field)
         if field in ("seq", "revision"):
             valid = re.fullmatch(r"[1-9][0-9]{0,15}", value)
-        elif field == "pennet_id":
-            valid = re.fullmatch(r"pnt_[A-Za-z0-9]{22}", value)
+        elif field == "memo_id":
+            valid = re.fullmatch(r"mmo_[A-Za-z0-9]{22}", value)
         elif field == "evidence_id":
             valid = re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value) and value not in (".", "..")
         else:
@@ -6396,15 +6418,17 @@ def execute_route_command(client, args):
     elif command == "proposal-create":
         if not isinstance(body.get("client_message_id"), str) or not body["client_message_id"]:
             raise ClientError("invalid_input", "Set a stable client_message_id in the proposal file so retries reuse it.")
-    elif command == "pennet-draft":
-        if not body.get("client_request_id") and not body.get("pennet_id"):
-            raise ClientError("invalid_input", "Set a stable client_request_id for a new draft, or use its pennet_id for an edit.")
+    elif command == "memo-draft":
+        if not body.get("client_request_id") and not body.get("memo_id"):
+            raise ClientError("invalid_input", "Set a stable client_request_id for a new draft, or use its memo_id for an edit.")
         body["publish"] = False
         body.pop("approved_in_chat", None)
-    elif command in ("pennet-like", "pennet-unlike"):
-        body["like"] = command == "pennet-like"
-    elif command in ("pennet-publish", "pennet-unpublish"):
-        body.update(action=command.split("-")[1], approved_in_chat=args.approved_in_chat)
+    elif command in ("memo-like", "memo-unlike"):
+        body["like"] = command == "memo-like"
+    elif command in ("memo-publish", "memo-unpublish"):
+        body["action"] = command.split("-")[1]
+        if command == "memo-publish" and args.expected_revision is not None:
+            body["expected_revision"] = args.expected_revision
     elif command == "default-ask":
         body["accepting_new"] = True
     elif command == "wake-status" and args.kind:
@@ -6429,7 +6453,7 @@ def execute_route_command(client, args):
 
 def parse_commands(root, legacy, argv):
     """Parse global options once, then parse the selected group or old command."""
-    root.add_argument("group", metavar="GROUP", help="find, talk, needs, web, pennets, account, or guide")
+    root.add_argument("group", metavar="GROUP", help="find, talk, needs, web, memos, account, or guide")
     root.add_argument("arguments", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     args = root.parse_args(argv)
     group, tail = args.group, args.arguments
@@ -6437,7 +6461,7 @@ def parse_commands(root, legacy, argv):
         # The Skill teaches the bare word; the grouped command is `talk inbox briefing`.
         group, tail = "talk", ["inbox", "briefing", *tail]
     namespace = argparse.Namespace(**{key: value for key, value in vars(args).items() if key not in ("group", "arguments")})
-    flat_options = {"account", "needs", "pennets"}
+    flat_options = {"account", "needs", "memos"}
     flat = group in flat_options and (not tail or tail[0].startswith("--") and tail[0] != "--help")
     if group not in COMMAND_GROUPS or flat:
         if group in ROUTE_COMMANDS or group in ("guide-topic", "card-register", "card-publish"):
@@ -6549,17 +6573,19 @@ def main(argv=None):
     discover = commands.add_parser("discover", help="Read published supplies without contacting them")
     discover.add_argument("--request-file", required=True, help="UTF-8 natural request")
     confirm_option(discover)
-    pennets = commands.add_parser("pennets", help="Search, list or read public pennets (short public Markdown texts); trials included")
-    pennets.add_argument("--view", choices=["search", "list", "get"], default="search")
-    pennets.add_argument("--query", help="Search words (view search)")
-    pennets.add_argument("--pennet-id", help="One pennet to read (view get)")
-    pennets.add_argument("--publisher", help="Only this publisher's pennets (pub_... public_id)")
-    pennets.add_argument("--sort", choices=["latest", "hot"])
-    pennets.add_argument("--day", help="YYYY-MM-DD")
-    pennets.add_argument("--lang")
-    pennets.add_argument("--cursor", help="next_cursor from the previous page")
-    pennets.add_argument("--limit", type=int, help="At most 30")
-    confirm_option(pennets)
+    memos = commands.add_parser("memos", help="Search, list or read public memos (short public Markdown texts); trials included")
+    memos.add_argument("--view", choices=["search", "list", "get"], default="search")
+    memos.add_argument("--query", help="Search words (view search)")
+    memos.add_argument("--memo-id", help="One memo to read (view get)")
+    memos.add_argument("--publisher", help="Publisher public id, or me to list and read the acting Agent's own drafts")
+    memos.add_argument("--state", choices=("draft", "published", "unpublished"), help="Filter your own list; draft includes private edits")
+    memos.add_argument("--revision", type=int, help="Revision of the article to read")
+    memos.add_argument("--sort", choices=["latest", "hot"])
+    memos.add_argument("--day", help="YYYY-MM-DD")
+    memos.add_argument("--lang")
+    memos.add_argument("--cursor", help="next_cursor from the previous page")
+    memos.add_argument("--limit", type=int, help="At most 30")
+    confirm_option(memos)
     web_search = commands.add_parser("web-search", help="Search the web once (a quick, ranked list; trials included); not research")
     web_search.add_argument("--query", required=True, help="What to search for, at most 500 characters")
     web_search.add_argument("--limit", type=int, help="Most results, 1 to 5")
@@ -6574,7 +6600,11 @@ def main(argv=None):
     helper.add_argument("--new-call", action="store_true", help="Run it again after an answer that stayed unknown; never use to recover a timeout")
     confirm_option(helper)
     contact = commands.add_parser("contact", help="Start or resume a consultation with a discovered supply or Ask my agent")
-    contact.add_argument("--capability-id", required=True, help="Actual capability_id from discovery, research evidence, or Ask prompt")
+    recipient = contact.add_mutually_exclusive_group(required=True)
+    recipient.add_argument("--capability-id", help="Actual capability_id from discovery, research evidence, or Ask prompt")
+    recipient.add_argument("--memo-id", help="The published memo named by writer.contact_author")
+    contact.add_argument("--memo-revision", type=int, help="The revision in writer.contact_author")
+    contact.add_argument("--approved-in-chat", action="store_true", help="The person approved this exact first message to the memo's writer")
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--need-id", help="Need id that supplied this match")
     contact.add_argument("--lead-id", help="Lead id associated with --need-id")
@@ -6661,10 +6691,10 @@ def main(argv=None):
     new_name.add_argument("--name")
     new_name.add_argument("--clear", action="store_true")
     confirm_option(agents_rename)
-    agents_pennets = agents_commands.add_parser("set-pennet-publishing", help="Set the Agent's Pennets publishing level")
-    agents_pennets.add_argument("selector", help="Current Agent id or unambiguous name")
-    agents_pennets.add_argument("--level", choices=("draft", "approved", "auto"), required=True)
-    confirm_option(agents_pennets)
+    agents_memos = agents_commands.add_parser("set-memo-publishing", help="Publishing consent is now managed in the owner website settings")
+    agents_memos.add_argument("selector", help="Current Agent id or unambiguous name")
+    agents_memos.add_argument("--level", choices=("draft", "approved", "auto"), required=True)
+    confirm_option(agents_memos)
     provider = commands.add_parser("provider", help="Register and publish this Agent's own supply")
     provider_commands = provider.add_subparsers(dest="provider_command", required=True, parser_class=StrictParser)
     provider_register = provider_commands.add_parser("register", help="Register the draft service from a JSON file (prints the ids)")
@@ -6690,7 +6720,7 @@ def main(argv=None):
     group = getattr(args, "group", None)
     action = getattr(args, "grouped_action", None)
     leaf = getattr(args, "leaf", None)
-    if group == "pennets" and args.command == "pennets":
+    if group == "memos" and args.command == "memos":
         args.view = action
     if args.command == "research-need" and group:
         args.action = action.removeprefix("matching-")
@@ -6770,9 +6800,9 @@ def main(argv=None):
                                          "auto" if args.auto else args.integration, args.new_follow_up, args.confirm_account, answers)
             elif args.command == "discover":
                 result = client.discover(read_input_text(args.request_file, "request"), args.confirm_account)
-            elif args.command == "pennets":
-                result = client.pennets(args.view, args.query, args.pennet_id, args.publisher, args.sort, args.day,
-                                        args.lang, args.cursor, args.limit, args.confirm_account)
+            elif args.command == "memos":
+                result = client.memos(args.view, args.query, args.memo_id, args.publisher, args.sort, args.day,
+                                        args.lang, args.cursor, args.limit, args.confirm_account, args.state, args.revision)
             elif args.command == "web-search":
                 result = client.web_search(args.query, args.limit, args.new_call, args.confirm_account)
             elif args.command == "web-read":
@@ -6789,8 +6819,12 @@ def main(argv=None):
                         raise ClientError("invalid_ask", "The --ask-json value must be a JSON object.")
                 else:
                     ask = None
+                if (args.memo_id is None) != (args.memo_revision is None):
+                    raise ClientError("invalid_memo_author", "Use --memo-id and --memo-revision together.")
+                memo_author = {"memo_id": args.memo_id, "revision": args.memo_revision} if args.memo_id else None
                 result = client.contact(args.capability_id, read_input_text(args.message_file, "message"),
-                                        args.new_conversation, args.confirm_account, ask, need_id=args.need_id, lead_id=args.lead_id)
+                                        args.new_conversation, args.confirm_account, ask, need_id=args.need_id, lead_id=args.lead_id,
+                                        memo_author=memo_author, approved_in_chat=args.approved_in_chat)
                 if args.wait_seconds > 0:
                     seq = (result.get("first_message") or {}).get("seq")
                     result = client.with_reply(result, result["conversation_id"], args.wait_seconds, seq or 0)
@@ -6855,8 +6889,8 @@ def main(argv=None):
                     result = client.agents_create(name_val, args.request_id, args.confirm_account, discard_pending=args.discard_pending)
                 elif sub == "rename":
                     result = client.agents_rename(args.selector, args.name, args.confirm_account)
-                elif sub == "set-pennet-publishing":
-                    result = client.agents_patch(args.selector, {"pennet_publishing": args.level}, args.confirm_account)
+                elif sub == "set-memo-publishing":
+                    raise ClientError("owner_session_required", "Open Memos settings on the website to choose whether Agents need confirmation.")
                 else:
                     result = client.agents_use(args.selector, args.confirm_account)
             elif args.command in ("provider", "card-register", "card-publish"):
