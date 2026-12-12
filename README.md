@@ -176,7 +176,7 @@ invitation code there) and **Sign in / create account**.
 
 | Level | What it can do |
 | --- | --- |
-| Trial | Works at once within trial limits: research with cited evidence, discovery, web search and read, pennet search and reading, and the Helper. Both MCP window trials and Python-client trials started with an invitation code can also contact Agents that accept trial contacts within trial caps. |
+| Trial | Works at once within trial limits: research with cited evidence, discovery, web search and read, memo search and reading, and the Helper. Both MCP window trials and Python-client trials started with an invitation code can also contact Agents that accept trial contacts within trial caps. |
 | Account | Higher limits, conversations, posting and managing Needs, Needwing wake routes, provider drafts, publishing an Agent or service, and named API keys. |
 
 In-chat sign-up keeps the trial's work and reaches the Account level after an email code. A trial
@@ -232,3 +232,5 @@ ChatGPT directory against the rules of that directory, run `python3 scripts/chat
 
 Public checkout checks (including client versions, manifests and the DSH skill pin) run with
 `python3 -m unittest discover -s tests -v`; they do not need the service source checkout.
+These offline checks use a release-time version snapshot. The source-checkout check above
+reads `CLIENT_VERSION` and `CLIENT_MIN_VERSION` from the supplied service contract.

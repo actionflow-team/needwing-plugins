@@ -36,6 +36,7 @@ dsh plugin --profile web add @needwing/dsh
 
 ## 0.2.9 的变化
 
+- MCP 桥接支持当前的手记工具，草稿、发布及私有内容读取会自动使用当前聊天选定的 Agent。
 - Skill、插件与 Python 客户端同步到 2.12.0：内置客户端兼容当前 Needwing 服务（最低客户端版本 2.11.0），生成文档同步手记（Memos）接口及发布时的账号所有者确认步骤。
 
 ## 0.2.8 的变化

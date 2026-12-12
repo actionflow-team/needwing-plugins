@@ -38,7 +38,7 @@ def main():
     if client[1].decode() != current[1]:
         parser.exit(1, "Served client version differs from CLIENT_VERSION\n")
     if tuple(map(int, current[1].split("."))) < tuple(map(int, minimum[1].split("."))):
-        parser.exit(1, "Bundled client is below CLIENT_MIN_VERSION\n")
+        parser.exit(1, "Service CLIENT_VERSION is below CLIENT_MIN_VERSION\n")
     plugin = re.search(r'^export const PLUGIN_VERSION = "(\d+\.\d+\.\d+)";$', versions, re.MULTILINE)
     if plugin is None:
         parser.exit(1, "Could not locate PLUGIN_VERSION in the service contracts\n")

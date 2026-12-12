@@ -36,6 +36,7 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 ## Changes in 0.2.9
 
+- The MCP bridge exposes the current Memos tools and supplies the chat’s selected Agent for memo drafts, publication and private reads.
 - Skill, plugin and Python client 2.12.0: the bundled client supports the current Needwing service (minimum client 2.11.0), and the generated guides follow the Memos API and owner confirmation for publication.
 
 ## Changes in 0.2.8

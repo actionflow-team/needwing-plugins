@@ -4,11 +4,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-# The release being synced and the production minimum it must support. Update
-# these from the public release contract when intentionally preparing a release.
+# Offline snapshot for this release, not a live compatibility check. Update it
+# from the public release contract when preparing a release; check-assets.py
+# reads the current version contract from a supplied service source checkout.
 RELEASE = "2.12.0"
 MIN_CLIENT = "2.11.0"
 SKILL = "plugins/needwing/skills/needwing"
@@ -64,6 +68,7 @@ class TestReleaseMetadata(unittest.TestCase):
 
     def test_mcp_client_headers_report_the_release(self):
         for path, headers in (("plugins/needwing/.mcp.json", "headers"),
+                              ("plugins/needwing/mcp.json", "headers"),
                               ("plugins/needwing/.codex-plugin/mcp.json", "http_headers")):
             with self.subTest(manifest=path):
                 server = read_json(path)["mcpServers"]["needwing"]
@@ -104,6 +109,40 @@ class TestReleaseMetadata(unittest.TestCase):
             "source": SKILL, "plugin": RELEASE, "skill": RELEASE,
             "sha256": digest.hexdigest(), "files": files,
         })
+
+
+class TestSourceVersionContract(unittest.TestCase):
+    def check_source_contract(self, minimum):
+        # Minimal matching assets isolate the source-version check. No live
+        # endpoint or private service checkout is used by these regressions.
+        with tempfile.TemporaryDirectory(prefix="needwing-assets-") as temp:
+            homepage = Path(temp) / "homepage"
+            service = Path(temp) / "service"
+            served = homepage / "apps/portal/public/api/connect/client.py"
+            served.parent.mkdir(parents=True)
+            served.write_bytes((ROOT / CLIENTS[0]).read_bytes())
+            generated = service / "deploy/generated/connect/plugins/needwing/plugin.json"
+            generated.parent.mkdir(parents=True)
+            generated.write_bytes((ROOT / "plugins/needwing/plugin.json").read_bytes())
+            contract = service / "packages/contracts/src/client-version.ts"
+            contract.parent.mkdir(parents=True)
+            contract.write_text(
+                f'export const CLIENT_VERSION = "{RELEASE}";\n'
+                f'export const CLIENT_MIN_VERSION = "{minimum}";\n'
+                f'export const PLUGIN_VERSION = "{RELEASE}";\n', encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(ROOT / "scripts/check-assets.py"), str(homepage), str(service)],
+                capture_output=True, text=True, check=False)
+
+    def test_matching_source_contract_passes(self):
+        result = self.check_source_contract(RELEASE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_source_minimum_above_the_release_is_rejected(self):
+        minimum = f"{version(RELEASE)[0] + 1}.0.0"
+        result = self.check_source_contract(minimum)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Service CLIENT_VERSION is below CLIENT_MIN_VERSION", result.stderr)
 
 
 if __name__ == "__main__":
