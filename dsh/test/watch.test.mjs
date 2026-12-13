@@ -255,7 +255,10 @@ const sampleGrant = {
 };
 
 async function controllerFixture(t, { settings, paired = true } = {}) {
-  const { dir } = await scratch(t);
+  // Stop cursor writes before scratch removes the state directory. A separate
+  // after hook would run too late and could be skipped if removal failed.
+  let controller;
+  const { dir } = await scratch(t, () => controller?.close());
   process.env.NEEDWING_PUSH_DSH_WATCH = "1";
   t.after(() => { delete process.env.NEEDWING_PUSH_DSH_WATCH; });
   const credentials = new MemoryCredentials();
@@ -285,7 +288,7 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
     sessionController: { async resolveAgent(id) { return chats[id] ? { agent: chats[id] } : { error: { code: "session/not-found" } }; } },
     sessions: { async flush() { return true; } },
   };
-  const controller = new WatchController({
+  controller = new WatchController({
     ctx, dir, origin, copy: (await import("../lib/copy.js")).copyFor("en"), signal: new AbortController().signal,
     settings: () => current,
     grant: async () => sampleGrant,
@@ -293,7 +296,6 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
     tick: () => { ticks += 1; },
     sessionMissing: () => warnings.push("session missing"),
   });
-  t.after(() => controller.close());
   return { controller, credentials, chats, warnings, ticks: () => ticks, settings: current };
 }
 

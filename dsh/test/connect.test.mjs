@@ -2,7 +2,7 @@ import { handleGui } from "../lib/gui-route.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
 import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
@@ -90,6 +90,54 @@ async function fixture(t, locale = "en") {
     },
   };
 }
+
+test("the bridge exposes every tool named by the bundled references except Claude Code background wait", async (t) => {
+  const references = new URL("../skill/references/", import.meta.url);
+  const mentioned = new Set();
+  for (const file of (await readdir(references)).filter((name) => name.endsWith(".md"))) {
+    const text = await readFile(new URL(file, references), "utf8");
+    for (const match of text.matchAll(/\bneedwing_[a-z0-9_]+\b/g)) mentioned.add(match[0]);
+  }
+  // The shared Skill documents this Claude Code-only background task. DSH uses
+  // its own waiter; do not expand this exception list to hide unsupported tools.
+  const notForDsh = new Set(["needwing_wait"]);
+  assert.ok(mentioned.has("needwing_wait"), "remove the exception if shared docs stop naming it");
+  const state = await fixture(t);
+  const retired = ["needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish"];
+  state.mock(() => json({ level: "verified" }), undefined, [...mentioned, ...retired]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await until(() => state.tools.has("mcp__needwing__needwing_account"));
+  const exposed = [...state.tools.keys()].map((name) => name.slice("mcp__needwing__".length)).sort();
+  assert.deepEqual(exposed, [...mentioned].filter((name) => !notForDsh.has(name)).sort());
+});
+
+test("Memo tools reach MCP with the session Agent for mutations and private reads", async (t) => {
+  const state = await fixture(t);
+  const memos = ["needwing_memos", "needwing_memo_write", "needwing_memo_publish"];
+  state.mock((url) => {
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
+    assert.equal(url.pathname, "/v4/agents");
+    return json({ agents: [{ id: selected, name: "Chosen" }] });
+  }, undefined, [...toolNames, ...memos]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_account"));
+  for (const name of memos) assert.ok(state.tools.has("mcp__needwing__" + name), `${name} is exposed`);
+  for (const [name, args] of [
+    ["needwing_memos", { publisher: "me", view: "list", state: "draft" }],
+    ["needwing_memos", { view: "owner_revision", memo_id: "memo-one" }],
+    ["needwing_memo_write", { action: "draft", title: "Draft", body: "Private" }],
+    ["needwing_memo_publish", { memo_id: "memo-one", expected_revision: 3 }],
+  ]) {
+    await state.call(name, args);
+    assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
+  }
+  await state.call("needwing_memos", { view: "search", query: "public" });
+  assert.deepEqual(state.calls.at(-1).arguments, { view: "search", query: "public" });
+  const count = state.calls.length;
+  await assert.rejects(state.call("needwing_memo_write", { action: "draft", agent: "different" }), /Omit the agent argument/);
+  assert.equal(state.calls.length, count, "an override never reaches the service");
+});
 
 test("only the private slash command verifies a trial email and preserves the same connection", async (t) => {
   const state = await fixture(t);
@@ -1458,7 +1506,7 @@ test("appendAccountCheck keeps the check link in the shape AF mints (`/check#h=<
   const sealed = "Zm9vYmFy".repeat(18);
   const refusal = (...next) => ({ isError: true, content: [{ type: "text", text: "Before this goes public, the person completes one quick human check." }],
     structuredContent: { error: { code: "account_check_required", message: "Before this goes public, the person completes one quick human check.", next } } });
-  for (const purpose of ["service", "pennet", "avatar"]) {
+  for (const purpose of ["service", "memo", "avatar"]) {
     const link = `${home}/check#h=${sealed}&p=${purpose}`;
     const out = appendAccountCheck(refusal(
       { action: "human_check", url: link, hint: "Give this link to the person." },

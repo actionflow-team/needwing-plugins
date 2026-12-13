@@ -16,8 +16,8 @@ const agentOperations = new Set([
   "needwing_need_owner",
   "needwing_need_publish",
   "needwing_needs",
-  "needwing_pennet_publish",
-  "needwing_pennet_write",
+  "needwing_memo_publish",
+  "needwing_memo_write",
   "needwing_propose",
   "needwing_research",
   "needwing_research_reply",
@@ -33,14 +33,14 @@ const accountUpdateAgentActions = new Set([
   "profile_prompt_dismiss", "model_update", "delegation_update", "provider_contact_add", "provider_contact_update",
   "provider_contact_remove", "personal_skill_update", "workspace_proposal_save", "ask_dismiss_notices",
 ]);
-const pennetOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "export", "publishing", "notices"]);
+const memoOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "export", "publishing", "notices"]);
 
 export function takesAgent(name: string, args: Record<string, unknown>): boolean {
   switch (name) {
-    case "needwing_agents": return args.action === "rename" || args.action === "set_pennet_publishing";
+    case "needwing_agents": return args.action === "rename";
     case "needwing_account": return accountAgentActions.has(args.action as string);
     case "needwing_account_update": return accountUpdateAgentActions.has(args.action as string);
-    case "needwing_pennets": return args.publisher === "me" || pennetOwnerViews.has(args.view as string);
+    case "needwing_memos": return args.publisher === "me" || memoOwnerViews.has(args.view as string);
     default: return agentOperations.has(name);
   }
 }

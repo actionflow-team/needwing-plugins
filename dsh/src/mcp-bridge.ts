@@ -11,7 +11,7 @@ import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 export const TOOL_TIMEOUT_MS = 90_000;
 const PREFIX = "mcp__needwing__";
 
-// Public tool names in the Needwing 2.7.3 contract. Older servers can advertise retired operations.
+// Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
   "needwing_research_reply",
@@ -31,9 +31,9 @@ const SUPPORTED_TOOLS = new Set([
   "needwing_need_owner",
   "needwing_web_search",
   "needwing_web_read",
-  "needwing_pennets",
-  "needwing_pennet_write",
-  "needwing_pennet_publish",
+  "needwing_memos",
+  "needwing_memo_write",
+  "needwing_memo_publish",
   "needwing_account",
   "needwing_account_update",
   "needwing_account_access",
