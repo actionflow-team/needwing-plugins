@@ -263,8 +263,8 @@ export function copyFor(locale: Locale): Copy {
 }
 
 /**
- * A refusal shown through its copy key. `renderedText` is what a refused tool call already rendered for the model
- * (the service's message with its next steps); a caller that shows text instead of a copy key gives it as is.
+ * A refusal shown through its copy key. `renderedText` is what a caller that shows text gives instead of the copy: for a refused
+ * tool call it is built from the service's structured answer alone (`refusalMessage`, `originSteps`), never from the raw result text.
  */
 export class NeedwingError extends Error {
   constructor(

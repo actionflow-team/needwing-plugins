@@ -18,7 +18,7 @@ import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.j
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
 import { pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
-import { McpBridge, mcpPublicName } from "./mcp-bridge.js";
+import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
 import { InboxProjection } from "./inbox-index.js";
 import { pluginStateDir, privateDirectory, readJson, testNumber, writeJson } from "./state.js";
@@ -1389,11 +1389,11 @@ export class NeedwingRuntime {
       purpose: "service",
       conversation: { max_concurrent: 5, accepts_proposals: false },
     }, session, signal);
-    if (called.isError) throw toolError(called);
+    if (called.isError) throw toolError(called, this.copy, this.origin);
     let revision = object(called.structuredContent).revision;
     if (typeof revision !== "number") {
       const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
-      if (listed.isError) throw toolError(listed);
+      if (listed.isError) throw toolError(listed, this.copy, this.origin);
       const { providers } = object(listed.structuredContent);
       if (!Array.isArray(providers)) throw new NeedwingError("unavailable");
       revision = object(providers.find((item) => object(item).provider_external_id === externalId
@@ -1405,15 +1405,21 @@ export class NeedwingRuntime {
       provider_external_id: externalId, capability_external_id: capabilityId, revision,
       publish_key: `desktop-${agent}-r${revision}`,
     }, session, signal);
-    if (result.isError) throw toolError(result);
+    if (result.isError) throw toolError(result, this.copy, this.origin);
     return this.copy("cardPublished");
   }
 }
 
-function toolError(result: CallToolResult): NeedwingError {
-  const text = result.content
-    .flatMap((block) => block.type === "text" && block.text.trim() ? [block.text.trim()] : [])
-    .join("\n");
+/**
+ * A refused tool call as `/needwing` shows it. It is built from the service's structured answer alone (the message and the steps
+ * on the connected origin); the raw result text is never repeated. A human check also asks for the person's "done". With nothing
+ * to show, the command falls back to its own "unavailable" text.
+ */
+function toolError(result: CallToolResult, copy: Copy, origin: string): NeedwingError {
+  const error = object(object(result.structuredContent).error);
+  const lines = [refusalMessage(error), ...originSteps(error, origin).map((step) => step.text)];
+  if (error.code === "account_check_required") lines.push(copy("accountCheckWait"));
+  const text = lines.filter(Boolean).join("\n");
   return new NeedwingError("unavailable", undefined, text || undefined);
 }
 

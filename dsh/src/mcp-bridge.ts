@@ -313,9 +313,10 @@ const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.
 const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
 const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
 
-/** The actions of a listed `needwing_setup` that DSH offers to the model; undefined when the listing has no action enum. */
+/** The actions of a listed `needwing_setup` that DSH offers to the model; undefined for any other tool, or without an action enum. */
 function keptSetupActions(tool: Tool): string[] | undefined {
-  const action = (tool.inputSchema?.properties?.action ?? {}) as { enum?: unknown };
+  if (tool.name !== "needwing_setup") return undefined;
+  const action = (tool.inputSchema.properties?.action ?? {}) as { enum?: unknown };
   return Array.isArray(action.enum)
     ? action.enum.filter((value): value is string => typeof value === "string" && !HIDDEN_SETUP_ACTIONS.includes(value))
     : undefined;
@@ -323,7 +324,7 @@ function keptSetupActions(tool: Tool): string[] | undefined {
 
 /** False for a listed `needwing_setup` that offers nothing but the actions DSH hides. */
 function isOffered(tool: Tool): boolean {
-  const kept = tool.name === "needwing_setup" ? keptSetupActions(tool) : undefined;
+  const kept = keptSetupActions(tool);
   return kept === undefined || kept.length > 0;
 }
 
@@ -341,6 +342,30 @@ function withoutHiddenActions(text: string): string {
   return text.replace(HIDDEN_SETUP_LIST_ITEM, "").replace(/,\s*$/, "").replace(/\s{2,}/g, " ").trimEnd();
 }
 
+/** The service's own message of a refusal, as given: control characters replaced, at most 600 characters. */
+export function refusalMessage(error: Record<string, unknown>): string {
+  return error.message === undefined ? "" : displayText(String(error.message), 600);
+}
+
+/**
+ * The steps a refusal offers in `error.next`: at most four, and only those whose link is on the connected origin. Each is its hint as
+ * given (at most 300 characters) followed by the link as the URL parser read it, so nothing rides along in the link string
+ * (the parser drops line breaks, and the link as given could carry a second address after one).
+ */
+export function originSteps(error: Record<string, unknown>, origin: string): { url: string; text: string }[] {
+  if (!Array.isArray(error.next)) return [];
+  const steps: { url: string; text: string }[] = [];
+  for (const step of error.next.slice(0, 4)) {
+    const { url, hint } = object(step);
+    let link: URL | undefined;
+    try { link = typeof url === "string" ? new URL(url) : undefined; } catch { link = undefined; }
+    if (!link || link.origin !== origin) continue;
+    const shown = typeof hint === "string" ? displayText(hint, 300) : "";
+    steps.push({ url: link.href, text: shown ? `${shown} ${link.href}` : link.href });
+  }
+  return steps;
+}
+
 /**
  * `account_check_required` (403): the server's message already says what to do. Make sure its `next` steps (the check link and
  * "sign in once on the website") are in the text as given, then tell the model to wait for the person's "done" and retry.
@@ -350,17 +375,12 @@ export function appendAccountCheck(result: CallToolResult, copy: Copy, origin: s
   const error = object(object(result.structuredContent).error);
   if (error.code !== "account_check_required") return result;
   const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
-  const lines: string[] = [];
-  if (!text.includes(String(error.message ?? "\u0000"))) lines.push(displayText(String(error.message ?? ""), 600));
-  if (Array.isArray(error.next)) {
-    for (const step of error.next.slice(0, 4)) {
-      const { url, hint } = object(step);
-      let href: string | undefined;
-      try { href = typeof url === "string" && new URL(url).origin === origin ? url : undefined; } catch { href = undefined; }
-      if (href && !text.includes(href)) lines.push(`${typeof hint === "string" ? displayText(hint, 300) + " " : ""}${href}`);
-    }
-  }
-  lines.push(copy("accountCheckWait"));
+  const message = refusalMessage(error);
+  const lines = [
+    ...(message && !text.includes(message) ? [message] : []),
+    ...originSteps(error, origin).filter((step) => !text.includes(step.url)).map((step) => step.text),
+    copy("accountCheckWait"),
+  ];
   return { ...result, content: [...result.content, { type: "text", text: lines.filter(Boolean).join("\n") }] };
 }
 
