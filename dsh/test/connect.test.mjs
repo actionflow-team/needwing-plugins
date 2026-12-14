@@ -1554,18 +1554,44 @@ test("appendAccountCheck adds no link off the connected origin, in the message o
   const added = out.content.at(-1).text;
   assert.ok(!added.includes("evil.example") && !added.includes("elsewhere.example"), added);
   assert.ok(added.includes(`Open ${own} once. If that fails, try instead.`), added);
-  assert.ok(added.includes(`One quick check; a copy is at ${own}`), added);
+  assert.ok(added.includes(`One quick check; a copy is at . ${own}`), added);
   assert.ok(added.includes(`Or ${home}/login, as written. ${home}/login`), added);
   assert.match(added, /done/);
 });
 
-test("sameOriginText keeps the connected origin's links as written and removes every other link, the ones that do not parse included", () => {
+test("sameOriginText keeps the connected origin's links exactly as written and removes every other link", () => {
   const home = "https://needwing.ai";
-  assert.equal(sameOriginText(`Keep ${home}/a?b=c#d, drop https://evil.example/x?u=${home}/a and HTTPS://[broken`, home, 600),
-    `Keep ${home}/a?b=c#d, drop and`);
-  assert.equal(sameOriginText(` https://evil.example/first ${home}/help\u0007last `, home, 600), `${home}/help last`);
-  // The length limit is applied first, so it cannot leave part of a link behind.
-  assert.equal(sameOriginText(`https://evil.example/x ${home}/help`, home, 20), "");
+  const own = `${home}/check`;
+  // [given, expected, connected origin when it is not `home`]
+  const cases = [
+    // Kept exactly as written: the sentence's full stop is not part of the link, and Markdown keeps its brackets.
+    [`Visit ${home}.`, `Visit ${home}.`],
+    [`[Needwing](${home}/x)`, `[Needwing](${home}/x)`],
+    ["//needwing.ai/x stays", "//needwing.ai/x stays"],
+    ["www.needwing.ai/x stays", "www.needwing.ai/x stays", "https://www.needwing.ai"],
+    // Removed: scheme-relative, bare www., upper-case scheme, an autolink, another protocol, one that does not parse, and one that
+    // hides a same-origin address in its query.
+    ["//evil.example/x", ""],
+    ["www.evil.example", ""],
+    ["HTTPS://evil.example", ""],
+    ["<https://evil.example>", "<>"],
+    ["http://needwing.ai/x", ""],
+    ["https:///", ""],
+    [`https://evil.example/x?u=${own}`, ""],
+    // The punctuation after a removed link stays; control characters become spaces.
+    ["Read https://evil.example/x.", "Read ."],
+    [`Keep ${home}/a?b=c#d, drop https://evil.example/x and www.evil.example too.`, `Keep ${home}/a?b=c#d, drop and too.`],
+    [` https://evil.example/first ${home}/help\u0007last `, `${home}/help last`],
+  ];
+  for (const [given, expected, connected = home] of cases) {
+    assert.equal(sameOriginText(given, connected, 600), expected, given);
+  }
+  // The cut to `max` never falls inside a kept link: the link is left out whole.
+  assert.equal(sameOriginText(`Go ${own}`, home, `Go ${own}`.length), `Go ${own}`);
+  assert.equal(sameOriginText(`Go ${own}`, home, `Go ${own}`.length - 1), "Go");
+  assert.equal(sameOriginText(`See ${own} now`, home, `See ${own}`.length - 1), "See");
+  assert.equal(sameOriginText(`https://evil.example/x ${own}`, home, 20), "");
+  assert.equal(sameOriginText("abcdefgh", home, 3), "abc");
 });
 
 test("with a paired watch key one DSH process holds one watch, takes no inbox long-poll, and a reply wakes the Agent", async (t) => {
@@ -1762,7 +1788,7 @@ for (const [stage, tool, code, said, link] of [
     const refused = await run("publish-mailbox");
     assert.equal(refused.kind, "error");
     assert.ok(refused.text.includes(`The service refused: ${said} See or ${origin}/help.`), refused.text);
-    assert.ok(refused.text.includes(`Open this link once; a copy is at ${link}`), refused.text);
+    assert.ok(refused.text.includes(`Open this link once; a copy is at . ${link}`), refused.text);
     assert.ok(refused.text.includes(`${origin}/login`), refused.text);
     assert.ok(!refused.text.includes("raw service text"), refused.text);
     assert.ok(!refused.text.includes("evil.example/phish"), "a link off the connected origin is dropped, from the raw text and from the message");

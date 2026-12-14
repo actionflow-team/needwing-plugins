@@ -353,15 +353,45 @@ function linkOnOrigin(link: unknown, origin: string): URL | undefined {
   }
 }
 
+// A link as the service may write it: with a scheme, scheme-relative, or a bare `www.` host. Whitespace, brackets, quotes and angle
+// brackets end it, so Markdown and autolinks keep their shape.
+const LINK = /(https?:)?\/\/[^\s<>()\[\]{}"'`]+|\bwww\.[^\s<>()\[\]{}"'`]+/gi;
+// A link and the sentence punctuation after it, which is not part of the link.
+const LINK_END = /^(.*?)([.,;:!?]+)$/;
+
+/** The origin a link as written points at, or undefined when it does not parse: `//host` takes the given protocol, `www.` means https. */
+function linkOrigin(link: string, protocol: string): string | undefined {
+  const absolute = link.startsWith("//") ? `${protocol}${link}` : /^www\./i.test(link) ? `https://${link}` : link;
+  try { return new URL(absolute).origin; } catch { return undefined; }
+}
+
+/** The text cut to `max` characters. A link the cut would fall inside is left out whole, so a cut link is never shown. */
+function cutBeforeLink(text: string, max: number): string {
+  if (text.length <= max) return text;
+  for (const match of text.matchAll(LINK)) {
+    const start = match.index ?? 0;
+    if (start >= max) break;
+    if (start + match[0].length > max) return text.slice(0, start).trimEnd();
+  }
+  return text.slice(0, max).trimEnd();
+}
+
 /**
- * Text from the service as it may be shown: `displayText` first (control characters replaced, at most `max` characters), then every
- * link that is not on the connected origin removed, links that do not parse included. A link on the connected origin stays as written.
+ * Text from the service as it may be shown. First control characters are replaced, with no length limit. Then every link that is
+ * not on the connected origin is removed, links that do not parse included; the sentence punctuation after a link is not part of
+ * it and stays. Then the text is cut to `max` characters, and a link the cut would fall inside is left out whole. A link on the
+ * connected origin stays exactly as written.
  */
 export function sameOriginText(text: string, origin: string, max: number): string {
-  return displayText(text, max)
-    .replace(/https?:\/\/\S+/gi, (link) => linkOnOrigin(link, origin) ? link : "")
+  const { protocol } = new URL(origin);
+  const shown = displayText(text, text.length)
+    .replace(LINK, (link: string) => {
+      const split = LINK_END.exec(link);
+      return linkOrigin(split === null ? link : split[1], protocol) === origin ? link : split?.[2] ?? "";
+    })
     .replace(/ {2,}/g, " ")
     .trim();
+  return cutBeforeLink(shown, max);
 }
 
 /** The service's own message of a refusal, as it may be shown: at most 600 characters and no link off the connected origin. */
