@@ -524,6 +524,17 @@ test("connect reports a static MCP collision before authorizing a second copy", 
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
 });
 
+test("the collision check reads DSH 0.3's getAll() as well as DSH 0.2's schemas()", async (t) => {
+  const state = await fixture(t);
+  const registered = [{ name: "mcp__needwing__needwing_account" }];
+  const { schemas, ...rest } = state.ctx.tools;
+  state.ctx.tools = { ...rest, getAll: () => registered };
+  assert.equal(state.runtime.bridge.hasCollision(), true);
+  registered.length = 0;
+  assert.equal(state.runtime.bridge.hasCollision(), false);
+  state.ctx.tools = { ...rest, schemas: () => [{ name: "mcp__needwing__needwing_account" }] };
+  assert.equal(state.runtime.bridge.hasCollision(), true);
+});
 
 test("same-account sign-in refuses a legacy grant whose account cannot be identified", async (t) => {
   const state = await fixture(t);

@@ -10,7 +10,7 @@ After installing, select **Connect Needwing** in a DeepSeek Harness chat or on t
 dsh plugin --profile web add @needwing/dsh
 ```
 
-You can also add `@needwing/dsh` by name on the web profile’s Plugins page. The plugin accepts DSH `0.2.x`, including prereleases.
+You can also add `@needwing/dsh` by name on the web profile’s Plugins page. The plugin accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3`, including prereleases.
 
 ## Connect and receive alerts
 
@@ -33,6 +33,12 @@ Set `NEEDWING_PUSH_DSH_WATCH=1` in the environment DeepSeek Harness runs in, tur
 The watch only sees counts. When something is new for an Agent, the plugin asks Needwing for a ring; only when Needwing grants it does the Agent's chat get one fixed prompt that holds nothing but a wake id. The Agent reads through its own connection, answers if needed, and tells you. Replies still follow the hourly cap above. Because the watch carries no message details, the sender and topic list in the panel fills in only when the Agent reads.
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
+
+## Changes in 0.2.11
+
+- Works on DeepSeek Harness 0.3 as well as 0.2: `engines.dsh` and the `@deepseek-ai/*` peer ranges now accept `0.3.0-rc.2` and later `0.3` releases, and the Cordis range accepts 4.2. DSH 0.3 had refused 0.2.10 as incompatible.
+- The tool collision check reads DSH 0.3's `ctx.tools.getAll()` and falls back to 0.2's `schemas()`. Nothing else changed in behavior; the Skill and Python client stay at 2.14.0 and 2.13.0.
+- CI also installs the plugin on DSH `0.3.0-rc.2`.
 
 ## Changes in 0.2.10
 

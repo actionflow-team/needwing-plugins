@@ -11,6 +11,14 @@ import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 export const TOOL_TIMEOUT_MS = 90_000;
 const PREFIX = "mcp__needwing__";
 
+// DSH 0.3 lists the registered tools with `getAll()`; 0.2 listed them with `schemas()`. Both return
+// objects with a `name`, which is all this plugin reads.
+type ToolLister = { getAll?(): readonly { name: string }[]; schemas?(): readonly { name: string }[] };
+function registeredToolNames(tools: ToolLister): string[] {
+  const list = typeof tools.getAll === "function" ? tools.getAll() : tools.schemas?.() ?? [];
+  return list.map(({ name }) => name);
+}
+
 // Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
@@ -77,7 +85,7 @@ export class McpBridge {
   }
 
   hasCollision(): boolean {
-    return this.ctx.tools.schemas().some(({ name }) => name.startsWith(PREFIX) && !this.disposers.has(name));
+    return registeredToolNames(this.ctx.tools as ToolLister).some((name) => name.startsWith(PREFIX) && !this.disposers.has(name));
   }
 
   async connect(grant: GrantPayload, outerSignal: AbortSignal): Promise<void> {

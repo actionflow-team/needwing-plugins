@@ -25,8 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pinned release this package is built against, and the latest dist-tag.
-        dsh: ["0.2.1-rc.2", "latest"]
+        # The oldest release this package supports, the 0.3 release candidate it was ported to,
+        # and the latest dist-tag.
+        dsh: ["0.2.1-rc.2", "0.3.0-rc.2", "latest"]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
