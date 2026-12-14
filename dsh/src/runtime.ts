@@ -1417,7 +1417,7 @@ export class NeedwingRuntime {
  */
 function toolError(result: CallToolResult, copy: Copy, origin: string): NeedwingError {
   const error = object(object(result.structuredContent).error);
-  const lines = [refusalMessage(error), ...originSteps(error, origin).map((step) => step.text)];
+  const lines = [refusalMessage(error, origin), ...originSteps(error, origin).map((step) => step.text)];
   if (error.code === "account_check_required") lines.push(copy("accountCheckWait"));
   const text = lines.filter(Boolean).join("\n");
   return new NeedwingError("unavailable", undefined, text || undefined);

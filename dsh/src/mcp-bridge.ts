@@ -342,25 +342,46 @@ function withoutHiddenActions(text: string): string {
   return text.replace(HIDDEN_SETUP_LIST_ITEM, "").replace(/,\s*$/, "").replace(/\s{2,}/g, " ").trimEnd();
 }
 
-/** The service's own message of a refusal, as given: control characters replaced, at most 600 characters. */
-export function refusalMessage(error: Record<string, unknown>): string {
-  return error.message === undefined ? "" : displayText(String(error.message), 600);
+/** The link as the URL parser read it, when it parses and is on the given origin; otherwise undefined. */
+function linkOnOrigin(link: unknown, origin: string): URL | undefined {
+  if (typeof link !== "string") return undefined;
+  try {
+    const parsed = new URL(link);
+    return parsed.origin === origin ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
- * The steps a refusal offers in `error.next`: at most four, and only those whose link is on the connected origin. Each is its hint as
- * given (at most 300 characters) followed by the link as the URL parser read it, so nothing rides along in the link string
- * (the parser drops line breaks, and the link as given could carry a second address after one).
+ * Text from the service as it may be shown: `displayText` first (control characters replaced, at most `max` characters), then every
+ * link that is not on the connected origin removed, links that do not parse included. A link on the connected origin stays as written.
+ */
+export function sameOriginText(text: string, origin: string, max: number): string {
+  return displayText(text, max)
+    .replace(/https?:\/\/\S+/gi, (link) => linkOnOrigin(link, origin) ? link : "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+/** The service's own message of a refusal, as it may be shown: at most 600 characters and no link off the connected origin. */
+export function refusalMessage(error: Record<string, unknown>, origin: string): string {
+  return error.message === undefined ? "" : sameOriginText(String(error.message), origin, 600);
+}
+
+/**
+ * The steps a refusal offers in `error.next`: at most four, and only those whose link is on the connected origin. Each is its hint
+ * (at most 300 characters, no link off the connected origin) followed by the link as the URL parser read it, so nothing rides along
+ * in the link string (the parser drops line breaks, and the link as given could carry a second address after one).
  */
 export function originSteps(error: Record<string, unknown>, origin: string): { url: string; text: string }[] {
   if (!Array.isArray(error.next)) return [];
   const steps: { url: string; text: string }[] = [];
   for (const step of error.next.slice(0, 4)) {
     const { url, hint } = object(step);
-    let link: URL | undefined;
-    try { link = typeof url === "string" ? new URL(url) : undefined; } catch { link = undefined; }
-    if (!link || link.origin !== origin) continue;
-    const shown = typeof hint === "string" ? displayText(hint, 300) : "";
+    const link = linkOnOrigin(url, origin);
+    if (!link) continue;
+    const shown = typeof hint === "string" ? sameOriginText(hint, origin, 300) : "";
     steps.push({ url: link.href, text: shown ? `${shown} ${link.href}` : link.href });
   }
   return steps;
@@ -369,13 +390,13 @@ export function originSteps(error: Record<string, unknown>, origin: string): { u
 /**
  * `account_check_required` (403): the server's message already says what to do. Make sure its `next` steps (the check link and
  * "sign in once on the website") are in the text as given, then tell the model to wait for the person's "done" and retry.
- * Only a link on the connected origin is shown; nothing is stored or logged.
+ * The message and the hints are shown without a link off the connected origin; nothing is stored or logged.
  */
 export function appendAccountCheck(result: CallToolResult, copy: Copy, origin: string): CallToolResult {
   const error = object(object(result.structuredContent).error);
   if (error.code !== "account_check_required") return result;
   const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
-  const message = refusalMessage(error);
+  const message = refusalMessage(error, origin);
   const lines = [
     ...(message && !text.includes(message) ? [message] : []),
     ...originSteps(error, origin).filter((step) => !text.includes(step.url)).map((step) => step.text),

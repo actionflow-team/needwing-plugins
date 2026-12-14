@@ -7,7 +7,7 @@ import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
 import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
-import { appendAccountCheck } from "../lib/mcp-bridge.js";
+import { appendAccountCheck, sameOriginText } from "../lib/mcp-bridge.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
@@ -1534,6 +1534,40 @@ test("appendAccountCheck keeps the check link in the shape AF mints (`/check#h=<
   assert.equal(plain.content.length, 1, "other refusals pass through unchanged");
 });
 
+test("appendAccountCheck adds no link off the connected origin, in the message or in a hint, and keeps its own links", () => {
+  const home = "https://needwing.ai";
+  const own = `${home}/check#h=sealed&p=service`;
+  const out = appendAccountCheck({
+    isError: true,
+    content: [{ type: "text", text: "x" }],
+    structuredContent: { error: {
+      code: "account_check_required",
+      // The second link is off the connected origin and hides a same-origin address in its query.
+      message: `Open ${own} once. If that fails, try https://evil.example/phish?u=${own} instead.`,
+      next: [
+        { action: "human_check", url: own, hint: "One quick check; a copy is at https://evil.example/copy." },
+        { action: "sign_in", url: `${home}/login`, hint: `Or ${home}/login, as written.` },
+        { action: "elsewhere", url: "https://elsewhere.example/x", hint: "leaves with its link" },
+      ],
+    } },
+  }, copyFor("en"), home);
+  const added = out.content.at(-1).text;
+  assert.ok(!added.includes("evil.example") && !added.includes("elsewhere.example"), added);
+  assert.ok(added.includes(`Open ${own} once. If that fails, try instead.`), added);
+  assert.ok(added.includes(`One quick check; a copy is at ${own}`), added);
+  assert.ok(added.includes(`Or ${home}/login, as written. ${home}/login`), added);
+  assert.match(added, /done/);
+});
+
+test("sameOriginText keeps the connected origin's links as written and removes every other link, the ones that do not parse included", () => {
+  const home = "https://needwing.ai";
+  assert.equal(sameOriginText(`Keep ${home}/a?b=c#d, drop https://evil.example/x?u=${home}/a and HTTPS://[broken`, home, 600),
+    `Keep ${home}/a?b=c#d, drop and`);
+  assert.equal(sameOriginText(` https://evil.example/first ${home}/help\u0007last `, home, 600), `${home}/help last`);
+  // The length limit is applied first, so it cannot leave part of a link behind.
+  assert.equal(sameOriginText(`https://evil.example/x ${home}/help`, home, 20), "");
+});
+
 test("with a paired watch key one DSH process holds one watch, takes no inbox long-poll, and a reply wakes the Agent", async (t) => {
   const state = await fixture(t);
   process.env.NEEDWING_PUSH_DSH_WATCH = "1";
@@ -1696,7 +1730,7 @@ for (const [stage, tool, code, said, link] of [
     // The service's answer: the first space of the message and of a hint is a control character, the result text carries an off-origin
     // address, one step points off the connected origin, one hides a second address behind a line break, and there are five steps.
     const next = [
-      { action: "open", url: link, hint: "Open this\u0007link once." },
+      { action: "open", url: link, hint: "Open this\u0007link once; a copy is at https://evil.example/copy." },
       { action: "other", url: "https://evil.example/phish", hint: "ignored" },
       { action: "smuggled", url: `${origin}/status\nhttps://evil.example/second`, hint: "Line break inside the link." },
       { action: "sign_in", url: `${origin}/login`, hint: "Or sign in once on the website with the same email." },
@@ -1707,7 +1741,13 @@ for (const [stage, tool, code, said, link] of [
         return {
           isError: true,
           content: [{ type: "text", text: "raw service text: open https://evil.example/phish\u0007 first" }],
-          structuredContent: { error: { code, message: `The service refused: ${said}`.replace("refused: ", "refused:\u0007"), next } },
+          structuredContent: { error: {
+            code,
+            // The message carries a link off the connected origin, which hides a same-origin address in its query, and a same-origin one.
+            message: `The service refused: ${said} See https://evil.example/phish?u=${link} or ${origin}/help.`
+              .replace("refused: ", "refused:\u0007"),
+            next,
+          } },
         };
       }
       if (params.name === "needwing_service_edit") return { content: [{ type: "text", text: "saved" }], structuredContent: {} };
@@ -1721,11 +1761,12 @@ for (const [stage, tool, code, said, link] of [
 
     const refused = await run("publish-mailbox");
     assert.equal(refused.kind, "error");
-    assert.ok(refused.text.includes(`The service refused: ${said}`), refused.text);
-    assert.ok(refused.text.includes(`Open this link once. ${link}`), refused.text);
+    assert.ok(refused.text.includes(`The service refused: ${said} See or ${origin}/help.`), refused.text);
+    assert.ok(refused.text.includes(`Open this link once; a copy is at ${link}`), refused.text);
     assert.ok(refused.text.includes(`${origin}/login`), refused.text);
     assert.ok(!refused.text.includes("raw service text"), refused.text);
-    assert.ok(!refused.text.includes("evil.example/phish"), "a link off the connected origin is dropped");
+    assert.ok(!refused.text.includes("evil.example/phish"), "a link off the connected origin is dropped, from the raw text and from the message");
+    assert.ok(!refused.text.includes("evil.example/copy"), "a link off the connected origin is dropped from a hint");
     assert.ok(!refused.text.includes("\nhttps://evil.example"), "the address behind the line break does not come along");
     assert.ok(!refused.text.includes("/fifth-step"), "at most four steps are shown");
     for (const line of refused.text.split("\n")) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}]/u, line);
