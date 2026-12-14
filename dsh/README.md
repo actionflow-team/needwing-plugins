@@ -34,6 +34,11 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.10
+
+- Follows the Phase 1 tool names (SUPPORTED_TOOLS, agent args, trial sign-up narrowing on `needwing_setup`, and `publish-mailbox` via `service_edit` `save` → `account` `service` → `publish` `service`), with bundled Skill 2.14.0 and Python client 2.13.0.
+- Hardened `publish-mailbox` (stop on failed save, preserve `account_check_required` verification steps), cleaned hidden `sign_in`/`verify`/registration-code text from narrowed `needwing_setup` schemas, and dropped retired `export` from MCP memo agent injection.
+
 ## Changes in 0.2.9
 
 - The MCP bridge exposes the current Memos tools and supplies the chat’s selected Agent for memo drafts, publication and private reads.

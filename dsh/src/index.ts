@@ -67,7 +67,10 @@ export function apply(ctx: Context, config?: PluginConfig): void {
           const session = invocation.agent.session;
           return { kind: "success", text: await runtime.command(invocation.rawInput, session.id, session.header.cwd, invocation.signal) };
         } catch (error) {
-          return { kind: "error", text: runtime.copy(error instanceof NeedwingError ? error.copyKey : "unavailable") };
+          return {
+            kind: "error",
+            text: error instanceof NeedwingError ? (error.renderedText ?? runtime.copy(error.copyKey)) : runtime.copy("unavailable"),
+          };
         }
       },
     } satisfies Parameters<Context["commands"]["register"]>[0];

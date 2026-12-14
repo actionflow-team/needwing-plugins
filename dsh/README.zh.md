@@ -34,6 +34,11 @@ dsh plugin --profile web add @needwing/dsh
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
 
+## 0.2.10 的变化
+
+- 同步 Phase 1 工具名称（SUPPORTED_TOOLS、Agent 参数映射、`needwing_setup` 试用注册限制，以及通过 `service_edit` `save` → `account` `service` → `publish` `service` 执行 `publish-mailbox`），内置 Skill 2.14.0 与 Python 客户端 2.13.0。
+- 加固 `publish-mailbox`（保存失败立即中止，保留 `account_check_required` 验证指引），清理缩窄后 `needwing_setup` 说明与参数中的 `sign_in`/`verify`/注册码文案，并移除已下线的 `export` 视图 Agent 注入。
+
 ## 0.2.9 的变化
 
 - MCP 桥接支持当前的手记工具，草稿、发布及私有内容读取会自动使用当前聊天选定的 Agent。

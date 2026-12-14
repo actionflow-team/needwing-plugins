@@ -262,8 +262,16 @@ export function copyFor(locale: Locale): Copy {
   return (key, values = {}) => dictionary[key].replace(/\{(\w+)\}/g, (_, field: string) => String(values[field] ?? ""));
 }
 
+/**
+ * A refusal shown through its copy key. `renderedText` is what a caller that shows text gives instead of the copy: for a refused
+ * tool call it is built from the service's structured answer alone (`refusalMessage`, `originSteps`), never from the raw result text.
+ */
 export class NeedwingError extends Error {
-  constructor(readonly copyKey: CopyKey, readonly details?: Record<string, string>) {
-    super(copyKey);
+  constructor(
+    readonly copyKey: CopyKey,
+    readonly details?: Record<string, string>,
+    readonly renderedText?: string,
+  ) {
+    super(renderedText ?? copyKey);
   }
 }

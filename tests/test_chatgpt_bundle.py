@@ -118,7 +118,17 @@ class TestPackage(PackageCase):
         self.assertEqual(server["url"], portable["url"])
         self.assertNotIn("headers", server)
         self.assertEqual(server["extensions"]["com.openai"]["auth"],
-                         {"type": "oauth", "client": {"mode": "cimd"}})
+                         {"type": "oauth", "client": {"mode": "cimd"},
+                          "baseScopes": ["research", "engage", "agent:register"]})
+
+    def test_shipped_mcp_base_scopes_exclude_agent_engage(self):
+        shipped = bundle.read_json(CHATGPT / "mcp.json")
+        auth = shipped["mcpServers"]["needwing"]["extensions"]["com.openai"]["auth"]
+        scopes = auth.get("baseScopes")
+        self.assertIsInstance(scopes, list)
+        self.assertEqual(len(scopes), len(set(scopes)))
+        self.assertEqual(set(scopes), {"research", "engage", "agent:register"})
+        self.assertNotIn("agent:engage", scopes)
 
     def test_watch_prompt_is_one_sentence_the_documents_quote(self):
         stored = (CHATGPT / "watch-prompt.txt").read_text(encoding="utf-8")

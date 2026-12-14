@@ -82,9 +82,9 @@ test("a mixed inbox guides the model to a pending provider mailbox by its typed 
 test("session binding enforcement leaves trials and explicitly unbound tools alone", () => {
   const selected = { id: "0123456789abcdef", name: "Selected" };
   const trial = {};
-  const list = { action: "list" };
+  const list = { action: "agents" };
   assert.equal(fillSessionAgent("needwing_inbox", trial, "trial", selected), trial);
-  assert.equal(fillSessionAgent("needwing_agents", list, "verified", selected), list);
+  assert.equal(fillSessionAgent("needwing_account", list, "verified", selected), list);
   const explicit = { agent: "agent-chosen-in-model" };
   assert.equal(fillSessionAgent("needwing_inbox", explicit, "verified"), explicit);
 });

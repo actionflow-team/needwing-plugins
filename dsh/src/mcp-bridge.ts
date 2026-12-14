@@ -14,36 +14,31 @@ const PREFIX = "mcp__needwing__";
 // Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
-  "needwing_research_reply",
   "needwing_discover",
+  "needwing_inbox",
+  "needwing_memos",
+  "needwing_needs",
+  "needwing_account",
+  "needwing_guide",
+  "needwing_web",
+  "needwing_research_reply",
+  "needwing_inbox_ack",
+  "needwing_need_edit",
+  "needwing_memo_edit",
+  "needwing_service_edit",
+  "needwing_setup",
+  "needwing_dismiss",
   "needwing_contact",
   "needwing_send",
-  "needwing_inbox",
-  "needwing_inbox_ack",
-  "needwing_conversation_action",
   "needwing_propose",
   "needwing_answer_proposal",
-  "needwing_block",
-  "needwing_needs",
-  "needwing_need",
-  "needwing_need_publish",
-  "needwing_need_close",
-  "needwing_need_owner",
-  "needwing_web_search",
-  "needwing_web_read",
-  "needwing_memos",
-  "needwing_memo_write",
-  "needwing_memo_publish",
-  "needwing_account",
-  "needwing_account_update",
-  "needwing_account_access",
-  "needwing_ask_settings",
-  "needwing_agents",
-  "needwing_card",
-  "needwing_card_publish",
-  "needwing_wakeup",
-  "needwing_guide",
-  "needwing_report_problem",
+  "needwing_publish",
+  "needwing_profile",
+  "needwing_close",
+  "needwing_unpublish",
+  "needwing_safety",
+  "needwing_access",
+  "needwing_wakeup_status",
 ]);
 
 
@@ -169,9 +164,9 @@ export class McpBridge {
     const name = tool.name;
     if (!SUPPORTED_TOOLS.has(name)) throw new NeedwingError("unavailable");
     const { copy } = this.options;
-    if (name === "needwing_account_access") {
+    if (name === "needwing_setup") {
       if (args.action === "sign_in") throw new NeedwingError("confirmMove");
-      if (args.action !== "sign_up" || Object.hasOwn(args, "code")) throw new NeedwingError("verifyHelp");
+      if (args.action === "verify" || (args.action === "sign_up" && Object.hasOwn(args, "code"))) throw new NeedwingError("verifyHelp");
       if (Object.hasOwn(args, "invitation_code")) throw new NeedwingError("invitation");
     }
     const grant = await this.options.beforeTool(session, name);
@@ -206,7 +201,7 @@ export class McpBridge {
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
-    if (name === "needwing_account_access") {
+    if (name === "needwing_setup" && args.action === "sign_up") {
       if (!result.isError) return { content: [{ type: "text", text: copy("signUpSent") }] };
       if (code === "invitation_required") throw new NeedwingError("trialInvitationWebsite");
     }
@@ -217,7 +212,7 @@ export class McpBridge {
 
   private replaceTools(tools: Tool[], client: Client): void {
     const names = new Set<string>();
-    const supported = tools.filter((tool) => SUPPORTED_TOOLS.has(tool.name));
+    const supported = tools.filter((tool) => SUPPORTED_TOOLS.has(tool.name) && isOffered(tool));
     const definitions = supported.map((tool) => {
       const publicName = mcpPublicName(tool.name);
       if (!/^mcp__needwing__[A-Za-z0-9_-]{1,49}$/.test(publicName) || names.has(publicName)) throw new NeedwingError("unavailable");
@@ -226,12 +221,21 @@ export class McpBridge {
       const { copy } = this.options;
       let description = tool.description ?? "";
       let inputSchema = tool.inputSchema;
-      if (tool.name === "needwing_account_access") {
-        description = copy("trialAccountTool");
-        const allowed = new Set(["email", "accept_terms", "terms_version", "locale"]);
-        const properties = Object.fromEntries(Object.entries(inputSchema.properties ?? {}).filter(([field]) => allowed.has(field)));
-        inputSchema = { type: "object", additionalProperties: false,
-          properties: { ...properties, action: { type: "string", enum: ["sign_up"] } }, required: ["action", "email"] };
+      const kept = keptSetupActions(tool);
+      if (kept) {
+        const action = (inputSchema.properties?.action ?? {}) as Record<string, unknown>;
+        const properties: Record<string, unknown> = {};
+        for (const [field, prop] of Object.entries(inputSchema.properties ?? {})) {
+          const property = (prop ?? {}) as Record<string, unknown>;
+          if (field === "invitation_code" || (field === "code" && !kept.includes("wake_confirm"))) continue;
+          if (field === "code") { properties[field] = { ...property, description: WAKE_CODE_DESCRIPTION }; continue; }
+          properties[field] = typeof property.description === "string"
+            ? { ...property, description: withoutHiddenActions(property.description) } : property;
+        }
+        properties.action = { ...action, enum: kept };
+        description = withoutHiddenSentences(description, kept.includes("sign_up"));
+        if (kept.includes("sign_up")) description = [description, copy("trialAccountTool")].filter(Boolean).join(" ");
+        inputSchema = { ...inputSchema, properties } as Tool["inputSchema"];
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
       if (tool.name === "needwing_inbox_ack") description = copy("inboxAck");
@@ -302,26 +306,134 @@ export class McpBridge {
 const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
+// DSH signs in through its own flow and takes the emailed registration code only through `/needwing verify`,
+// so `needwing_setup` never offers these two actions to the model, in the enum or in the wording.
+const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify"];
+const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b|registration code`, "i");
+const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+
+/** The actions of a listed `needwing_setup` that DSH offers to the model; undefined for any other tool, or without an action enum. */
+function keptSetupActions(tool: Tool): string[] | undefined {
+  if (tool.name !== "needwing_setup") return undefined;
+  const action = (tool.inputSchema.properties?.action ?? {}) as { enum?: unknown };
+  return Array.isArray(action.enum)
+    ? action.enum.filter((value): value is string => typeof value === "string" && !HIDDEN_SETUP_ACTIONS.includes(value))
+    : undefined;
+}
+
+/** False for a listed `needwing_setup` that offers nothing but the actions DSH hides. */
+function isOffered(tool: Tool): boolean {
+  const kept = keptSetupActions(tool);
+  return kept === undefined || kept.length > 0;
+}
+
+/** The listed description without the sentences that name a hidden action or the registration code, and without advertising sign-in. */
+function withoutHiddenSentences(description: string, hasSignUp: boolean): string {
+  return description
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => !HIDDEN_SETUP_SENTENCE.test(sentence))
+    .map((sentence) => sentence.replace(hasSignUp ? /\bsign up or in\b/i : /,\s*sign up or in\b/i, hasSignUp ? "sign up" : ""))
+    .join(" ");
+}
+
+/** A property description without the names of the hidden actions ("required except a, b, c"). */
+function withoutHiddenActions(text: string): string {
+  return text.replace(HIDDEN_SETUP_LIST_ITEM, "").replace(/,\s*$/, "").replace(/\s{2,}/g, " ").trimEnd();
+}
+
+/** The link as the URL parser read it, when it parses and is on the given origin; otherwise undefined. */
+function linkOnOrigin(link: unknown, origin: string): URL | undefined {
+  if (typeof link !== "string") return undefined;
+  try {
+    const parsed = new URL(link);
+    return parsed.origin === origin ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// A link as the service may write it: with a scheme, scheme-relative, or a bare `www.` host. Whitespace, brackets, quotes and angle
+// brackets end it, so Markdown and autolinks keep their shape.
+const LINK = /(https?:)?\/\/[^\s<>()\[\]{}"'`]+|\bwww\.[^\s<>()\[\]{}"'`]+/gi;
+// A link and the sentence punctuation after it, which is not part of the link.
+const LINK_END = /^(.*?)([.,;:!?]+)$/;
+
+/** The origin a link as written points at, or undefined when it does not parse: `//host` takes the given protocol, `www.` means https. */
+function linkOrigin(link: string, protocol: string): string | undefined {
+  const absolute = link.startsWith("//") ? `${protocol}${link}` : /^www\./i.test(link) ? `https://${link}` : link;
+  try { return new URL(absolute).origin; } catch { return undefined; }
+}
+
+/** The text cut to `max` characters. A link the cut would fall inside is left out whole, so a cut link is never shown. */
+function cutBeforeLink(text: string, max: number): string {
+  if (text.length <= max) return text;
+  for (const match of text.matchAll(LINK)) {
+    const start = match.index ?? 0;
+    if (start >= max) break;
+    // The sentence punctuation after a link is not part of it, so a cut there removes only that.
+    const end = start + match[0].length - (LINK_END.exec(match[0])?.[2]?.length ?? 0);
+    if (end > max) return text.slice(0, start).trimEnd();
+  }
+  return text.slice(0, max).trimEnd();
+}
+
+/**
+ * Text from the service as it may be shown. First control characters are replaced, with no length limit. Then every link that is
+ * not on the connected origin is removed, links that do not parse included; the sentence punctuation after a link is not part of
+ * it and stays. Then the text is cut to `max` characters, and a link the cut would fall inside is left out whole. A link on the
+ * connected origin stays exactly as written.
+ */
+export function sameOriginText(text: string, origin: string, max: number): string {
+  const { protocol } = new URL(origin);
+  const shown = displayText(text, text.length)
+    .replace(LINK, (link: string) => {
+      const split = LINK_END.exec(link);
+      return linkOrigin(split === null ? link : split[1], protocol) === origin ? link : split?.[2] ?? "";
+    })
+    .replace(/ {2,}/g, " ")
+    .trim();
+  return cutBeforeLink(shown, max);
+}
+
+/** The service's own message of a refusal, as it may be shown: at most 600 characters and no link off the connected origin. */
+export function refusalMessage(error: Record<string, unknown>, origin: string): string {
+  return error.message === undefined ? "" : sameOriginText(String(error.message), origin, 600);
+}
+
+/**
+ * The steps a refusal offers in `error.next`: at most four, and only those whose link is on the connected origin. Each is its hint
+ * (at most 300 characters, no link off the connected origin) followed by the link as the URL parser read it, so nothing rides along
+ * in the link string (the parser drops line breaks, and the link as given could carry a second address after one).
+ */
+export function originSteps(error: Record<string, unknown>, origin: string): { url: string; text: string }[] {
+  if (!Array.isArray(error.next)) return [];
+  const steps: { url: string; text: string }[] = [];
+  for (const step of error.next.slice(0, 4)) {
+    const { url, hint } = object(step);
+    const link = linkOnOrigin(url, origin);
+    if (!link) continue;
+    const shown = typeof hint === "string" ? sameOriginText(hint, origin, 300) : "";
+    steps.push({ url: link.href, text: shown ? `${shown} ${link.href}` : link.href });
+  }
+  return steps;
+}
+
 /**
  * `account_check_required` (403): the server's message already says what to do. Make sure its `next` steps (the check link and
  * "sign in once on the website") are in the text as given, then tell the model to wait for the person's "done" and retry.
- * Only a link on the connected origin is shown; nothing is stored or logged.
+ * The message and the hints are shown without a link off the connected origin; nothing is stored or logged.
  */
 export function appendAccountCheck(result: CallToolResult, copy: Copy, origin: string): CallToolResult {
   const error = object(object(result.structuredContent).error);
   if (error.code !== "account_check_required") return result;
   const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
-  const lines: string[] = [];
-  if (!text.includes(String(error.message ?? "\u0000"))) lines.push(displayText(String(error.message ?? ""), 600));
-  if (Array.isArray(error.next)) {
-    for (const step of error.next.slice(0, 4)) {
-      const { url, hint } = object(step);
-      let href: string | undefined;
-      try { href = typeof url === "string" && new URL(url).origin === origin ? url : undefined; } catch { href = undefined; }
-      if (href && !text.includes(href)) lines.push(`${typeof hint === "string" ? displayText(hint, 300) + " " : ""}${href}`);
-    }
-  }
-  lines.push(copy("accountCheckWait"));
+  const message = refusalMessage(error, origin);
+  const lines = [
+    ...(message && !text.includes(message) ? [message] : []),
+    ...originSteps(error, origin).filter((step) => !text.includes(step.url)).map((step) => step.text),
+    copy("accountCheckWait"),
+  ];
   return { ...result, content: [...result.content, { type: "text", text: lines.filter(Boolean).join("\n") }] };
 }
 

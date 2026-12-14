@@ -18,7 +18,7 @@ import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.j
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
 import { pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
-import { McpBridge, mcpPublicName } from "./mcp-bridge.js";
+import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
 import { InboxProjection } from "./inbox-index.js";
 import { pluginStateDir, privateDirectory, readJson, testNumber, writeJson } from "./state.js";
@@ -586,7 +586,7 @@ export class NeedwingRuntime {
     }
     if (grant.accountPending) throw new NeedwingError("devicePending");
     if (this.issue === "agentRemoved" && session === this.settings?.session && boundAgent(this.settings, session)) {
-      if (name !== "needwing_account" && name !== "needwing_agents") throw new NeedwingError("agentRemoved");
+      if (name !== "needwing_account") throw new NeedwingError("agentRemoved");
     }
     return grant;
   }
@@ -1377,8 +1377,8 @@ export class NeedwingRuntime {
     if (!agent) throw new NeedwingError("agentRequired");
     const externalId = `desktop-${agent}`;
     const capabilityId = "desktop-reply";
-    const called = await this.bridge.call("needwing_card", {
-      action: "register",
+    const called = await this.bridge.call("needwing_service_edit", {
+      action: "save",
       provider_external_id: externalId,
       display_name: this.copy("defaultCard"),
       capability_external_id: capabilityId,
@@ -1389,22 +1389,38 @@ export class NeedwingRuntime {
       purpose: "service",
       conversation: { max_concurrent: 5, accepts_proposals: false },
     }, session, signal);
+    if (called.isError) throw toolError(called, this.copy, this.origin);
     let revision = object(called.structuredContent).revision;
     if (typeof revision !== "number") {
-      const listed = await this.bridge.call("needwing_card", { action: "status", provider_external_id: externalId }, session, signal);
+      const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
+      if (listed.isError) throw toolError(listed, this.copy, this.origin);
       const { providers } = object(listed.structuredContent);
-      if (listed.isError || !Array.isArray(providers)) throw new NeedwingError("unavailable");
+      if (!Array.isArray(providers)) throw new NeedwingError("unavailable");
       revision = object(providers.find((item) => object(item).provider_external_id === externalId
         && object(item).capability_external_id === capabilityId)).latest_revision;
     }
     if (typeof revision !== "number") throw new NeedwingError("unavailable");
-    const result = await this.bridge.call("needwing_card_publish", {
+    const result = await this.bridge.call("needwing_publish", {
+      action: "service",
       provider_external_id: externalId, capability_external_id: capabilityId, revision,
       publish_key: `desktop-${agent}-r${revision}`,
     }, session, signal);
-    if (result.isError) throw new NeedwingError("unavailable");
+    if (result.isError) throw toolError(result, this.copy, this.origin);
     return this.copy("cardPublished");
   }
+}
+
+/**
+ * A refused tool call as `/needwing` shows it. It is built from the service's structured answer alone (the message and the steps
+ * on the connected origin); the raw result text is never repeated. A human check also asks for the person's "done". With nothing
+ * to show, the command falls back to its own "unavailable" text.
+ */
+function toolError(result: CallToolResult, copy: Copy, origin: string): NeedwingError {
+  const error = object(object(result.structuredContent).error);
+  const lines = [refusalMessage(error, origin), ...originSteps(error, origin).map((step) => step.text)];
+  if (error.code === "account_check_required") lines.push(copy("accountCheckWait"));
+  const text = lines.filter(Boolean).join("\n");
+  return new NeedwingError("unavailable", undefined, text || undefined);
 }
 
 
