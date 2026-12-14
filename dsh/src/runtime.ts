@@ -586,7 +586,7 @@ export class NeedwingRuntime {
     }
     if (grant.accountPending) throw new NeedwingError("devicePending");
     if (this.issue === "agentRemoved" && session === this.settings?.session && boundAgent(this.settings, session)) {
-      if (name !== "needwing_account" && name !== "needwing_agents") throw new NeedwingError("agentRemoved");
+      if (name !== "needwing_account") throw new NeedwingError("agentRemoved");
     }
     return grant;
   }
@@ -1377,8 +1377,8 @@ export class NeedwingRuntime {
     if (!agent) throw new NeedwingError("agentRequired");
     const externalId = `desktop-${agent}`;
     const capabilityId = "desktop-reply";
-    const called = await this.bridge.call("needwing_card", {
-      action: "register",
+    const called = await this.bridge.call("needwing_service_edit", {
+      action: "save",
       provider_external_id: externalId,
       display_name: this.copy("defaultCard"),
       capability_external_id: capabilityId,
@@ -1391,14 +1391,15 @@ export class NeedwingRuntime {
     }, session, signal);
     let revision = object(called.structuredContent).revision;
     if (typeof revision !== "number") {
-      const listed = await this.bridge.call("needwing_card", { action: "status", provider_external_id: externalId }, session, signal);
+      const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
       const { providers } = object(listed.structuredContent);
       if (listed.isError || !Array.isArray(providers)) throw new NeedwingError("unavailable");
       revision = object(providers.find((item) => object(item).provider_external_id === externalId
         && object(item).capability_external_id === capabilityId)).latest_revision;
     }
     if (typeof revision !== "number") throw new NeedwingError("unavailable");
-    const result = await this.bridge.call("needwing_card_publish", {
+    const result = await this.bridge.call("needwing_publish", {
+      action: "service",
       provider_external_id: externalId, capability_external_id: capabilityId, revision,
       publish_key: `desktop-${agent}-r${revision}`,
     }, session, signal);

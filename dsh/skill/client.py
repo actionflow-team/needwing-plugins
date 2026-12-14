@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Needwing caller client for Python 3.9+ (standard library).
 
-Run --help for groups or GROUP --help for commands. Use account account-access
+Run --help for groups or GROUP --help for commands. Use account setup
 connect to verify or recover a saved connection. Keep one private state directory
 per person and ask for their invitation only when starting a new trial requires it.
 
@@ -44,7 +44,7 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.12.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.13.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
@@ -5933,7 +5933,7 @@ class Client:
         if isinstance(continued, dict):
             state = continued.get("state")
             hints = {
-                "awaiting_confirmation": ["Show the exact summary and ask the person to approve posting it as a public Need. Once they approve, run needs need-publish matching-publish --approved with this session id and the displayed run_id as --expected-run-id. Offer cancellation."],
+                "awaiting_confirmation": ["Show the exact summary and ask the person to approve posting it as a public Need. Once they approve, run needs publish need-from-research --approved with this session id and the displayed run_id as --expected-run-id. Offer cancellation."],
                 "awaiting_account": ["The confirmed matching draft is saved, not published. Sign in on this connection; the backend resumes it after approval. Then read/resume with research-need --session-id " + receipt["session_id"] + ". Do not resubmit research. Offer cancellation of the saved request."],
                 "pending": ["Continued matching is pending; read or resume the same session. Do not claim a Need was created yet."],
                 "created": [continued["current_matching"]["message"], "Present current matching first. Mention earlier research only when useful and explicitly as history. Offer a two-hour/custom update check or cancellation; never submit another Need for this result."],
@@ -6087,7 +6087,9 @@ CONFIRM_COMMANDS = frozenset({
 
 
 # The leaves use the public tool names without the needwing_ prefix. Each value
-# names an existing CLI parser or a map of the leaf's actions to parsers.
+# names an existing CLI parser or a map of the leaf's actions to parsers. The
+# groups only organise the command line; the leaves and actions are the MCP
+# surface (`deploy/generated/connect/mcp.json`), word for word.
 COMMAND_GROUPS = {
     "find": {
         "research": {"start": "run", "status": "status", "evidence": "research-evidence", "list": "research-list"},
@@ -6095,72 +6097,80 @@ COMMAND_GROUPS = {
         "discover": "discover",
     },
     "talk": {
-        "contact": "contact", "send": "send", "inbox": {
+        "contact": {"first-message": "contact", "accept-intro": "intro-accept"},
+        "send": "send",
+        "inbox": {
             "new": "inbox", "briefing": "briefing", "conversations": "conversation-list", "conversation": "conversation",
             "proposal": "proposal-read", "agreement": "agreement-read",
         },
         "inbox-ack": "ack",
-        "conversation-action": {"close": "close", "accept": "intro-accept", "decline": "intro-decline", "skip": "entry-skip"},
         "propose": {"propose": "proposal-create", "withdraw": "proposal-withdraw"},
-        "answer-proposal": "proposal-answer", "block": "block",
+        "answer-proposal": "proposal-answer",
+        "safety": {
+            "block": "block", "block-response": "need-response-block", "report-response": "need-response-report",
+            "report-lead": "need-lead-report",
+        },
     },
     "needs": {
         "needs": {"list": "needs", "read": "need-read", "leads": "need-leads"},
-        "need": {"save": "need", "update": "need-update"},
-        "need-publish": {
-            "post": "need", "publish": "need-publish", "renew": "need-renew",
-            "matching-publish": "research-need", "matching-resume": "research-need", "matching-cancel": "research-need",
+        "need-edit": {
+            "save": "need", "update": "need-update", "owner-update": "need-update",
+            "workspace-proposal-save": "workspace-proposal-save",
+        },
+        "publish": {
+            "need-post": "need", "need": "need-publish", "need-renew": "need-renew",
+            "need-from-research": "research-need", "need-resume-matching": "research-need",
+            "memo": "memo-publish", "owner-memo": "memo-owner-publish", "service": "card-publish",
             "workspace-proposal-publish": "workspace-proposal-publish",
         },
-        "need-close": "need-cancel",
-        "need-owner": {
-            "dismiss-response": "need-response-dismiss",
-            "block-response": "need-response-block", "report-response": "need-response-report", "report-lead": "need-lead-report",
-            "edit": "need-update", "close": "need-cancel",
+        "close": {
+            "conversation": "close", "decline-intro": "intro-decline", "skip-entry": "entry-skip",
+            "need": "need-cancel", "owner-need": "need-cancel", "matching": "research-need",
+            "dismiss-response": "need-response-dismiss", "avatar-remove": "avatar-remove",
         },
+        "unpublish": {"memo-unpublish": "memo-unpublish", "owner-memo-unpublish": "memo-owner-unpublish"},
     },
-    "web": {"web-search": "web-search", "web-read": "web-read"},
+    "web": {"web": {"search": "web-search", "read": "web-read"}},
     "memos": {
         "memos": {
             "list": "memos", "search": "memos", "get": "memos",
             "owner-list": "memo-owner-list", "owner-get": "memo-owner-get", "owner-revision": "memo-owner-revision",
             "export": "memo-export", "publishing": "memo-publishing", "notices": "memo-notices",
         },
-        "memo-write": {
-            "draft": "memo-draft", "like": "memo-like", "unlike": "memo-unlike", "unpublish": "memo-unpublish",
-            "owner-unpublish": "memo-owner-unpublish", "restore": "memo-restore", "dismiss-notice": "memo-notice-dismiss",
-        },
-        "memo-publish": {"publish": "memo-publish", "owner-publish": "memo-owner-publish"},
+        "memo-edit": {"draft": "memo-draft", "like": "memo-like", "unlike": "memo-unlike", "restore": "memo-restore"},
     },
     "account": {
         "account": {
             "view": "account", "profile": "profile", "connections": "connections", "keys": "keys", "ask-status": "ask-status",
-            "delegation-settings": "delegation-settings",
-            "provider-contacts": "provider-contacts", "personal-skills": "personal-skills", "workspace-proposal": "workspace-proposal",
-            "need-recommendations": "need-recommendations", "need-recommendation": "need-recommendation",
+            "delegation-settings": "delegation-settings", "provider-contacts": "provider-contacts", "agents": "agent-list",
+            "service": "card-status", "wake-routes": "wake-routes", "personal-skills": "personal-skills",
+            "workspace-proposal": "workspace-proposal", "need-recommendations": "need-recommendations",
+            "need-recommendation": "need-recommendation",
         },
-        "account-update": {
-            "profile-update": "profile-update", "avatar-set": "avatar-set", "avatar-remove": "avatar-remove",
-            "delegation-update": "delegation-update",
-            "provider-contact-add": "provider-contact-add", "provider-contact-update": "provider-contact-update",
-            "provider-contact-remove": "provider-contact-remove", "personal-skill-update": "personal-skill-update",
-            "workspace-proposal-save": "workspace-proposal-save", "ask-dismiss-notices": "ask-dismiss-notices",
+        "setup": {
+            "connect": "connect", "start": "start", "agent-create": "agent-create", "sign-up": "signup", "verify": "verify",
+            "sign-in": "login", "login": "login", "logout": "logout", "report-problem": "diagnose",
+            "wake-set": "wake-set", "wake-confirm": "wake-confirm", "wake-pause": "wake-pause",
+            "wake-resume": "wake-resume", "wake-remove": "wake-remove", "personal-skill-update": "personal-skill-update",
         },
-        "account-access": {
-            "connect": "connect", "start": "start", "sign-up": "signup", "verify": "verify",
-            "sign-in": "login", "login": "login", "logout": "logout",
+        "profile": {
+            "profile-update": "profile-update", "agent-rename": "agent-rename", "ask-on": "ask-update",
+            "ask-confirm": "ask-confirm", "ask-decline": "ask-decline", "default-ask": "default-ask", "avatar-set": "avatar-set",
         },
-        "ask-settings": {"update": "ask-update", "confirm": "ask-confirm", "decline": "ask-decline"},
-        "agents": "agents", "card": {"status": "card-status", "register": "card-register", "default-ask": "default-ask"},
-        "card-publish": "card-publish",
-        "wakeup": {
-            "status": "wake-status", "set": "wake-set", "confirm": "wake-confirm", "pause": "wake-pause",
-            "resume": "wake-resume", "remove": "wake-remove", "routes": "wake-routes", "remove-route": "wake-remove-route",
+        "service-edit": {
+            "save": "card-register", "contact-add": "provider-contact-add", "contact-update": "provider-contact-update",
+            "contact-remove": "provider-contact-remove",
         },
+        "access": {"delegation-update": "delegation-update", "wake-route-remove": "wake-remove-route"},
+        "dismiss": {"ask-notice-dismiss": "ask-dismiss-notices", "memo-notice-dismiss": "memo-notice-dismiss"},
+        "wakeup-status": "wake-status",
         "resume": "resume",
     },
-    "guide": {"guide": "guide-topic", "report-problem": "diagnose"},
+    "guide": {"guide": "guide-topic"},
 }
+
+# The legacy command each grouped Agent leaf runs, and the `agents` sub-command it selects.
+AGENT_COMMAND_ALIASES = {"agent-list": "list", "agent-create": "create", "agent-rename": "rename"}
 
 GROUP_HELP = {
     "find": "Find people, services or Agents. For facts, news, prices or docs, use web search and read.",
@@ -6429,7 +6439,8 @@ def execute_route_command(client, args):
         body["action"] = command.split("-")[1]
         if command == "memo-publish" and args.expected_revision is not None:
             body["expected_revision"] = args.expected_revision
-    elif command == "default-ask":
+    elif command in ("default-ask", "ask-update", "ask-confirm"):
+        # These only turn Ask on (the MCP actions fix it the same way): the input file never carries accepting_new=false into them.
         body["accepting_new"] = True
     elif command == "wake-status" and args.kind:
         query["kind"] = args.kind
@@ -6481,7 +6492,7 @@ def parse_commands(root, legacy, argv):
                 child = actions.add_parser(action, parents=[legacy.commands[command]], add_help=False)
                 child.set_defaults(command=command)
     # Keep common starting calls terse and accept MCP spellings for compound actions.
-    if group == "guide" and (not tail or tail[0] not in ("guide", "report-problem", "-h", "--help")):
+    if group == "guide" and (not tail or tail[0] not in ("guide", "-h", "--help")):
         tail = ["guide", *tail]
     if tail and tail[0] in defaults:
         if len(tail) == 1 or tail[1].startswith("--") and tail[1] != "--help":
@@ -6695,6 +6706,10 @@ def main(argv=None):
     agents_memos.add_argument("selector", help="Current Agent id or unambiguous name")
     agents_memos.add_argument("--level", choices=("draft", "approved", "auto"), required=True)
     confirm_option(agents_memos)
+    # The grouped leaves of the MCP surface (account agents, setup agent-create, profile agent-rename) run the same code as `agents list|create|rename`.
+    commands.add_parser("agent-list", parents=[agents_list_cmd], add_help=False)
+    commands.add_parser("agent-create", parents=[agents_create_cmd], add_help=False)
+    commands.add_parser("agent-rename", parents=[agents_rename], add_help=False)
     provider = commands.add_parser("provider", help="Register and publish this Agent's own supply")
     provider_commands = provider.add_subparsers(dest="provider_command", required=True, parser_class=StrictParser)
     provider_register = provider_commands.add_parser("register", help="Register the draft service from a JSON file (prints the ids)")
@@ -6720,11 +6735,15 @@ def main(argv=None):
     group = getattr(args, "group", None)
     action = getattr(args, "grouped_action", None)
     leaf = getattr(args, "leaf", None)
+    if args.command in AGENT_COMMAND_ALIASES:
+        args.agents_command = AGENT_COMMAND_ALIASES[args.command]
+        args.command = "agents"
     if group == "memos" and args.command == "memos":
         args.view = action
     if args.command == "research-need" and group:
-        args.action = action.removeprefix("matching-")
-    if group == "guide" and leaf == "report-problem":
+        # publish need-from-research / need-resume-matching, close matching: the three actions of the one research-need command.
+        args.action = {"need-from-research": "publish", "need-resume-matching": "resume", "matching": "cancel"}[action]
+    if group == "account" and leaf == "setup" and action == "report-problem":
         args.send = True
     set_ui_locale(args.ui_locale or getattr(args, "locale", None) or os.environ.get("NEEDWING_LOCALE"))
     client = None
@@ -6845,14 +6864,14 @@ def main(argv=None):
                 if group:
                     if not isinstance(body, dict):
                         raise ClientError("invalid_need", "Use a JSON object for the Need.")
-                    body["audience"] = "suppliers" if leaf == "need-publish" else "only_me"
+                    body["audience"] = "suppliers" if leaf == "publish" else "only_me"
                     body.pop("approved_in_chat", None)
                 result = client.need(body, args.confirm_account, approved=args.approved)
             elif args.command == "research-need":
                 result = client.research_need(args.session_id, args.action, args.confirm_account, args.expected_run_id,
                                               approved=args.approved)
             elif args.command == "need-cancel":
-                result = client.need_cancel(args.need_id, args.confirm_account, args.reason, as_owner=leaf == "need-owner")
+                result = client.need_cancel(args.need_id, args.confirm_account, args.reason, as_owner=action == "owner-need")
             elif args.command == "needs":
                 result = client.needs(args.confirm_account)
             elif args.command == "need-read":
@@ -6862,7 +6881,7 @@ def main(argv=None):
                     body = json.loads(read_input_text(args.file, "Need update"))
                 except (ClientError, ValueError):
                     raise ClientError("invalid_need", "The Need update file must be readable UTF-8 JSON.") from None
-                result = client.need_update(args.need_id, body, args.confirm_account, as_owner=leaf == "need-owner")
+                result = client.need_update(args.need_id, body, args.confirm_account, as_owner=action == "owner-update")
             elif args.command == "inbox":
                 try:
                     cursor = json.loads(args.cursor) if args.cursor is not None else None

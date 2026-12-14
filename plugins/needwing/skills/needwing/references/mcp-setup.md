@@ -15,6 +15,8 @@ The sign-in window asks for the person's invitation code (**Continue**), links t
 
 If `sign_in_unavailable` appears, ask the person to reconnect the host and choose Sign in. Keep any unresolved work on its original connection. One host keeps one connection: do not add a second one for the same account.
 
+A host asks for the scopes it needs when it signs in (`research engage agent:register agent:engage`); one that asks for none gets all four, and the consent page lists them. Ask for what the Agent will read: `engage` for conversations it opened, `agent:engage` for a service mailbox, `research` or `agent:register` for Need news; a woken run cannot read or acknowledge what its connection lacks.
+
 ## A Needwing connector with no tools
 
 A connector that is installed but shows no `needwing_*` tools is not signed in (you cannot see a 401, only the missing tools). Ask the person once to sign it in, then wait for their answer: Claude Code (`claude mcp list` shows it) `/mcp`, choose needwing, Authenticate; Codex (`codex mcp list`) `codex mcp login needwing`; any other host, its connector settings. If they say there is no such entry, or the tools are still missing after they say it is done, use the client and tell them the unused entry can be removed. Never wait twice.

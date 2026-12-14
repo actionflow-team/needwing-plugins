@@ -14,36 +14,31 @@ const PREFIX = "mcp__needwing__";
 // Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
-  "needwing_research_reply",
   "needwing_discover",
+  "needwing_inbox",
+  "needwing_memos",
+  "needwing_needs",
+  "needwing_account",
+  "needwing_guide",
+  "needwing_web",
+  "needwing_research_reply",
+  "needwing_inbox_ack",
+  "needwing_need_edit",
+  "needwing_memo_edit",
+  "needwing_service_edit",
+  "needwing_setup",
+  "needwing_dismiss",
   "needwing_contact",
   "needwing_send",
-  "needwing_inbox",
-  "needwing_inbox_ack",
-  "needwing_conversation_action",
   "needwing_propose",
   "needwing_answer_proposal",
-  "needwing_block",
-  "needwing_needs",
-  "needwing_need",
-  "needwing_need_publish",
-  "needwing_need_close",
-  "needwing_need_owner",
-  "needwing_web_search",
-  "needwing_web_read",
-  "needwing_memos",
-  "needwing_memo_write",
-  "needwing_memo_publish",
-  "needwing_account",
-  "needwing_account_update",
-  "needwing_account_access",
-  "needwing_ask_settings",
-  "needwing_agents",
-  "needwing_card",
-  "needwing_card_publish",
-  "needwing_wakeup",
-  "needwing_guide",
-  "needwing_report_problem",
+  "needwing_publish",
+  "needwing_profile",
+  "needwing_close",
+  "needwing_unpublish",
+  "needwing_safety",
+  "needwing_access",
+  "needwing_wakeup_status",
 ]);
 
 
@@ -169,9 +164,9 @@ export class McpBridge {
     const name = tool.name;
     if (!SUPPORTED_TOOLS.has(name)) throw new NeedwingError("unavailable");
     const { copy } = this.options;
-    if (name === "needwing_account_access") {
+    if (name === "needwing_setup") {
       if (args.action === "sign_in") throw new NeedwingError("confirmMove");
-      if (args.action !== "sign_up" || Object.hasOwn(args, "code")) throw new NeedwingError("verifyHelp");
+      if (args.action === "verify" || (args.action === "sign_up" && Object.hasOwn(args, "code"))) throw new NeedwingError("verifyHelp");
       if (Object.hasOwn(args, "invitation_code")) throw new NeedwingError("invitation");
     }
     const grant = await this.options.beforeTool(session, name);
@@ -206,7 +201,7 @@ export class McpBridge {
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
-    if (name === "needwing_account_access") {
+    if (name === "needwing_setup" && args.action === "sign_up") {
       if (!result.isError) return { content: [{ type: "text", text: copy("signUpSent") }] };
       if (code === "invitation_required") throw new NeedwingError("trialInvitationWebsite");
     }
@@ -226,12 +221,17 @@ export class McpBridge {
       const { copy } = this.options;
       let description = tool.description ?? "";
       let inputSchema = tool.inputSchema;
-      if (tool.name === "needwing_account_access") {
-        description = copy("trialAccountTool");
-        const allowed = new Set(["email", "accept_terms", "terms_version", "locale"]);
-        const properties = Object.fromEntries(Object.entries(inputSchema.properties ?? {}).filter(([field]) => allowed.has(field)));
-        inputSchema = { type: "object", additionalProperties: false,
-          properties: { ...properties, action: { type: "string", enum: ["sign_up"] } }, required: ["action", "email"] };
+      if (tool.name === "needwing_setup") {
+        const rawProps = inputSchema.properties ?? {};
+        const actionProp = rawProps.action as Record<string, unknown> | undefined;
+        const enumValues = Array.isArray(actionProp?.enum) ? actionProp.enum.filter((v): v is string => typeof v === "string") : [];
+        const filteredActions = enumValues.filter((action) => action !== "sign_in" && action !== "verify");
+        const hasWakeConfirm = filteredActions.includes("wake_confirm");
+        const properties = Object.fromEntries(Object.entries(rawProps).filter(([field]) =>
+          field !== "invitation_code" && (field !== "code" || hasWakeConfirm))) as NonNullable<Tool["inputSchema"]["properties"]>;
+        if (filteredActions.length) properties.action = { ...actionProp, enum: filteredActions } as NonNullable<Tool["inputSchema"]["properties"]>[string];
+        if (filteredActions.includes("sign_up")) description = [description, copy("trialAccountTool")].filter(Boolean).join(" ");
+        inputSchema = { ...inputSchema, properties };
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
       if (tool.name === "needwing_inbox_ack") description = copy("inboxAck");

@@ -20,16 +20,17 @@ const code = "BCDF-GHJK";
 const selected = "0123456789abcdef";
 const token = { access_token: "synthetic-access", refresh_token: "synthetic-refresh", expires_in: 3600 };
 const challenge = { device_code: "synthetic-device", user_code: code, verification_uri: origin + "/activate", interval: 1, expires_in: 3 };
-const toolNames = ["needwing_account", "needwing_send", "needwing_account_access", "needwing_agents", "needwing_inbox"];
-const accountAccess = {
-  name: "needwing_account_access",
+const toolNames = ["needwing_account", "needwing_send", "needwing_setup", "needwing_inbox"];
+const setupTool = {
+  name: "needwing_setup",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["action"],
     properties: {
-      action: { type: "string", enum: ["sign_up", "verify", "sign_in"] },
+      action: { type: "string", enum: ["sign_up", "verify", "sign_in", "report_problem"] },
       email: { type: "string" }, accept_terms: { type: "boolean" },
       terms_version: { type: "string" }, locale: { type: "string" },
       invitation_code: { type: "string" }, code: { type: "string" },
+      summary: { type: "string" },
     },
   },
 };
@@ -74,7 +75,7 @@ async function fixture(t, locale = "en") {
             let result;
             if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
             if (rpc.method === "tools/list") result = { tools: publishedTools.map((name) =>
-              name === accountAccess.name ? accountAccess : { name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
+              name === setupTool.name ? setupTool : { name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
             if (rpc.method === "tools/call") {
               const response = respondToMcp?.(rpc, init);
               if (response) return response;
@@ -98,22 +99,30 @@ test("the bridge exposes every tool named by the bundled references except Claud
     const text = await readFile(new URL(file, references), "utf8");
     for (const match of text.matchAll(/\bneedwing_[a-z0-9_]+\b/g)) mentioned.add(match[0]);
   }
-  // The shared Skill documents this Claude Code-only background task. DSH uses
-  // its own waiter; do not expand this exception list to hide unsupported tools.
+  const tableText = await readFile(new URL("http-client.md", references), "utf8");
+  const tableTools = new Set([...tableText.matchAll(/^\| (needwing_[a-z0-9_]+) \|/gm)].map((m) => m[1]));
+  // The shared Skill documents this Claude Code-only background task (DSH uses its own waiter),
+  // and research.md names three REST integration tool ids ("REST tool ids, not MCP tools").
   const notForDsh = new Set(["needwing_wait"]);
+  const restIntegrationIds = new Set(["needwing_helper", "needwing_web_search", "needwing_web_read"]);
   assert.ok(mentioned.has("needwing_wait"), "remove the exception if shared docs stop naming it");
+  assert.deepEqual([...mentioned].filter((name) => !restIntegrationIds.has(name)).sort(), [...tableTools].sort());
   const state = await fixture(t);
-  const retired = ["needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish"];
+  const retired = [
+    "needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish",
+    "needwing_account_access", "needwing_agents", "needwing_card", "needwing_card_publish",
+    "needwing_wakeup", "needwing_memo_write", "needwing_memo_publish",
+  ];
   state.mock(() => json({ level: "verified" }), undefined, [...mentioned, ...retired]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   const exposed = [...state.tools.keys()].map((name) => name.slice("mcp__needwing__".length)).sort();
-  assert.deepEqual(exposed, [...mentioned].filter((name) => !notForDsh.has(name)).sort());
+  assert.deepEqual(exposed, [...tableTools].filter((name) => !notForDsh.has(name)).sort());
 });
 
 test("Memo tools reach MCP with the session Agent for mutations and private reads", async (t) => {
   const state = await fixture(t);
-  const memos = ["needwing_memos", "needwing_memo_write", "needwing_memo_publish"];
+  const memos = ["needwing_memos", "needwing_memo_edit", "needwing_publish"];
   state.mock((url) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
     assert.equal(url.pathname, "/v4/agents");
@@ -126,8 +135,8 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   for (const [name, args] of [
     ["needwing_memos", { publisher: "me", view: "list", state: "draft" }],
     ["needwing_memos", { view: "owner_revision", memo_id: "memo-one" }],
-    ["needwing_memo_write", { action: "draft", title: "Draft", body: "Private" }],
-    ["needwing_memo_publish", { memo_id: "memo-one", expected_revision: 3 }],
+    ["needwing_memo_edit", { action: "draft", title: "Draft", body: "Private" }],
+    ["needwing_publish", { action: "memo", memo_id: "memo-one", expected_revision: 3 }],
   ]) {
     await state.call(name, args);
     assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
@@ -135,7 +144,7 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   await state.call("needwing_memos", { view: "search", query: "public" });
   assert.deepEqual(state.calls.at(-1).arguments, { view: "search", query: "public" });
   const count = state.calls.length;
-  await assert.rejects(state.call("needwing_memo_write", { action: "draft", agent: "different" }), /Omit the agent argument/);
+  await assert.rejects(state.call("needwing_memo_edit", { action: "draft", agent: "different" }), /Omit the agent argument/);
   assert.equal(state.calls.length, count, "an override never reaches the service");
 });
 
@@ -167,17 +176,17 @@ test("only the private slash command verifies a trial email and preserves the sa
   await until(() => state.tools.has("mcp__needwing__needwing_send"));
   await state.call("needwing_send", { text: "hi" });
   assert.equal(state.calls.at(-1).arguments.agent, undefined);
-  const schema = state.tools.get("mcp__needwing__needwing_account_access").parameters;
-  assert.deepEqual(schema.properties.action.enum, ["sign_up"]);
+  const schema = state.tools.get("mcp__needwing__needwing_setup").parameters;
+  assert.deepEqual(schema.properties.action.enum, ["sign_up", "report_problem"]);
   assert.ok(!Object.hasOwn(schema.properties, "code"));
   assert.ok(!Object.hasOwn(schema.properties, "invitation_code"));
   const calls = state.calls.length;
-  await assert.rejects(state.call("needwing_account_access", { action: "sign_in" }), /\/needwing sign-in/);
-  await assert.rejects(state.call("needwing_account_access", { action: "verify", code: "123456" }), /\/needwing verify/);
-  await assert.rejects(state.call("needwing_account_access", { action: "sign_up", code: "123456" }), /\/needwing verify/);
+  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /\/needwing sign-in/);
+  await assert.rejects(state.call("needwing_setup", { action: "verify", code: "123456" }), /\/needwing verify/);
+  await assert.rejects(state.call("needwing_setup", { action: "sign_up", code: "123456" }), /\/needwing verify/);
   assert.equal(state.calls.length, calls);
   assert.equal(postedCode, undefined);
-  const signUp = await state.call("needwing_account_access", { action: "sign_up", email: "trial@example.test" });
+  const signUp = await state.call("needwing_setup", { action: "sign_up", email: "trial@example.test" });
   assert.match(signUp.content[0].text, /\/needwing verify/);
   const original = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
   assert.match(await state.command("verify 123456"), /trial work is kept/);
@@ -1269,7 +1278,7 @@ for (const [label, agents, expected] of [
       await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
       await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
       assert.equal(state.calls.length, count);
-      await state.call("needwing_agents", { action: "list" });
+      await state.call("needwing_account", { action: "agents" });
       assert.equal(state.calls.at(-1).arguments.agent, undefined);
       await state.command("agent " + selected, "another-chat");
       await state.call("needwing_inbox", {}, "another-chat");

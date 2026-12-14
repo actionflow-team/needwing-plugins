@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Offline snapshot for this release, not a live compatibility check. Update it
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
-RELEASE = "2.12.0"
-MIN_CLIENT = "2.11.0"
+RELEASE = "2.13.0"
+SKILL_VERSION = "2.14.0"
+MIN_CLIENT = "2.13.0"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
 MANIFESTS = (
@@ -60,7 +61,7 @@ class TestReleaseMetadata(unittest.TestCase):
         for path in (f"{SKILL}/plugin-bundle.json", "gemini-extension/plugin-bundle.json",
                      "dsh/skill/plugin-bundle.json"):
             with self.subTest(bundle=path):
-                self.assertEqual(read_json(path), {"plugin": RELEASE, "skill": RELEASE})
+                self.assertEqual(read_json(path), {"plugin": RELEASE, "skill": SKILL_VERSION})
         claude = read_json(".claude-plugin/marketplace.json")
         codex = read_json(".agents/plugins/marketplace.json")
         self.assertEqual(claude["name"], codex["name"])
@@ -73,13 +74,13 @@ class TestReleaseMetadata(unittest.TestCase):
             with self.subTest(manifest=path):
                 server = read_json(path)["mcpServers"]["needwing"]
                 self.assertEqual(server[headers]["Needwing-Client"],
-                                 f"plugin/{RELEASE}; skill={RELEASE}")
+                                 f"plugin/{RELEASE}; skill={SKILL_VERSION}")
 
     def test_gemini_references_use_the_shipped_skill_version(self):
         guide = (ROOT / "gemini-extension/GEMINI.md").read_text(encoding="utf-8")
         versions = re.findall(r"https://needwing.ai/api/connect/skill/(\d+\.\d+\.\d+)/", guide)
         self.assertTrue(versions)
-        self.assertEqual(set(versions), {RELEASE})
+        self.assertEqual(set(versions), {SKILL_VERSION})
 
     def test_dsh_package_and_lockfile_versions_match(self):
         package = read_json("dsh/package.json")
@@ -106,7 +107,7 @@ class TestReleaseMetadata(unittest.TestCase):
                 digest.update(content)
                 digest.update(b"\0")
         self.assertEqual(read_json("dsh/skill/pin.json"), {
-            "source": SKILL, "plugin": RELEASE, "skill": RELEASE,
+            "source": SKILL, "plugin": RELEASE, "skill": SKILL_VERSION,
             "sha256": digest.hexdigest(), "files": files,
         })
 
