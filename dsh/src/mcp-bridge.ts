@@ -371,7 +371,9 @@ function cutBeforeLink(text: string, max: number): string {
   for (const match of text.matchAll(LINK)) {
     const start = match.index ?? 0;
     if (start >= max) break;
-    if (start + match[0].length > max) return text.slice(0, start).trimEnd();
+    // The sentence punctuation after a link is not part of it, so a cut there removes only that.
+    const end = start + match[0].length - (LINK_END.exec(match[0])?.[2]?.length ?? 0);
+    if (end > max) return text.slice(0, start).trimEnd();
   }
   return text.slice(0, max).trimEnd();
 }

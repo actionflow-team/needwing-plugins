@@ -1562,7 +1562,7 @@ test("appendAccountCheck adds no link off the connected origin, in the message o
 test("sameOriginText keeps the connected origin's links exactly as written and removes every other link", () => {
   const home = "https://needwing.ai";
   const own = `${home}/check`;
-  // [given, expected, connected origin when it is not `home`]
+  // [given, expected, connected origin when it is not `home`, length limit when it is not 600]
   const cases = [
     // Kept exactly as written: the sentence's full stop is not part of the link, and Markdown keeps its brackets.
     [`Visit ${home}.`, `Visit ${home}.`],
@@ -1582,9 +1582,12 @@ test("sameOriginText keeps the connected origin's links exactly as written and r
     ["Read https://evil.example/x.", "Read ."],
     [`Keep ${home}/a?b=c#d, drop https://evil.example/x and www.evil.example too.`, `Keep ${home}/a?b=c#d, drop and too.`],
     [` https://evil.example/first ${home}/help\u0007last `, `${home}/help last`],
+    // A link that ends at the limit is kept and only its full stop is cut; one character over, the link is left out.
+    [`Go ${own}.`, `Go ${own}`, home, `Go ${own}`.length],
+    [`Go ${own}.`, "Go", home, `Go ${own}`.length - 1],
   ];
-  for (const [given, expected, connected = home] of cases) {
-    assert.equal(sameOriginText(given, connected, 600), expected, given);
+  for (const [given, expected, connected = home, max = 600] of cases) {
+    assert.equal(sameOriginText(given, connected, max), expected, given);
   }
   // The cut to `max` never falls inside a kept link: the link is left out whole.
   assert.equal(sameOriginText(`Go ${own}`, home, `Go ${own}`.length), `Go ${own}`);
