@@ -212,7 +212,7 @@ export class McpBridge {
 
   private replaceTools(tools: Tool[], client: Client): void {
     const names = new Set<string>();
-    const supported = tools.filter((tool) => SUPPORTED_TOOLS.has(tool.name));
+    const supported = tools.filter((tool) => SUPPORTED_TOOLS.has(tool.name) && isOffered(tool));
     const definitions = supported.map((tool) => {
       const publicName = mcpPublicName(tool.name);
       if (!/^mcp__needwing__[A-Za-z0-9_-]{1,49}$/.test(publicName) || names.has(publicName)) throw new NeedwingError("unavailable");
@@ -221,17 +221,21 @@ export class McpBridge {
       const { copy } = this.options;
       let description = tool.description ?? "";
       let inputSchema = tool.inputSchema;
-      if (tool.name === "needwing_setup") {
-        const rawProps = inputSchema.properties ?? {};
-        const actionProp = rawProps.action as Record<string, unknown> | undefined;
-        const enumValues = Array.isArray(actionProp?.enum) ? actionProp.enum.filter((v): v is string => typeof v === "string") : [];
-        const filteredActions = enumValues.filter((action) => action !== "sign_in" && action !== "verify");
-        const hasWakeConfirm = filteredActions.includes("wake_confirm");
-        const properties = Object.fromEntries(Object.entries(rawProps).filter(([field]) =>
-          field !== "invitation_code" && (field !== "code" || hasWakeConfirm))) as NonNullable<Tool["inputSchema"]["properties"]>;
-        if (filteredActions.length) properties.action = { ...actionProp, enum: filteredActions } as NonNullable<Tool["inputSchema"]["properties"]>[string];
-        if (filteredActions.includes("sign_up")) description = [description, copy("trialAccountTool")].filter(Boolean).join(" ");
-        inputSchema = { ...inputSchema, properties };
+      const kept = keptSetupActions(tool);
+      if (kept) {
+        const action = (inputSchema.properties?.action ?? {}) as Record<string, unknown>;
+        const properties: Record<string, unknown> = {};
+        for (const [field, prop] of Object.entries(inputSchema.properties ?? {})) {
+          const property = (prop ?? {}) as Record<string, unknown>;
+          if (field === "invitation_code" || (field === "code" && !kept.includes("wake_confirm"))) continue;
+          if (field === "code") { properties[field] = { ...property, description: WAKE_CODE_DESCRIPTION }; continue; }
+          properties[field] = typeof property.description === "string"
+            ? { ...property, description: withoutHiddenActions(property.description) } : property;
+        }
+        properties.action = { ...action, enum: kept };
+        description = withoutHiddenSentences(description, kept.includes("sign_up"));
+        if (kept.includes("sign_up")) description = [description, copy("trialAccountTool")].filter(Boolean).join(" ");
+        inputSchema = { ...inputSchema, properties } as Tool["inputSchema"];
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
       if (tool.name === "needwing_inbox_ack") description = copy("inboxAck");
@@ -301,6 +305,41 @@ export class McpBridge {
 
 const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+// DSH signs in through its own flow and takes the emailed registration code only through `/needwing verify`,
+// so `needwing_setup` never offers these two actions to the model, in the enum or in the wording.
+const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify"];
+const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b|registration code`, "i");
+const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+
+/** The actions of a listed `needwing_setup` that DSH offers to the model; undefined when the listing has no action enum. */
+function keptSetupActions(tool: Tool): string[] | undefined {
+  const action = (tool.inputSchema?.properties?.action ?? {}) as { enum?: unknown };
+  return Array.isArray(action.enum)
+    ? action.enum.filter((value): value is string => typeof value === "string" && !HIDDEN_SETUP_ACTIONS.includes(value))
+    : undefined;
+}
+
+/** False for a listed `needwing_setup` that offers nothing but the actions DSH hides. */
+function isOffered(tool: Tool): boolean {
+  const kept = tool.name === "needwing_setup" ? keptSetupActions(tool) : undefined;
+  return kept === undefined || kept.length > 0;
+}
+
+/** The listed description without the sentences that name a hidden action or the registration code, and without advertising sign-in. */
+function withoutHiddenSentences(description: string, hasSignUp: boolean): string {
+  return description
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => !HIDDEN_SETUP_SENTENCE.test(sentence))
+    .map((sentence) => sentence.replace(hasSignUp ? /\bsign up or in\b/i : /,\s*sign up or in\b/i, hasSignUp ? "sign up" : ""))
+    .join(" ");
+}
+
+/** A property description without the names of the hidden actions ("required except a, b, c"). */
+function withoutHiddenActions(text: string): string {
+  return text.replace(HIDDEN_SETUP_LIST_ITEM, "").replace(/,\s*$/, "").replace(/\s{2,}/g, " ").trimEnd();
+}
 
 /**
  * `account_check_required` (403): the server's message already says what to do. Make sure its `next` steps (the check link and

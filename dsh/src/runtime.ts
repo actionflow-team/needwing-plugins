@@ -1389,11 +1389,13 @@ export class NeedwingRuntime {
       purpose: "service",
       conversation: { max_concurrent: 5, accepts_proposals: false },
     }, session, signal);
+    if (called.isError) throw toolError(called);
     let revision = object(called.structuredContent).revision;
     if (typeof revision !== "number") {
       const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
+      if (listed.isError) throw toolError(listed);
       const { providers } = object(listed.structuredContent);
-      if (listed.isError || !Array.isArray(providers)) throw new NeedwingError("unavailable");
+      if (!Array.isArray(providers)) throw new NeedwingError("unavailable");
       revision = object(providers.find((item) => object(item).provider_external_id === externalId
         && object(item).capability_external_id === capabilityId)).latest_revision;
     }
@@ -1403,9 +1405,16 @@ export class NeedwingRuntime {
       provider_external_id: externalId, capability_external_id: capabilityId, revision,
       publish_key: `desktop-${agent}-r${revision}`,
     }, session, signal);
-    if (result.isError) throw new NeedwingError("unavailable");
+    if (result.isError) throw toolError(result);
     return this.copy("cardPublished");
   }
+}
+
+function toolError(result: CallToolResult): NeedwingError {
+  const text = result.content
+    .flatMap((block) => block.type === "text" && block.text.trim() ? [block.text.trim()] : [])
+    .join("\n");
+  return new NeedwingError("unavailable", undefined, text || undefined);
 }
 
 

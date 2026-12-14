@@ -37,6 +37,7 @@ dsh plugin --profile web add @needwing/dsh
 ## 0.2.10 的变化
 
 - 同步 Phase 1 工具名称（SUPPORTED_TOOLS、Agent 参数映射、`needwing_setup` 试用注册限制，以及通过 `service_edit` `save` → `account` `service` → `publish` `service` 执行 `publish-mailbox`），内置 Skill 2.14.0 与 Python 客户端 2.13.0。
+- 加固 `publish-mailbox`（保存失败立即中止，保留 `account_check_required` 验证指引），清理缩窄后 `needwing_setup` 说明与参数中的 `sign_in`/`verify`/注册码文案，并移除已下线的 `export` 视图 Agent 注入。
 
 ## 0.2.9 的变化
 

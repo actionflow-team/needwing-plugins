@@ -33,7 +33,7 @@ const setupAgentActions = new Set([
   "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch",
   "personal_skill_update",
 ]);
-const memoOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "export", "publishing", "notices"]);
+const memoOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "publishing", "notices"]);
 
 export function takesAgent(name: string, args: Record<string, unknown>): boolean {
   switch (name) {

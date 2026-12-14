@@ -13,6 +13,7 @@ import { serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
 import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
+import { accountSetup, trialSetup } from "./support/setup-listings.mjs";
 
 const origin = "https://127.0.0.1:4567";
 const session = "session-tests";
@@ -74,8 +75,9 @@ async function fixture(t, locale = "en") {
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
             if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
-            if (rpc.method === "tools/list") result = { tools: publishedTools.map((name) =>
-              name === setupTool.name ? setupTool : { name, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
+            // An entry is a tool name or the listed tool object itself.
+            if (rpc.method === "tools/list") result = { tools: publishedTools.map((entry) => typeof entry !== "string" ? entry
+              : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
             if (rpc.method === "tools/call") {
               const response = respondToMcp?.(rpc, init);
               if (response) return response;
@@ -134,15 +136,15 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   for (const name of memos) assert.ok(state.tools.has("mcp__needwing__" + name), `${name} is exposed`);
   for (const [name, args] of [
     ["needwing_memos", { publisher: "me", view: "list", state: "draft" }],
-    ["needwing_memos", { view: "owner_revision", memo_id: "memo-one" }],
+    ["needwing_memos", { view: "owner_revision", memo_id: "memo-one", revision: 1 }],
     ["needwing_memo_edit", { action: "draft", title: "Draft", body: "Private" }],
     ["needwing_publish", { action: "memo", memo_id: "memo-one", expected_revision: 3 }],
   ]) {
     await state.call(name, args);
     assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
   }
-  await state.call("needwing_memos", { view: "search", query: "public" });
-  assert.deepEqual(state.calls.at(-1).arguments, { view: "search", query: "public" });
+  await state.call("needwing_memos", { view: "search", q: "public" });
+  assert.deepEqual(state.calls.at(-1).arguments, { view: "search", q: "public" });
   const count = state.calls.length;
   await assert.rejects(state.call("needwing_memo_edit", { action: "draft", agent: "different" }), /Omit the agent argument/);
   assert.equal(state.calls.length, count, "an override never reaches the service");
@@ -1594,4 +1596,161 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
   assert.equal(watches, calls);
   assert.equal(asWatchKey(await state.credentials.readRecord(WATCH_KEY), origin), undefined);
   assert.ok(state.logs.some((line) => /watch key was removed/.test(line)));
+});
+
+test("publish-mailbox stops on a failed save and never publishes an older draft", async (t) => {
+  const state = await fixture(t);
+  const rpcCalls = [];
+  let saveResult = {
+    isError: true,
+    content: [{ type: "text", text: "provider_fields_differ: existing service has different settings." }],
+    structuredContent: { error: { code: "provider_fields_differ", message: "existing service has different settings." } },
+  };
+  state.mock((url) => {
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
+    assert.equal(url.pathname, "/v4/agents");
+    return json({ agents: [{ id: selected, name: "Chosen" }] });
+  }, (rpc) => {
+    rpcCalls.push(rpc.params);
+    if (rpc.params.name === "needwing_service_edit") {
+      return json({ jsonrpc: "2.0", id: rpc.id, result: saveResult });
+    }
+    if (rpc.params.name === "needwing_account" && rpc.params.arguments?.action === "service") {
+      return json({ jsonrpc: "2.0", id: rpc.id, result: {
+        content: [{ type: "text", text: "status" }],
+        structuredContent: { providers: [{ provider_external_id: `desktop-${selected}`, capability_external_id: "desktop-reply", latest_revision: 4 }] },
+      } });
+    }
+    if (rpc.params.name === "needwing_publish") {
+      return json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "published" }], structuredContent: { published: true } } });
+    }
+    return undefined;
+  }, [...toolNames, "needwing_service_edit", "needwing_publish"]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_publish"));
+
+  await assert.rejects(state.command("publish-mailbox"), /provider_fields_differ/);
+  assert.deepEqual(rpcCalls.map(({ name }) => name), ["needwing_service_edit"]);
+  assert.equal(rpcCalls.filter(({ name }) => name === "needwing_publish").length, 0);
+
+  // A successful save with no numeric revision still looks up the latest revision and publishes it.
+  rpcCalls.length = 0;
+  saveResult = { content: [{ type: "text", text: "saved" }], structuredContent: {} };
+  assert.match(await state.command("publish-mailbox"), /published/);
+  assert.deepEqual(rpcCalls.map(({ name, arguments: args }) => [name, args.action]), [
+    ["needwing_service_edit", "save"],
+    ["needwing_account", "service"],
+    ["needwing_publish", "service"],
+  ]);
+  assert.equal(rpcCalls.at(-1).arguments.revision, 4);
+});
+
+test("publish-mailbox surfaces account_check_required and its human-check link through the slash command", async (t) => {
+  const state = await fixture(t);
+  await state.runtime.stop();
+  const commands = new Map();
+  let cleanup;
+  const ctx = {
+    ...state.ctx,
+    effect(callback) { cleanup = callback(); },
+    commands: { register(command) { commands.set(command.name, command); return () => commands.delete(command.name); } },
+    skills: { registerProvider: () => () => {} },
+  };
+  const checkLink = `${origin}/check#h=opaque-check-token&p=service`;
+  state.mock((url) => {
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
+    assert.equal(url.pathname, "/v4/agents");
+    return json({ agents: [{ id: selected, name: "Chosen" }] });
+  }, (rpc) => {
+    if (rpc.params.name === "needwing_service_edit") {
+      return json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "saved" }], structuredContent: { revision: 2 } } });
+    }
+    if (rpc.params.name === "needwing_publish") {
+      const error = {
+        code: "account_check_required",
+        message: "Before this goes public, the person completes one quick human check on the Needwing website. Then retry.",
+        next: [
+          { action: "human_check", url: checkLink, hint: "Open this link once." },
+          { action: "sign_in", url: `${origin}/login`, hint: "Or sign in once on the website with the same email." },
+          { action: "other", url: "https://evil.example/phish", hint: "ignored" },
+        ],
+      };
+      return json({ jsonrpc: "2.0", id: rpc.id, result: {
+        isError: true, content: [{ type: "text", text: error.message }], structuredContent: { error },
+      } });
+    }
+    return undefined;
+  }, [...toolNames, "needwing_service_edit", "needwing_publish"]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  apply(ctx, { origin, locale: "en" });
+  t.after(() => cleanup?.());
+  await until(() => state.tools.has("mcp__needwing__needwing_publish"));
+  const runSlash = (rawInput) => commands.get("needwing").handler({
+    agent: { session: { id: session, header: { cwd: state.work } } },
+    rawInput,
+    signal: new AbortController().signal,
+  });
+  assert.equal((await runSlash("agent " + selected)).kind, "success");
+  const refused = await runSlash("publish-mailbox");
+  assert.equal(refused.kind, "error");
+  assert.ok(refused.text.includes("one quick human check on the Needwing website"), refused.text);
+  assert.ok(refused.text.includes(checkLink), refused.text);
+  assert.ok(refused.text.includes(`${origin}/login`), refused.text);
+  assert.ok(!refused.text.includes("evil.example"), refused.text);
+  assert.match(refused.text, /say "done"/);
+});
+
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+const hiddenWording = /\bsign_in\b|\bverify\b|registration code/i;
+
+for (const [listing, listed, level, kept] of [
+  ["trial", trialSetup, "trial", ["sign_up", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
+  ["account", accountSetup, "verified",
+    ["agent_create", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "personal_skill_update"]],
+]) {
+  test(`narrowed needwing_setup strips sign_in, verify and registration-code wording from the ${listing} listing`, async (t) => {
+    const state = await fixture(t);
+    state.mock((url) => {
+      if (url.pathname === "/v4/account") return json({ level, account_id: "person-one" });
+      assert.equal(url.pathname, "/v4/agents");
+      return json({ agents: [{ id: selected, name: "Chosen" }] });
+    }, undefined, [listed]);
+    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, level, token)));
+    await until(() => state.tools.has("mcp__needwing__needwing_setup"));
+
+    const registered = state.tools.get("mcp__needwing__needwing_setup");
+    const { properties } = registered.parameters;
+    assert.deepEqual(properties.action.enum, kept);
+    assert.equal(properties.code.description, WAKE_CODE_DESCRIPTION);
+    assert.doesNotMatch(JSON.stringify(properties), hiddenWording);
+    // The plugin's own sign-up note names `/needwing verify <code>` on purpose; nothing else may.
+    assert.doesNotMatch(registered.description.replaceAll("/needwing verify <code>", ""), hiddenWording);
+    assert.doesNotMatch(registered.description, /sign up or in/i);
+    if (level === "trial") {
+      assert.ok(!Object.hasOwn(properties, "invitation_code"));
+      assert.equal(properties.agent.description, "Acting Agent id or name; required except sign_up, report_problem");
+      assert.ok(registered.description.startsWith("Use this to create an Agent, sign up, set up wake routes or report a problem. sign_up: trial connection only;"), registered.description);
+      assert.match(registered.description, /a code is emailed\. report_problem:/);
+      assert.match(registered.description, /wake_confirm: email code\. wake_pause:/);
+      assert.match(registered.description, /\/needwing verify <code>/);
+    } else {
+      // An account listing changes in two places only: the registration code leaves `code`, and sign-in is no longer advertised.
+      assert.deepEqual(properties, {
+        ...listed.inputSchema.properties,
+        code: { ...listed.inputSchema.properties.code, description: WAKE_CODE_DESCRIPTION },
+      });
+      assert.equal(registered.description, listed.description.replace(", sign up or in", ""));
+    }
+  });
+}
+
+test("needwing_setup is not registered when a listing offers only the actions DSH hides", async (t) => {
+  const state = await fixture(t);
+  const account = { name: "needwing_account", inputSchema: { type: "object", properties: {} } };
+  const hidden = { ...trialSetup, inputSchema: { type: "object", properties: { action: { type: "string", enum: ["sign_in", "verify"] } } } };
+  state.mock(() => json({ level: "trial" }), undefined, [account, hidden]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "trial", token)));
+  await until(() => state.tools.has("mcp__needwing__needwing_account"));
+  assert.ok(!state.tools.has("mcp__needwing__needwing_setup"));
 });

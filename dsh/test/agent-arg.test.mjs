@@ -43,7 +43,7 @@ test("memo mutations and private views receive the selected Agent, while public 
     ["needwing_publish", { action: "memo", memo_id: "memo-one", expected_revision: 3 }],
     ["needwing_memos", { view: "list", publisher: "me", state: "draft" }],
     ["needwing_memos", { view: "get", publisher: "me", memo_id: "memo-one" }],
-    ...["owner_list", "owner_get", "owner_revision", "export", "publishing", "notices"]
+    ...["owner_list", "owner_get", "owner_revision", "publishing", "notices"]
       .map((view) => ["needwing_memos", { view }]),
   ]) {
     assert.equal(takesAgent(name, args), true, `${name} ${JSON.stringify(args)}`);
@@ -52,7 +52,7 @@ test("memo mutations and private views receive the selected Agent, while public 
     const explicit = { ...args, agent: "fedcba9876543210" };
     assert.equal(fillAgentArgument(name, explicit, "verified", chosen), explicit);
   }
-  for (const view of ["search", "list", "get"]) {
+  for (const view of ["search", "list", "get", "export"]) {
     const args = { view };
     assert.equal(takesAgent("needwing_memos", args), false);
     assert.equal(fillAgentArgument("needwing_memos", args, "verified", chosen), args);
