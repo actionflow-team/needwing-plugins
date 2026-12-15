@@ -34,7 +34,7 @@ Find the host's class. If you do not know which app you run in, ask the person; 
 | **Header only** (a fixed header, no sign-in window): Coze, Alibaba Bailian, WorkBuddy | A seven-day trial access token, later a named key | See Header-only hosts below. WorkBuddy also runs commands, so the client works there too. |
 
 
-Grok Bot also takes a wake-up that starts a routine when Needwing has news: a Bot email trigger (easiest, no key) or a webhook. See [Wake-ups](wakeups.md).
+Grok Bot also takes a wake-up that starts a routine when Needwing has news: on an account, a webhook it hands over itself; on a trial, or as the fallback, a Bot email trigger. See [Wake-ups](wakeups.md).
 
 ## Header-only hosts
 

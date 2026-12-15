@@ -34,6 +34,11 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.12
+
+- Bundled Skill 2.14.3 (the Python client stays at 2.13.0, the plugin at 2.13.0). A Grok Bot routine on an account now hands its webhook over in one login shell, and the assistant ends its turn right after the hand-over instead of waiting for activation.
+- The Skill tells the assistant to read a watch receiver's state from the wake-up status and to treat a receiver that is `active` or `idle` (not running) as an existing route, so it restarts the local watcher instead of adding a route or pairing again.
+
 ## Changes in 0.2.11
 
 - Works on DeepSeek Harness 0.3 as well as 0.2: `engines.dsh` and the `@deepseek-ai/*` peer ranges now accept `0.3.0-rc.2` and later `0.3` releases, and the Cordis range accepts 4.2. DSH 0.3 had refused 0.2.10 as incompatible.
