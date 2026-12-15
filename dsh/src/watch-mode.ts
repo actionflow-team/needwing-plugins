@@ -64,9 +64,12 @@ export class WatchController {
   private fenced?: string;
   private readonly sent = new Map<string, number[]>();
   private readonly cursorPath: string;
+  private readonly sentPath: string;
+  private sentScope?: string;
 
   constructor(private readonly host: WatchHost) {
     this.cursorPath = join(host.dir, "watch-cursors.json");
+    this.sentPath = join(host.dir, "watch-sent.json");
   }
 
   /** True when the watch is in charge, so the caller keeps the long-poll waiters off. */
@@ -81,6 +84,7 @@ export class WatchController {
     if (this.fenced === key.deviceId) { await this.stop(); return true; }
     if (this.running?.deviceId === key.deviceId && !this.running.abort.signal.aborted) return true;
     await this.stop();
+    await this.loadSent(key);
     this.start(key);
     return true;
   }
@@ -94,6 +98,14 @@ export class WatchController {
 
   /** Sign-out or account switch: the key, its cursors and any open pairing go with the connection. */
   async forget(): Promise<void> {
+    await this.removePairing();
+    this.sent.clear();
+    this.sentScope = undefined;
+    await writeJson(this.sentPath, {}, true);
+  }
+
+  /** Unpairing on the same connection keeps the current hourly delivery counts. */
+  private async removePairing(): Promise<void> {
     await this.cancelPairing();
     await this.stop();
     await this.host.ctx.credentials.deleteRecord(WATCH_KEY);
@@ -111,7 +123,7 @@ export class WatchController {
     if (!watchEnabled()) return copy("watchNotEnabled");
     if (!grant || grant.state !== "signed-in" || !isAgentAccount(grant.accountLevel)) return copy("watchNeedsAccount");
     if (args === "off" || args === "remove") {
-      await this.forget();
+      await this.removePairing();
       this.host.tick();
       return copy("watchRemoved");
     }
@@ -145,10 +157,14 @@ export class WatchController {
     const abort = new AbortController();
     const signal = AbortSignal.any([this.host.signal, abort.signal]);
     this.agentCount = key.agents.length;
+    const progress = this.loadProgress(key);
     const promise = runWatch({
       key, signal,
-      loadCursors: () => this.loadCursors(key.deviceId),
-      saveCursors: (cursors) => writeJson(this.cursorPath, { deviceId: key.deviceId, cursors }),
+      loadCursors: async () => (await progress).cursors,
+      loadPending: async () => (await progress).pending,
+      saveCursors: (cursors, pending) => writeJson(this.cursorPath, {
+        deviceId: key.deviceId, generation: key.generation, connection: key.connection, accountId: key.accountId, cursors, pending,
+      }),
       canWake: (agent) => this.canWake(agent),
       wake: (agent, wakeId, wakeSignal) => this.deliver(key, agent, wakeId, wakeSignal),
       onStopped: (reason) => this.stopped(key, reason),
@@ -158,10 +174,13 @@ export class WatchController {
     this.running = { deviceId: key.deviceId, abort, promise };
   }
 
-  private async loadCursors(deviceId: string): Promise<Record<string, string>> {
+  private async loadProgress(key: WatchKey): Promise<{ cursors: Record<string, string>; pending: Record<string, string> }> {
     const saved = object(await readJson<unknown>(this.cursorPath).catch(() => undefined));
-    if (saved.deviceId !== deviceId) return {};
-    return Object.fromEntries(Object.entries(object(saved.cursors)).filter(([, value]) => typeof value === "string")) as Record<string, string>;
+    if (saved.deviceId !== key.deviceId) return { cursors: {}, pending: {} };
+    const positions = (value: unknown) => Object.fromEntries(Object.entries(object(value))
+      .filter(([agent, cursor]) => key.agents.includes(agent) && typeof cursor === "string" && /^[0-9]{1,18}\.[0-9]{1,18}$/.test(cursor))) as Record<string, string>;
+    const samePairing = saved.generation === key.generation && saved.connection === key.connection && saved.accountId === key.accountId;
+    return { cursors: positions(saved.cursors), pending: samePairing ? positions(saved.pending) : {} };
   }
 
   private stopped(key: WatchKey, reason: WatchStop): void {
@@ -194,9 +213,36 @@ export class WatchController {
   private canWake(agent: string): boolean {
     const session = this.sessionFor(agent);
     if (!session) return false;
-    const recent = (this.sent.get(session) ?? []).filter((at) => at > Date.now() - HOUR);
-    this.sent.set(session, recent);
-    return recent.length < CAP;
+    for (const [chat, times] of this.sent) {
+      const recent = times.filter((at) => at > Date.now() - HOUR).slice(-CAP);
+      if (recent.length) this.sent.set(chat, recent);
+      else this.sent.delete(chat);
+    }
+    return (this.sent.get(session)?.length ?? 0) < CAP;
+  }
+
+  private async loadSent(key: WatchKey): Promise<void> {
+    const scope = JSON.stringify([key.connection, key.accountId ?? null]);
+    if (this.sentScope === scope) return;
+    const saved = object(await readJson<unknown>(this.sentPath));
+    this.sent.clear();
+    if (saved.connection === key.connection && saved.accountId === key.accountId) {
+      const sessions = Object.entries(object(saved.sent));
+      for (const [session, times] of sessions) {
+        if (!Array.isArray(times) || times.length > CAP || times.some((at) => typeof at !== "number" || !Number.isFinite(at))) {
+          throw new Error("Invalid Needwing wake quota entry");
+        }
+        const recent = (times as number[]).filter((at) => at > Date.now() - HOUR);
+        if (recent.length) this.sent.set(session, recent);
+      }
+    }
+    await this.saveSent(key);
+    this.sentScope = scope;
+  }
+
+  private saveSent(key: WatchKey): Promise<void> {
+    // Delivery quota mutations and writes share the credential lock, so different Agents cannot overwrite each other.
+    return writeJson(this.sentPath, { connection: key.connection, accountId: key.accountId, sent: Object.fromEntries(this.sent) }, true);
   }
 
   private async valid(key: WatchKey, session: string, agent: string, signal: AbortSignal): Promise<boolean> {
@@ -205,7 +251,7 @@ export class WatchController {
     const settings = this.host.settings();
     return grant?.state === "signed-in" && connectionId(grant) === key.connection && !grant.accountPending && !grant.movePendingUntil
       && settings?.connection === key.connection && settings.bell === "on" && this.sessionFor(agent) === session
-      && await this.host.ownsLease(key.connection) && !signal.aborted;
+      && this.canWake(agent) && await this.host.ownsLease(key.connection) && !signal.aborted;
   }
 
   /** Start one turn in the Agent's chat with the fixed prompt that carries only the wake id. */
@@ -230,12 +276,13 @@ export class WatchController {
           messageId = id;
           return this.valid(key, session, agent, signal);
         });
+        if (queued) {
+          this.sent.set(session, [...(this.sent.get(session) ?? []), Date.now()].slice(-CAP));
+          await this.saveSent(key);
+        }
         return undefined;
       });
-      if (queued) {
-        this.sent.set(session, [...(this.sent.get(session) ?? []), Date.now()]);
-        return true;
-      }
+      if (queued) return true;
       if (!messageId && !await this.valid(key, session, agent, signal)) return false;
       await pause(1_000, signal);
     }
@@ -251,6 +298,9 @@ export class WatchController {
         const step = await pollWatchPairing(this.host.origin, challenge, signal).catch(() => ({ kind: "pending", intervalSeconds: interval }) as const);
         if (step.kind === "pending" || step.kind === "slow-down") { interval = step.intervalSeconds; continue; }
         if (step.kind === "paired") {
+          // Finish all old cursor writes and deliveries before replacing this pairing.
+          await this.stop();
+          if (signal.aborted) return;
           // Store the key first: the service shows it only once.
           const key: WatchKey = {
             secret: step.secret, deviceId: step.deviceId, connection, origin: this.host.origin, receiver: challenge.receiver,

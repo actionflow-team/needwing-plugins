@@ -44,9 +44,12 @@ export type ReserveOutcome =
 interface Options {
   key: WatchKey;
   signal: AbortSignal;
-  /** Cursors of the last answers, so a restart never wakes twice for what it already saw. */
+  /** Last observed arrival positions, independently of whether a wake was deferred. */
   loadCursors(): Promise<Record<string, string>>;
-  saveCursors(cursors: Record<string, string>): Promise<void>;
+  /** Only locally deferred wakes, scoped to this pairing by the host. */
+  loadPending?(): Promise<Record<string, string>>;
+  /** Save both records atomically; advancing a cursor does not mean a wake was delivered. */
+  saveCursors(cursors: Record<string, string>, pending: Record<string, string>): Promise<void>;
   /** Whether a wake for this Agent can land at all (a bound chat, replies on, under the hourly cap). */
   canWake(agent: string): boolean;
   /** Deliver the content-free prompt. Resolves once it is queued, or false if it could not be before the ring ran out. */
@@ -63,6 +66,17 @@ interface Options {
 export async function runWatch(options: Options): Promise<void> {
   const { key, signal } = options;
   const cursors = { ...await options.loadCursors() };
+  const pending = { ...await options.loadPending?.() };
+  for (const agent of Object.keys(pending)) {
+    if (!key.agents.includes(agent) || pending[agent] !== cursors[agent]) delete pending[agent];
+  }
+  // Reserve tasks and watch answers may both write. Preserve their order, including at shutdown.
+  let saved = Promise.resolve();
+  const save = () => {
+    const snapshot = [{ ...cursors }, { ...pending }] as const;
+    saved = saved.then(() => options.saveCursors(...snapshot));
+    return saved;
+  };
   const tasks = new Map<string, { abort: AbortController; promise: Promise<void> }>();
   const stop = (reason: WatchStop) => {
     if (signal.aborted) return;
@@ -87,14 +101,27 @@ export async function runWatch(options: Options): Promise<void> {
           if (live.aborted) break;
           if (answer) {
             let moved = false;
+            const ready: WatchedAgent[] = [];
             for (const state of answer) {
               const known = cursors[state.agent];
-              if (known === state.cursor) continue;
-              cursors[state.agent] = state.cursor;
-              moved = true;
-              if (state.changed) startReserve(state);
+              if (known !== state.cursor) {
+                cursors[state.agent] = state.cursor;
+                moved = true;
+                // `changed` is relative to the sent arrival cursor, not to acknowledgements.
+                if (state.changed && state.hasUnacked) pending[state.agent] = state.cursor;
+                else delete pending[state.agent];
+                tasks.get(state.agent)?.abort.abort();
+              }
+              if (!state.hasUnacked) {
+                if (pending[state.agent]) { delete pending[state.agent]; moved = true; }
+                tasks.get(state.agent)?.abort.abort();
+              } else if (pending[state.agent] === state.cursor && options.canWake(state.agent) && !tasks.has(state.agent)) {
+                // Revalidate a saved deferral with a fresh unread snapshot, even when changed=false.
+                ready.push(state);
+              }
             }
-            if (moved) await options.saveCursors({ ...cursors });
+            if (moved) await save();
+            if (!live.aborted) for (const state of ready) startReserve(state);
           }
           await pause(gap(), live);
           continue;
@@ -106,7 +133,9 @@ export async function runWatch(options: Options): Promise<void> {
         if (response.status === 422 && Object.keys(cursors).length) {
           // The service does not know a cursor we sent: start over from "anything pending".
           for (const id of Object.keys(cursors)) delete cursors[id];
-          await options.saveCursors({});
+          for (const id of Object.keys(pending)) delete pending[id];
+          for (const task of tasks.values()) task.abort.abort();
+          await save();
           continue;
         }
         const retry = Number(response.headers.get("Retry-After"));
@@ -122,6 +151,7 @@ export async function runWatch(options: Options): Promise<void> {
     inner.abort();
     for (const task of tasks.values()) task.abort.abort();
     await Promise.allSettled([...tasks.values()].map((task) => task.promise));
+    await saved;
   }
 
   function startReserve(state: WatchedAgent): void {
@@ -136,13 +166,32 @@ export async function runWatch(options: Options): Promise<void> {
 
   async function reserveLoop(state: WatchedAgent, reserveSignal: AbortSignal): Promise<void> {
     const generation = key.generation;
-    if (!generation) { options.log("This Needwing pairing has no receiver generation, so it cannot ask for a wake"); return; }
+    if (!generation) {
+      delete pending[state.agent];
+      await save();
+      options.log("This Needwing pairing has no receiver generation, so it cannot ask for a wake");
+      return;
+    }
     const reserve = options.reserve ?? httpReserve;
     const deadline = Date.now() + testNumber("NEEDWING_RESERVE_WINDOW_MS", RESERVE_WINDOW_MS, 1);
     let idempotencyKey = randomUUID();
     let failures = 0;
     while (!reserveSignal.aborted && Date.now() < deadline) {
-      if (!options.canWake(state.agent)) return;
+      if (!options.canWake(state.agent)) {
+        // The cap can fill while a hold is waiting. Recheck unread state in the next watch before retrying.
+        if (!reserveSignal.aborted && cursors[state.agent] === state.cursor) {
+          pending[state.agent] = state.cursor;
+          await save();
+        }
+        return;
+      }
+      if (pending[state.agent] === state.cursor) {
+        // Once an attempt starts, the bounded reserve loop owns it. A restart must not replay a delivered ring.
+        delete pending[state.agent];
+        await save();
+        if (reserveSignal.aborted) return;
+        if (!options.canWake(state.agent)) continue;
+      }
       const outcome = await reserve(key.origin, key, {
         agent: state.agent, cursor: state.cursor, idempotencyKey, generation,
       }, reserveSignal).catch((): ReserveOutcome => ({ kind: "retry" }));
@@ -162,7 +211,11 @@ export async function runWatch(options: Options): Promise<void> {
       const { answer } = outcome;
       switch (answer.decision) {
         case "grant":
-          await options.wake(state.agent, answer.wakeId, reserveSignal);
+          if (!await options.wake(state.agent, answer.wakeId, reserveSignal)
+            && !reserveSignal.aborted && !options.canWake(state.agent) && cursors[state.agent] === state.cursor) {
+            pending[state.agent] = state.cursor;
+            await save();
+          }
           return;
         case "hold": {
           const wait = Math.min(HOLD_RETRY_MS.max, Math.max(HOLD_RETRY_MS.min, answer.retryAfterSeconds * 1000));
