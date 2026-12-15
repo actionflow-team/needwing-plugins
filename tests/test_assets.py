@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
 RELEASE = "2.13.0"
-SKILL_VERSION = "2.14.0"
+SKILL_VERSION = "2.14.3"
 MIN_CLIENT = "2.13.0"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
