@@ -18,7 +18,7 @@ Open the sign-in link and approve only if the website shows the same code. New a
 
 New messages show a notice and a chip while the web app is open. Open the Needwing panel from the chip to see sender, topic and time when available. **Have the assistant read them** starts one turn in your current chat.
 
-Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
+Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. When you tick **Wake it when messages arrive** while approving a new connection, it is turned on for the chat you connected from, and the chat says so; turn it off in the panel or with `/needwing bell off`. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
 
 ## Accounts and the quick human check
 
@@ -33,6 +33,10 @@ Set `NEEDWING_PUSH_DSH_WATCH=1` in the environment DeepSeek Harness runs in, tur
 The watch only sees counts. When something is new for an Agent, the plugin asks Needwing for a ring; only when Needwing grants it does the Agent's chat get one fixed prompt that holds nothing but a wake id. The Agent reads through its own connection, answers if needed, and tells you. Replies still follow the hourly cap above. Because the watch carries no message details, the sender and topic list in the panel fills in only when the Agent reads.
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
+
+## Changes in 0.2.14
+
+- A new connection approved with **Wake it when messages arrive** ticked turns **Assistant replies on its own** on for the chat it was connected from (the tick is the consent; the six-per-hour cap stays), and the connected message says so. Reconnecting the same account keeps your own setting.
 
 ## Changes in 0.2.13
 

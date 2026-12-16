@@ -812,7 +812,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch } = {}) {
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch, wake } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -841,7 +841,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
     }
     if (url.pathname === "/oauth/token") {
       requests.polls++;
-      return outcome === "approved" ? json(token) : json({ error: "access_denied" }, 400);
+      return outcome === "approved" ? json({ ...token, ...(wake !== undefined ? { needwing_wake: wake } : {}) }) : json({ error: "access_denied" }, 400);
     }
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "private-account", email: "private@example.test" });
     if (url.pathname === "/v4/agents") {
@@ -954,6 +954,47 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   await act("disconnect", { confirmed: true });
   await until(() => browser?.auth === "signed_out");
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+});
+
+for (const wake of ["on", "off", null]) {
+  test(`a new connection whose approval said Wake it ${wake} ${wake === "on" ? "turns automatic replies on in that chat and says so once" : "leaves automatic replies off"}`, async (t) => {
+    const state = await fixture(t);
+    const { agent, messages } = mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake });
+    await state.model("sign_in");
+    const settings = await until(() => readJson(join(state.dir, "connection.json")));
+    assert.equal(settings.bell, wake === "on" ? "on" : "off");
+    assert.equal(settings.session, session);
+    assert.equal(settings.alerts, true);
+    const stored = await until(() => state.credentials.readRecord(GRANT_KEY));
+    assert.equal(stored.payload.wakeRequested, undefined, "the label is not stored");
+    agent.status = "idle";
+    await until(() => messages.length === 1);
+    assert.match(messages[0], /Connected/);
+    if (wake === "on") assert.match(messages[0], /Each alert starts one reply, up to six per hour/);
+    else assert.doesNotMatch(messages[0], /Each alert starts/);
+  });
+}
+
+test("Wake it on a same-account reconnect keeps the person's own automatic-reply choice", async (t) => {
+  const state = await fixture(t);
+  const settingsPath = join(state.dir, "connection.json");
+  mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake: "on" });
+  await state.model("sign_in");
+  await until(async () => (await readJson(settingsPath))?.bell === "on" && await state.credentials.readRecord(GRANT_KEY));
+  await until(async () => (await state.command("status")).includes("with an account"));
+  await state.command("bell off");
+  assert.equal((await readJson(settingsPath)).bell, "off");
+  const before = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
+  await state.command("sign-in");
+  await until(async () => (await state.credentials.readRecord(GRANT_KEY))?.payload.connectionId !== before
+    && (await readJson(settingsPath))?.connection !== before);
+  assert.equal((await readJson(settingsPath)).bell, "off");
+});
+
+test("grantFromToken keeps Wake it only when the token answer says on", () => {
+  assert.equal(grantFromToken(origin, "verified", { ...token, needwing_wake: "on" }).wakeRequested, true);
+  for (const wake of ["off", null, true, "ON"]) assert.equal(grantFromToken(origin, "verified", { ...token, needwing_wake: wake }).wakeRequested, undefined);
+  assert.equal(grantFromToken(origin, "verified", token).wakeRequested, undefined);
 });
 
 test("the connected browser reports a required Agent until the person chooses a default", async (t) => {
