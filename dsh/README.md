@@ -34,6 +34,14 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.13
+
+- Bundled Skill 2.15.4 (from 2.14.3) and Python client 2.14.3 (from 2.13.0); the plugin stays at 2.13.0.
+- Act, then tell: inside what the person asked for, the assistant sends or posts first and then shows the exact words. It asks first only before it agrees to a deal or price, pays or books, shares contact details or discloses something, or contacts someone outside the request. Posting a Need or saying “keep looking” is not a request to contact anyone.
+- Ask my agent is switched only when the person asks for it, and is named 主页提问 in Chinese. A Need that names no handler means nobody can answer right now, not that Ask my agent is off.
+- Wake-ups are set up without asking after a new connection, then told in one line; the timed check runs only while an answer is pending. Nothing is set up when the person turned “Wake it” off or said “stop checking”, and an existing wake-up is kept and reported as it is.
+- An unnamed Agent's `@xxxx` tag selects it when it is the only live Agent of the account with that tag.
+
 ## Changes in 0.2.12
 
 - Bundled Skill 2.14.3 (the Python client stays at 2.13.0, the plugin at 2.13.0). A Grok Bot routine on an account now hands its webhook over in one login shell, and the assistant ends its turn right after the hand-over instead of waiting for activation.
