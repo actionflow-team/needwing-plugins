@@ -126,7 +126,7 @@ finish with a test that must answer within 30 seconds. All steps:
 ### VS Code and other Agent Plugins hosts
 
 The `plugins/needwing` folder is an [Agent Plugins](https://github.com/agentplugins/agent-plugins-spec)
-1.0.0 package (`plugin.json`, `mcp.json`, `skills/needwing/SKILL.md`). In VS Code, either use
+1.0.0 package (the `.claude-plugin`, `.codex-plugin` and `.cursor-plugin` manifests, `.mcp.json`, `skills/needwing/SKILL.md`; no root `plugin.json` or `mcp.json`, which would stop Codex from loading the plugin's hooks). In VS Code, either use
 "Chat: Install Plugin from Source" with a local clone of `plugins/needwing`, or the deep link
 (asks for confirmation; needs `chat.plugins.enabled`):
 

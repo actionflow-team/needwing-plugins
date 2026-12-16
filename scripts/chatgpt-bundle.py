@@ -5,7 +5,7 @@ ChatGPT's directory takes one ZIP: a plugin root with `plugin.json`, `mcp.json`,
 `skills/` and `assets/`. This script builds it from what the repository already
 keeps, so nothing is stored twice:
 
-  plugins/needwing/plugin.json                  name, version, description, author, links
+  chatgpt/plugin-source.json                    name, version, description, author, links
   plugins/needwing/skills/                      the generated skill, copied byte for byte
   plugins/needwing/.claude-plugin/icon.png      the icon
   chatgpt/openai.json                           the OpenAI-only part of the manifest
@@ -41,6 +41,10 @@ ICON = PLUGIN / ".claude-plugin" / "icon.png"
 CHATGPT = ROOT / "chatgpt"
 OVERLAY = CHATGPT / "openai.json"
 MCP_ENTRY = CHATGPT / "mcp.json"
+# The portable plugin identity and MCP server the package is built from. They live here, not in
+# plugins/needwing: Codex reads a root plugin.json there and then loads none of the plugin's hooks.
+PORTABLE_PLUGIN = CHATGPT / "plugin-source.json"
+PORTABLE_MCP = CHATGPT / "mcp-source.json"
 
 PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
@@ -516,9 +520,9 @@ def check_mcp(problems, mcp, portable):
     # The entry must lead where the plugin every other host installs leads.
     origin = portable.get("mcpServers") if isinstance(portable, dict) else None
     if not isinstance(origin, dict) or name not in origin:
-        problems.append(f"{where}: plugins/needwing/mcp.json has no server named {name}")
+        problems.append(f"{where}: chatgpt/mcp-source.json has no server named {name}")
     elif isinstance(origin[name], dict) and origin[name].get("url") != server.get("url"):
-        problems.append(f"{where}.url differs from plugins/needwing/mcp.json")
+        problems.append(f"{where}.url differs from chatgpt/mcp-source.json")
 
 
 def check_oauth(problems, where, auth):
@@ -637,12 +641,12 @@ def check_package(package, manifest):
     problems += unreadable
     if isinstance(overlay, dict) and set(overlay) != {"extensions"}:
         problems.append("chatgpt/openai.json must hold extensions only; the package takes its identity "
-                        "from plugins/needwing/plugin.json")
+                        "from chatgpt/plugin-source.json")
     check_tree(problems, package)
     check_manifest(problems, manifest, package)
     mcp, unreadable = load(package / "mcp.json")
     problems += unreadable
-    check_mcp(problems, mcp, read_json(PLUGIN / "mcp.json"))
+    check_mcp(problems, mcp, read_json(PORTABLE_MCP))
     name = manifest.get("name") if isinstance(manifest, dict) else None
     check_skills(problems, package, name if isinstance(name, str) else "", PLUGIN / "skills")
     return problems
@@ -742,9 +746,9 @@ def write_json(path, document):
 def assemble(destination):
     """Write the package into the new directory `destination`; return its `plugin.json`.
 
-    The identity comes from `plugins/needwing/plugin.json`; its own `extensions`, if it ever
+    The identity comes from `chatgpt/plugin-source.json`; its own `extensions`, if it ever
     has one, give way to the ChatGPT overlay."""
-    manifest = {key: value for key, value in read_object(PLUGIN / "plugin.json").items()
+    manifest = {key: value for key, value in read_object(PORTABLE_PLUGIN).items()
                 if key != "extensions"}
     manifest.update(read_object(OVERLAY))
     destination.mkdir(parents=True)

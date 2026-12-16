@@ -107,8 +107,11 @@ test("the bridge exposes every tool named by the bundled references except Claud
   // and research.md names three REST integration tool ids ("REST tool ids, not MCP tools").
   const notForDsh = new Set(["needwing_wait"]);
   const restIntegrationIds = new Set(["needwing_helper", "needwing_web_search", "needwing_web_read"]);
+  // wakeups.md names the watch key fields of the device token answer (`needwing_watch_key` and the
+  // like): wire fields, not tools.
+  const tokenFields = /^needwing_watch_(key|device|receiver|generation|refused)$/;
   assert.ok(mentioned.has("needwing_wait"), "remove the exception if shared docs stop naming it");
-  assert.deepEqual([...mentioned].filter((name) => !restIntegrationIds.has(name)).sort(), [...tableTools].sort());
+  assert.deepEqual([...mentioned].filter((name) => !restIntegrationIds.has(name) && !tokenFields.test(name)).sort(), [...tableTools].sort());
   const state = await fixture(t);
   const retired = [
     "needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish",

@@ -51,7 +51,7 @@ def main():
     for manifest_path in (
         "server.json",
         "gemini-extension/gemini-extension.json",
-        "plugins/needwing/plugin.json",
+        "chatgpt/plugin-source.json",
         "plugins/needwing/.claude-plugin/plugin.json",
         "plugins/needwing/.codex-plugin/plugin.json",
         "plugins/needwing/.cursor-plugin/plugin.json",
