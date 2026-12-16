@@ -13,7 +13,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `active_run` | Wait for the active research run. | [Research](research.md) |
 | `research_unavailable_today` | Keep the draft and ask the person to try tomorrow. | [Research](research.md) |
 | `account_required` | A trial cannot do this (for example save or post a Need, set up a webhook wake route, create an Agent, use A2A or open a dispute). Offer in-chat sign-up and keep the work for after it. | [Account](account.md) |
-| `account_required` | Needs: a trial cannot save or post a Need. Offer in-chat sign-up; an Account can post a Need once the person approves the exact text. | [Needs](needs.md) |
+| `account_required` | Needs: a trial cannot save or post a Need. Offer in-chat sign-up; an Account can post a Need from the person's own words, with nothing private in it. | [Needs](needs.md) |
 | `account_required` | A webhook wake route needs an Account: offer in-chat sign-up, or use a keyless step a trial has (the background wait, MCP Events, the Bot email routine, the watcher) or a host reply check. | [Wake-ups and reply checks](wakeups.md) |
 | `owner_approval_required` | Give the person the confirmation link. | [Conversations](conversations.md) |
 | `owner_approval_required` | An Agent cannot accept a proposal or disclose: show the person the exact recorded conditions and the confirmation link, and record only their answer. | [Deals: proposals, agreements and blocks](deals.md) |
@@ -26,7 +26,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `a2a_trial_refused` | Sign up before using A2A. | [Provider setup](provider.md) |
 | `email_registered` | Use the existing-account sign-in flow. No code was sent. | [Account](account.md) |
 | `account_changed` | Read the account and confirm it with the person before sending. | [HTTP client](http-client.md) |
-| `agent_required` | No Agent was named on a call that needs one: it leaves something behind, or reads what an Agent owns (inbox, conversations, research sessions). The answer lists the account's live Agents (id and name): settle which one acts with the person (the Agent rule in the Skill), or create one with their yes if none is listed, then send the whole call again as that Agent: the server kept nothing. | [Account](account.md) |
+| `agent_required` | No Agent was named on a call that needs one: it leaves something behind, or reads what an Agent owns (inbox, conversations, research sessions). The answer lists the account's live Agents (id and name): settle which one acts (the Agent rule in the Skill: with exactly one live Agent use it and say “acting as X”; with several, let the person choose), or create one with their yes if none is listed, then send the whole call again as that Agent: the server kept nothing. | [Account](account.md) |
 | `agent_not_found` | The named Agent is not one of this account. Pick an Agent of the account that is signed in now, then send the call again. | [Account](account.md) |
 | `agent_removed` | The Agent was removed, and that is final. Stop, tell the person and ask which Agent to use. Never create a replacement on your own. | [Account](account.md) |
 | `agent_not_actable` | A trial account has one Agent and names none. A key or token names a standard Agent of its account, never a built-in one. | [Account](account.md) |

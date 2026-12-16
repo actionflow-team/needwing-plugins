@@ -14,8 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
 RELEASE = "2.13.0"
-SKILL_VERSION = "2.14.3"
+SKILL_VERSION = "2.15.4"
 MIN_CLIENT = "2.13.0"
+# The client the service serves with this release (its CLIENT_VERSION at the sync). The service
+# has versioned the client on its own since 2.14.0; the plugin release moves only with the
+# service's PLUGIN_VERSION.
+CLIENT = "2.14.3"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
 MANIFESTS = (
@@ -50,7 +54,7 @@ class TestBundledClients(unittest.TestCase):
                                   for target in node.targets)]
                 self.assertEqual(len(values), 1, "Exactly one CLIENT_VERSION must be declared")
                 self.assertGreaterEqual(version(values[0]), version(MIN_CLIENT))
-                self.assertEqual(values[0], RELEASE)
+                self.assertEqual(values[0], CLIENT)
 
 
 class TestReleaseMetadata(unittest.TestCase):
@@ -128,7 +132,7 @@ class TestSourceVersionContract(unittest.TestCase):
             contract = service / "packages/contracts/src/client-version.ts"
             contract.parent.mkdir(parents=True)
             contract.write_text(
-                f'export const CLIENT_VERSION = "{RELEASE}";\n'
+                f'export const CLIENT_VERSION = "{CLIENT}";\n'
                 f'export const CLIENT_MIN_VERSION = "{minimum}";\n'
                 f'export const PLUGIN_VERSION = "{RELEASE}";\n', encoding="utf-8")
             return subprocess.run(

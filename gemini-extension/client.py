@@ -5,11 +5,12 @@ Run --help for groups or GROUP --help for commands. Use account setup
 connect to verify or recover a saved connection. Keep one private state directory
 per person and ask for their invitation only when starting a new trial requires it.
 
-Use web for current facts and find for people, services or Agents. Read guide
+Use web for current facts and find for outside people or services. Read guide
 before deals, services, Needs or wake-ups. Only the person opens approval links.
 """
 import argparse
 from contextlib import contextmanager, nullcontext
+from datetime import datetime, timedelta, timezone
 import errno
 import hashlib
 import http.client
@@ -44,14 +45,26 @@ INVITATION_ERRORS = {
     "invitation_expired": (409, "This invitation has expired. Ask the person for a new Needwing invitation."),
     "invitation_revoked": (409, "This invitation has been revoked. Ask the person for a new Needwing invitation."),
 }
-CLIENT_VERSION = "2.13.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "2.14.3"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "deals": "deals",
                 "needs": "needs", "cards": "provider", "wakeups": "wakeups",
                 "account": "account", "memos": "memos", "errors": "errors"}
-ASK_RULE = ("Clarify the request, then go ahead. Ask before agreeing to terms or a price, sharing contact details, "
-            "paying or booking, posting a Need publicly, or contacting someone outside the clarified request. "
+ASK_RULE = ("Clarify the request, then go ahead: the person's request is the approval. Ask before agreeing to terms or a price, "
+            "sharing contact details, paying or booking, or contacting someone outside the clarified request. "
             "Memo drafts stay private. Publication follows the account owner's confirmation setting.")
+# Act, then tell: the person's request is the approval for posting a Need or contacting a writer they named. A yes stays for a deal or
+# a price, paying or booking, contact details, and a contact outside the request. The flags and Needwing's own guards are unchanged.
+NEED_APPROVAL = ("--approved is missing. It means the person asked to post this Need: their request is the approval. "
+                 "Run again with --approved and show them the posted text afterwards; when they did not ask, do not post.")
+NEED_APPROVAL_ZH = ("缺少 --approved。它表示用户要求发布这条需求：用户的请求就是批准。加 --approved 重新运行，然后把发布的内容给用户看；"
+                    "用户没有要求时，不要发布。")
+CONTACT_APPROVAL = ("--approved-in-chat is missing. It means the person's request named this contact: pass it and show them the first "
+                    "message afterwards. A contact the person did not ask for needs their yes first.")
+CONTACT_APPROVAL_ZH = ("缺少 --approved-in-chat。它表示用户的请求里点名了这次联系：加上它，然后把第一条消息给用户看。"
+                       "用户没有要求的联系，要先得到同意。")
+# Route commands whose --approved is a person's request to post (every other one approves exact terms, or is the owner's own yes).
+NEED_APPROVAL_ROUTES = frozenset({"need-publish", "need-renew"})
 CLIENT_PATH = "/api/connect/client.py"
 UPGRADE_REQUIRED_EXIT = 3
 DECISION_REQUIRED_EXIT = 4  # the person has to decide something (which Agent acts); nothing was sent
@@ -186,6 +199,8 @@ ZH_TEXT = {
         "已保存的登录无法再安全刷新，本地令牌已清除。请重新连接；没有重发任何内容。",
     "Needwing is temporarily unavailable for this step. Report it and retry later; do not create a new identity.":
         "Needwing 暂时无法处理这一步。请说明情况并稍后重试；不要新建身份。",
+    NEED_APPROVAL: NEED_APPROVAL_ZH,
+    CONTACT_APPROVAL: CONTACT_APPROVAL_ZH,
 }
 
 
@@ -478,6 +493,57 @@ def program_name():
 def cli(command):
     """One guidance command line, prefixed with the actual program name."""
     return program_name() + " " + command
+
+
+def agent_label(agent):
+    """An Agent as a person reads it: its public name, or @ plus the first four signs of its id."""
+    return agent["name"] or "@" + agent["id"][:4]
+
+
+def single_agent_line(agent):
+    """Said in the result when the account's only live Agent acted without a saved choice."""
+    return say("Acting as your Agent " + agent_label(agent) + ": it is the account's only Agent.",
+               "以你的 Agent " + agent_label(agent) + " 身份执行：它是这个账号唯一的 Agent。")
+
+
+WAKE_CHOICES = frozenset(("on", "off"))  # What the person ticked for "Wake it" on an approval page (contracts `WakeChoice`).
+
+
+def connection_label_view(value):
+    """`connection` of an account read (contracts `ConnectionSetupView`): what the calling key or OAuth connection was set up with at
+    its approval, the Agent's public id while it is live (else null) and the "Wake it" choice (null where the page offered none). Kept as
+    it is when it is the server's shape, else None: a label is never half-read. It authorizes nothing."""
+    if not isinstance(value, dict) or set(value) != {"agent", "wake"}:
+        return None
+    agent, wake = value["agent"], value["wake"]
+    if agent is not None and not (isinstance(agent, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(agent)):
+        return None
+    if wake is not None and not enum_value(wake, WAKE_CHOICES):
+        return None
+    return {"agent": agent.lower() if isinstance(agent, str) else None, "wake": wake}
+
+
+def ask_summary_view(value):
+    """`ask` of an account read: Ask my agent as it stands now (`on`: the switch; `live`: a connection can answer now; `agent`: the
+    owner's name for the answering Agent, null when none). Kept as it is when it is the server's shape, else None."""
+    if not isinstance(value, dict) or set(value) != {"on", "live", "agent"}:
+        return None
+    on, live, agent = value["on"], value["live"], value["agent"]
+    if type(on) is not bool or type(live) is not bool:
+        return None
+    if agent is not None and not (isinstance(agent, str) and len(agent) <= 80):
+        return None
+    return {"on": on, "live": live, "agent": agent}
+
+
+def wake_choice(source):
+    """The person's "Wake it" choice as a sign-in's token answer (`needwing_wake`) or an account read's `connection` (`wake`) states
+    it: "on" or "off", else None (the page offered no choice, or the answer names none). Read on its own, so an Agent label that cannot
+    be used never hides an "off"."""
+    if not isinstance(source, dict):
+        return None
+    wake = source.get("wake", source.get("needwing_wake"))
+    return wake if enum_value(wake, WAKE_CHOICES) else None
 
 
 def default_state_dir():
@@ -796,6 +862,8 @@ class Client:
         self._resolved_override_agent = None
         self._last_account_level = None
         self._pending_agent_header = None
+        # The account's only live Agent when it acted for this call without a saved choice (said in the result, never saved).
+        self._single_agent_notice = None
 
     @staticmethod
     def normalize_agent_selector(value):
@@ -868,21 +936,17 @@ class Client:
         return found
 
     def agent_choice_error(self, candidates, code="agent_choice_required", reason=None):
-        """The person has to say which Agent acts: nothing was sent and no Agent was created, picked or guessed."""
+        """The person has to say which Agent acts: nothing was sent and no Agent was created, picked or guessed. One live Agent is
+        not a choice (it acts by itself, see resolve_acting_agent_id): this names it when a selector matched none."""
         use = cli("agents use ID-OR-NAME")
         single = len(candidates) == 1
         if single:
             agent = candidates[0]
-            label = agent["name"] or "@" + agent["id"][:4]
-            use = cli("agents use " + agent["id"])
+            label = agent_label(agent)
             message = reason or say("This account has one Agent, and no Agent was chosen. Nothing was sent.",
                                     "这个账号有一个 Agent，尚未选定。没有发送任何内容。")
-            lines = [say(
-                f'Ask one yes/no question: “Use your Agent {label} for this chat? '
-                'Everything I do on Needwing will be done by it.”',
-                f'只问这一个是非问题：「在这段对话中使用你的 Agent {label} 吗？'
-                '我在 Needwing 上所做的一切都将由它完成。」'),
-                say("Only on the person's yes, run " + use + ".", "只有得到用户同意才运行 " + use + "。")]
+            lines = [say("This account's only Agent is " + label + ". Leave out the Agent selector to act as it, or name that Agent.",
+                         "这个账号唯一的 Agent 是 " + label + "。不带 Agent 选择参数就以它执行，或指定这个 Agent。")]
         elif candidates:
             message = reason or say("This account has several Agents, and no Agent was chosen. Nothing was sent.",
                                     "这个账号有多个 Agent，尚未选定。没有发送任何内容。")
@@ -921,9 +985,10 @@ class Client:
             say("More than one live Agent has that name. Use the Agent id instead.", "有不止一个 Agent 叫这个名字。请改用 Agent 编号。"))
 
     def resolve_acting_agent_id(self, account_id=None):
-        """The 16-hex public id of the Agent a person-account call acts as. The person's choice is the only source: a selector
-        (--agent, NEEDWING_AGENT), the Agent that owns the conversation being continued, or the choice saved by `agents use`.
-        Without one the command stops and lists the candidates. Needwing's own Agent is never created here."""
+        """The 16-hex public id of the Agent a person-account call acts as: a selector (--agent, NEEDWING_AGENT), the Agent that
+        owns the conversation being continued, the choice saved by `agents use`, or (client 2.14.0) the account's only live Agent,
+        which acts by itself: the person's request is the approval, and the result says which Agent acted. With none or several the
+        command stops and lists them; none is ever picked among several. Needwing's own Agent is never created here."""
         override = getattr(self, "_agent_override", None)
         research = getattr(self, "_research_agent", None)
         pinned = research or getattr(self, "_conversation_agent", None)
@@ -972,8 +1037,14 @@ class Client:
                 )
             elif isinstance(saved.get("id"), str) and AGENT_ID_PATTERN.fullmatch(saved["id"]):
                 return saved["id"]
-        # A new task, account, or state directory needs the person's choice, even after a named creation was recovered.
-        raise self.agent_choice_error(self.agent_candidates(account_id))
+        # Nothing was chosen for this account, even after a named creation was recovered.
+        candidates = self.agent_candidates(account_id)
+        if len(candidates) == 1:
+            # The account's only live Agent acts for this call. It is said in the result and saved nowhere: a second Agent brings
+            # the question back, and the person's own choice (`agents use`) still replaces it.
+            self._single_agent_notice = candidates[0]
+            return candidates[0]["id"]
+        raise self.agent_choice_error(candidates)
 
     def agents_list(self, confirm_account=None):
         self.resolve_account_change(confirm_account)
@@ -2117,7 +2188,10 @@ class Client:
         """Reuse or recover one identity. Only demonstrably fresh state may create a trial."""
         if self.identity.get("login_requested") or self.identity.get("trial_sign_in") or self.identity.get("connection_paused"):
             raise self.pending_connection()
-        if self.tokens() is None and not self.api_key():
+        # Saved tokens are reused as they are. With none, every way out of the next block registers or recovers a connection (or
+        # refuses): that is the new connection the wake-up setup is told to, once, and never to a reused one.
+        new_connection = self.tokens() is None and not self.api_key()
+        if new_connection:
             can_recover_bound = (
                 self.identity.get("connection_kind") == "account"
                 and self.identity.get("enrollment_kind") == "bound_trial"
@@ -2189,7 +2263,10 @@ class Client:
         output["guidance"] = pending or [
             "Connection checked. Continue the user's task; explain account requirements only if the current operation is blocked."]
         if output["level"] == "trial" and not pending:
-            output["guidance"] += ["By continuing you agree to the Terms at " + self.base + "/terms."] + self.reply_check_guidance()
+            output["guidance"] += ["By continuing you agree to the Terms at " + self.base + "/terms."]
+            # A trial has no approval page, so no "Wake it" choice exists: the setup is told here only for a trial just made or recovered.
+            if new_connection:
+                output["guidance"] += self.reply_check_guidance()
         return output
 
     def start(self, client_name=None, *, invitation_code=None, accept_terms=False, terms_version=None, locale=None):
@@ -2275,11 +2352,12 @@ class Client:
             if key in account:
                 output[key] = account[key]
         pending = self.pending_move_guidance()
+        # The wake-up was settled when this trial was connected (or when the person last asked): a reuse starts nothing again.
         output["guidance"] = pending or [
             "A trial is already set up in this state directory; it was reused and nothing new was registered. By continuing you agree to the Terms at " + self.base + "/terms.",
             self.trial_contact_guidance(account),
             "Existing account instead? " + cli("login") + " shows a link and code for the person to approve in their browser.",
-        ] + self.render_next(account.get("next")) + self.reply_check_guidance()
+        ] + self.render_next(account.get("next"))
         return output
 
     def _apply_trial_receipt(self, result, *, client_name=None, expected_level=None, expected_account_id=None):
@@ -2634,35 +2712,78 @@ class Client:
             return 5, 600
 
     @staticmethod
-    def reply_check_guidance():
+    def reply_check_guidance(wake=None):
+        """What a host does about wake-ups right after a NEW connection (a sign-in, a trial's registration or its recovery), never when
+        a saved connection is reused. `wake` is the person's "Wake it" choice on the approval page ("on", "off" or None = the page
+        offered none). Off sets nothing up unless the person asks. Otherwise what exists is kept first and reported as its status reads it
+        by `state` and `held`: only a working wake-up is promised, one that wakes nobody now (held, paused, being set up, idle) follows
+        the status's `timed_check` decision, and only a missing wake-up is set up, here without asking."""
+        if wake == "off":
+            return [
+                say("The person turned “Wake it” off on the approval page, so nothing wakes this host by itself: set up no wake-up and no reply check, and offer none, unless they ask for one.",
+                    "用户在批准页关闭了“有新消息时唤醒它”，所以这里不会有东西自动唤醒宿主：不要设置唤醒，也不要设置回复检查；除非用户主动要求，也不要提议。"),
+                say("Say once that you will not check Needwing by yourself here, and that they can ask you to check (" + cli("inbox") +
+                    ") or to set a check up whenever they want. Never promise a notification.",
+                    "说一次：你不会在这里自行查看 Needwing；他们随时可以让你查看（" + cli("inbox") + "），或让你设置检查。绝不承诺通知。"),
+            ]
         return [
-            say("Offer an optional Needwing match and reply check every 2 hours, or at an interval or local time the person chooses, using the host scheduler. Reuse a matching routine, preserve its chosen cadence and remember a decline.",
-                "可以提议一个可选的 Needwing 匹配和回复检查：默认每 2 小时一次，或按用户选定的间隔或本地时间，用宿主的定时器运行。已有相同的例行任务就复用，保留用户选的频率，并记住用户的拒绝。"),
+            say("Before you set anything up, read the wake-up status as the Agent the account read names in its `connection` (`agent`): " +
+                cli("--agent ID account wakeup-status") + "; a trial names no Agent. A status whose `state` is `active`, `paused`, `pending` or `idle`, or whose `events_subscriptions` is above 0, is a wake-up that already exists: keep it as it is and follow the next seven lines, which say whether the reply check below is for this connection too. Only `none` or `stopped` with no subscription means none is set up: skip them and set up the reply check below.",
+                "设置任何东西之前，先以账号读取结果里 `connection` 的 `agent` 指定的 Agent 身份读取唤醒状态：" + cli("--agent 编号 account wakeup-status") +
+                "；试用账号不指定 Agent。`state` 为 `active`、`paused`、`pending` 或 `idle`，或 `events_subscriptions` 大于 0，说明唤醒已经存在：保留它，按下面七行执行，它们会说明下面的回复检查是否也适用于这个连接。只有 `none` 或 `stopped` 且没有订阅，才表示还没有设置：跳过它们，按下面的步骤设置回复检查。"),
+            say("A wake-up already exists: keep it as it is. Tell the person in one line only what the status says, by its `state` and `held`: promise a wake-up only when it works (the next line); for every other line, say what the status says and promise nothing from it.",
+                "唤醒已经存在：保留它。只按状态里的 `state` 和 `held`，用一句话告诉用户实际情况：只有它正常工作时（下一行）才可以承诺它会唤醒这里；其余每一行都照状态说明，不承诺来自它的任何通知。"),
+            say("`active` with `held` null, or `events_subscriptions` above 0 while nothing is paused and `held` is null: it works, so say that replies will wake this host by it.",
+                "`active` 且 `held` 为 null，或 `events_subscriptions` 大于 0 且没有暂停、`held` 为 null：它正常工作，就说有回复时它会唤醒这里。"),
+            say("`active` but `held` names a reason (for example `cap`: a daily cap is used up): it is set up, but Needwing is holding its rings for now, so it wakes nobody. Say that replies are on hold for now, and promise nothing from it.",
+                "`active` 但 `held` 写着原因（例如 `cap`：当天的次数已用完）：它已经设置好，但 Needwing 暂时不会向它振铃，所以现在不会唤醒任何人。就说回复暂时被搁置，不承诺来自它的任何通知。"),
+            say("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and say they can ask you to resume it (" +
+                cli("--agent ID account setup wake-resume") + ").",
+                "`paused`：现在不会有东西唤醒这里。就说唤醒已暂停，不承诺任何通知，并说他们可以让你恢复它（" + cli("--agent 编号 account setup wake-resume") + "）。"),
+            say("`pending`: it is still being set up. Follow its `next`, tell the person so, and promise nothing until it reads `active`.",
+                "`pending`：它还在设置中。按它的 `next` 继续，照实告诉用户，在它变成 `active` 之前不承诺任何通知。"),
+            say("`idle`: the paired device is not running. Tell the person so, promise nothing, and say they can start it, or ask you to check (" +
+                cli("inbox") + ").",
+                "`idle`：已配对的设备没有在运行。照实告诉用户，不承诺任何通知，并说他们可以启动它，或让你查看（" + cli("inbox") + "）。"),
+            say("A wake-up that is held, paused, being set up or idle wakes nobody now. For those, do what the status's `timed_check` says: `needed: true` means an answer is pending and nothing else wakes you, so go to the lines that start with “Reply check” and set the check up as if no wake-up were set up; `needed: false` means set up nothing more, and say the person can ask you to check (" +
+                cli("inbox") + ").",
+                "被搁置、已暂停、还在设置中或没有在运行的唤醒，现在都不会唤醒任何人。这几种情况按状态里 `timed_check` 的结论做：`needed: true` 表示有回复在等，而没有别的东西能唤醒你，就转到以“回复检查”开头的几行，像还没有设置唤醒那样把检查设置好；`needed: false` 表示不再设置任何东西，并说用户可以让你查看（" +
+                cli("inbox") + "）。"),
+            say("Reply check, only when none is set up or the status says `timed_check.needed` is true: after the account read confirms the account, set up the Needwing match and reply check yourself with the host scheduler: every 2 hours, or at an interval or local time the person chooses. Reuse a matching routine, preserve its chosen cadence, and remember a decline.",
+                "回复检查，只在还没有设置唤醒，或状态里 `timed_check.needed` 为 true 时执行：账号读取确认后，主动用宿主的定时器设置 Needwing 匹配和回复检查：默认每 2 小时一次，或按用户选定的间隔或本地时间。已有相同的例行任务就复用，保留用户选的频率，并记住用户的拒绝。"),
             say("Bind the routine to this state directory and the account id from " + cli("account") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person.",
                 "把这个例行任务绑定到这个状态目录和 " + cli("account") + " 给出的账号编号。每次运行都先核对这个编号，再读取回复或跟踪的研究。如果不一致或无法核对，就停下来告诉用户。"),
             say("Read posted Needs with inbox --lane need_requester and need-read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
                 "用 inbox --lane need_requester 和 need-read 读取已发布的需求；它们的位置要和对话回复分开记录。最终的研究结果不是持续的匹配请求。这个检查绝不会创建、续期或重试请求。"),
-            say("The check is read-only and notifies only for new information. This offer has not scheduled a task; promise later notifications only after the host confirms an enabled check or a verified wake route.",
-                "这个检查是只读的，只在有新信息时通知。这个提议还没有安排任何任务；只有宿主确认检查已启用或唤醒路径已验证后，才可以承诺之后会通知。"),
+            say("It is read-only and notifies only for new information. Promise later notifications only after the host confirms the check is enabled.",
+                "它是只读的，只在有新信息时通知。只有宿主确认检查已启用后，才可以承诺之后会通知。"),
+            say("Then tell the person in one line that new Needwing matches and replies will be reported by this check; nobody is asked first. A push to an address of their own is set up only when they ask for it. If the host has no scheduler, say once that automatic checks cannot run here and offer a manual check (" +
+                cli("inbox") + "); never claim a task was created.",
+                "然后用一句话告诉用户：新的 Needwing 匹配和回复会由这个检查来报告，不需要先征求同意。只有用户主动要求时，才设置推送到他们自己的地址。如果宿主没有定时器，就说一次这里无法自动检查，并提供手动检查（" +
+                cli("inbox") + "）；绝不声称已创建任务。"),
         ]
 
-    def login_output(self, scope, trial_closed=False, account=None):
+    def login_output(self, scope, trial_closed=False, account=None, wake=None):
         """What `login` reports. A device sign-in stores a new pair for the account the
         person deliberately chose. A trial sign-in moves the same tokens, so its approval
         is evidence of an account change and never the person's yes to that account: the
         connection waits for their confirmation, which is reported here and shown by
-        `account`, and only --confirm-account on the next command installs it."""
+        `account`, and only --confirm-account on the next command installs it.
+        `wake` is the person's "Wake it" choice for this connection, as the sign-in's
+        token answer or the account read states it: it decides what the host is told to
+        set up (`reply_check_guidance`)."""
         message = (say("Signed in. The trial closed and its history stays with the trial. The existing connection moved to the approving account.",
                        "已登录。试用账号已关闭，它的记录留在试用账号里。现有连接已转到批准的账号。")
                    if trial_closed else say("Signed in through the person's account.", "已通过用户的账号登录。"))
         guidance = [message]
+        # The check is reported, never a running task: off when the person turned "Wake it" off, else waiting for the account read.
         output = {"status": "approved", "kind": "account", "scope": scope,
-                  "reply_polling": {"status": "pending_account_check", "interval_seconds": 7200,
-                                    "requires_confirmation": True, "read_only": True}}
+                  "reply_polling": ({"status": "off", "read_only": True} if wake == "off" else
+                                    {"status": "pending_account_check", "interval_seconds": 7200, "read_only": True})}
         if trial_closed:
             account = account if isinstance(account, dict) else {}
             output["account_confirmation"] = "pending"
-            output["account"] = {name: account[name] for name in ("account_id", "level", "human_checked", "email") if name in account}
+            output["account"] = {name: account[name] for name in ("account_id", "level", "human_checked", "email", "ask", "connection") if name in account}
             guidance += [
                 say("This client waits for the person's confirmation before further calls. The backend may already have resumed previously confirmed trial proposals under the account approved in the browser. Unconfirmed drafts are not published.",
                     "在用户确认之前，这个客户端不会再发起调用。后台可能已经在浏览器里批准的账号下恢复了之前确认过的试用提案；未确认的草稿不会发布。"),
@@ -2673,7 +2794,7 @@ class Client:
             ]
         else:
             guidance.append(say("Run " + cli("account") + " to verify the account.", "运行 " + cli("account") + " 核对账号。"))
-        output["guidance"] = guidance + self.reply_check_guidance()
+        output["guidance"] = guidance + self.reply_check_guidance(wake)
         return output
 
     def show_approval(self, user_code, complete_url, expires_in):
@@ -2766,7 +2887,9 @@ class Client:
                 scope = " ".join(part for part in tokens.get("scope", "").split() if part in {"research", "engage"})
                 tokens["scope"] = scope
                 write_private(self.identity_path, self.identity)
-                return self.login_output(scope, trial_closed=True, account=account)
+                # No token answer names the choice here: the account read above did, in the moved connection's label.
+                return self.login_output(scope, trial_closed=True, account=account,
+                                         wake=wake_choice(self._last_account_view.get("connection") if isinstance(self._last_account_view, dict) else None))
             if account["level"] != "trial" or account_id.lower() != trial_id.lower():
                 self.identity.pop("trial_sign_in", None)
                 self.identity.pop("login_requested", None)
@@ -2909,7 +3032,9 @@ class Client:
                     self.revoke_tokens(active)
                 except ClientError:
                     pass
-            return self.with_saved_task(self.login_output(result.get("scope", "")))
+            # The token answer's `needwing_wake` is the person's "Wake it" choice on the approval page: a sign-in whose person
+            # turned it off is told to set nothing up, before any account read.
+            return self.with_saved_task(self.login_output(result.get("scope", ""), wake=wake_choice(result)))
 
     # ---- resume: where things stand after a new task, a lost home or a long pause ---------------------------------------
 
@@ -3053,14 +3178,15 @@ class Client:
         else:
             try:
                 agent_id = self.preflight()
-                name = None
+                only = getattr(self, "_single_agent_notice", None)
+                name = only["name"] if only else None  # the account's only Agent, acting by itself: said, never saved as the choice
                 if agent_id == self.saved_agent_choice():
                     try:
                         saved = read_private(self._agent_file_path())
                         name = saved.get("name") if isinstance(saved, dict) else None
                     except (ClientError, OSError, ValueError):
                         name = None
-                agent = {"id": agent_id, **({"name": name} if name else {})}
+                agent = {"id": agent_id, **({"name": name} if name else {}), **({"only_agent": True} if only else {})}
             except ClientError as exc:
                 if exc.payload.get("code") not in ("agent_choice_required", "agent_removed"):
                     raise
@@ -3228,6 +3354,7 @@ class Client:
         # succeed exactly when the account changed (authorized() derives the header
         # for every other account-bound call from what this read confirms).
         result = self.authorized("GET", "/v4/account", expected_account=None, skip_agent=True)
+        self._last_account_view = result if isinstance(result, dict) else None
         level = result.get("level") if isinstance(result.get("level"), str) else ""
         if level in ACCOUNT_LEVELS:
             self._last_account_level = level
@@ -3316,8 +3443,12 @@ class Client:
             guidance = ["Follow the next steps below."]
         output, _ = self.with_next(result, [])
         output = {key: output[key] for key in ("account_id", "level", "human_checked", "email", "limits", "can", "next") if key in output}
-        if level == "trial" and not self.pending_move_guidance():
-            guidance += self.reply_check_guidance()
+        # The calling connection's label and the Ask summary ride along in the server's shape: the host sees the person's "Wake it"
+        # choice and can tell them about Ask right after connecting. One that is not the server's shape is left out, never half-read.
+        for key, kept in (("connection", connection_label_view(result.get("connection"))), ("ask", ask_summary_view(result.get("ask")))):
+            if kept is not None:
+                output[key] = kept
+        # The wake-up setup is said by a new connection alone (login, start, connect). A read repeats it never, on a trial too.
         output["guidance"] = guidance + self.render_next(result.get("next"))
         output["guidance"] = self.pending_move_guidance() + output["guidance"]
         return output
@@ -3602,7 +3733,7 @@ class Client:
         if isinstance(body, dict):
             public = body.get("audience") == "suppliers" and body.get("approved_in_chat") is not False
             if public and approved is not True:
-                raise ClientError("approval_required", "Ask the person to approve posting this exact Need before using --approved.")
+                raise ClientError("approval_required", NEED_APPROVAL)
         self.resolve_account_change(confirm_account)
         allowed = {"request_id", "description", "keywords", "audience", "approved_in_chat"}
         if not isinstance(body, dict) or set(body) - allowed:
@@ -3718,7 +3849,7 @@ class Client:
             except ClientError as error:
                 current["read_error"] = error.payload.get("code", "read_failed")
             return {**continued, "current_matching": current}
-        messages = {"awaiting_confirmation": "Research is complete; no public Need exists yet. For an aligned request with publication intent, show the summary and announce publishing, then call publish separately. Ask first when intent is unclear.",
+        messages = {"awaiting_confirmation": "Research is complete; no public Need exists yet. For an aligned request with publication intent, call publish separately and show the posted text afterwards. Ask only when the intent is unclear.",
                     "awaiting_account": "Matching draft saved; sign in to publish and check current candidates.",
                     "pending": "Matching draft saved; creation is pending, not yet published.",
                     "cancelled": "Continued matching has stopped.", "blocked": "Continued matching could not start; explain the actual refusal."}
@@ -3792,7 +3923,7 @@ class Client:
 
     def research_need(self, session_id, action="resume", confirm_account=None, expected_run_id=None, *, approved=False):
         if action == "publish" and approved is not True:
-            raise ClientError("approval_required", "Ask the person to approve posting this exact Need before using --approved.")
+            raise ClientError("approval_required", NEED_APPROVAL)
         self.resolve_account_change(confirm_account)
         session_id = self.identifier(session_id, "session_id")
         self.pin_saved_research(session_id)
@@ -4322,7 +4453,7 @@ class Client:
                     or type(memo_author["revision"]) is not int or not 1 <= memo_author["revision"] <= 2147483647):
                 raise ClientError("invalid_memo_author", "Use the memo id and revision from writer.contact_author as the only recipient.")
             if approved_in_chat is not True:
-                raise ClientError("confirmation_required", "Show the person the writer and exact first message, then use --approved-in-chat after they confirm.")
+                raise ClientError("confirmation_required", CONTACT_APPROVAL)
         else:
             if approved_in_chat:
                 raise ClientError("invalid_request", "--approved-in-chat is for a memo author.")
@@ -4989,6 +5120,7 @@ class Client:
                     new_entries.append(entry)
                     break
         output = {"conversation_id": target, "conversation": detail,
+                  **({"view_url": detail["view_url"]} if isinstance(detail.get("view_url"), str) else {}),
                   "new_entries": [entry for entry in new_entries if reply_after is None or entry["seq"] > reply_after],
                   "wait_status": wait_status, "next_seq": record.get("cursor", initial_cursor),
                   "has_more": bool(page.get("has_more")),
@@ -5843,6 +5975,24 @@ class Client:
             raise ClientError("state_conflict", "The saved research changed during the wait.")
         return path, current
 
+    @staticmethod
+    def matching_hints(continued, receipt):
+        """What an Agent is told about the matching a research keeps doing, by its state (`receipt` is the research's saved
+        receipt). Act, then tell: the person's request to keep looking is the approval to post the summary, and the reply check set
+        up after connecting reports new matches, so no second one is offered."""
+        state = continued.get("state")
+        if state == "created":
+            return [continued["current_matching"]["message"], "Present current matching first. Mention earlier research only when useful and explicitly as history. The reply check set up after connecting reports new matches; do not set up a second one. Offer cancellation; never submit another Need for this result."]
+        if state not in ("awaiting_confirmation", "awaiting_account", "pending", "cancelled", "blocked"):
+            return None
+        return {
+            "awaiting_confirmation": ["When the person asks to keep looking, post the summary: run needs publish need-from-research --approved with this session id and the displayed run_id as --expected-run-id, then show them the posted text. A person who has not asked is asked first; offer cancellation."],
+            "awaiting_account": ["The confirmed matching draft is saved, not published. Sign in on this connection; the backend resumes it after approval. Then read/resume with research-need --session-id " + receipt["session_id"] + ". Do not resubmit research. Offer cancellation of the saved request."],
+            "pending": ["Continued matching is pending; read or resume the same session. Do not claim a Need was created yet."],
+            "cancelled": ["Continued matching was cancelled. Stop checks for this request and never recreate it by polling or retrying."],
+            "blocked": ["Continued matching was not started. Explain the actual refusal and keep the draft; do not claim it is queued or published."],
+        }.get(state)
+
     def collect(self, path, record, wait_seconds, with_events=True, with_evidence=True):
         """Read a task's latest run. One session read answers it: the session carries the latest run, so the run's own read is
         made only when the session does not name one. The event page and the evidence items are opt-in on `status`."""
@@ -5931,15 +6081,7 @@ class Client:
                     hints = ["You can run up to %d requests at a time. This request is queued and will start when capacity becomes available." % limit]
         continued = output.get("ongoing_need")
         if isinstance(continued, dict):
-            state = continued.get("state")
-            hints = {
-                "awaiting_confirmation": ["Show the exact summary and ask the person to approve posting it as a public Need. Once they approve, run needs publish need-from-research --approved with this session id and the displayed run_id as --expected-run-id. Offer cancellation."],
-                "awaiting_account": ["The confirmed matching draft is saved, not published. Sign in on this connection; the backend resumes it after approval. Then read/resume with research-need --session-id " + receipt["session_id"] + ". Do not resubmit research. Offer cancellation of the saved request."],
-                "pending": ["Continued matching is pending; read or resume the same session. Do not claim a Need was created yet."],
-                "created": [continued["current_matching"]["message"], "Present current matching first. Mention earlier research only when useful and explicitly as history. Offer a two-hour/custom update check or cancellation; never submit another Need for this result."],
-                "cancelled": ["Continued matching was cancelled. Stop checks for this request and never recreate it by polling or retrying."],
-                "blocked": ["Continued matching was not started. Explain the actual refusal and keep the draft; do not claim it is queued or published."],
-            }.get(state, hints)
+            hints = self.matching_hints(continued, receipt) or hints
         if hints:
             output["guidance"] = hints
         write_private(self.state / "result.json", output)
@@ -6173,7 +6315,7 @@ COMMAND_GROUPS = {
 AGENT_COMMAND_ALIASES = {"agent-list": "list", "agent-create": "create", "agent-rename": "rename"}
 
 GROUP_HELP = {
-    "find": "Find people, services or Agents. For facts, news, prices or docs, use web search and read.",
+    "find": "Find a person, a service or a place: discover first; research only when the person asks for it.",
     "talk": "Read and continue conversations and proposals.",
     "needs": "Read, save, publish or close Needs.",
     "web": "Search the web or read a public page.",
@@ -6350,7 +6492,9 @@ def add_route_arguments(parser, command):
         label = "PNG, JPEG or WebP image" if command == "avatar-set" else "UTF-8 JSON object for " + method + " /v4/" + route
         parser.add_argument("--file", required=True, help=label)
     if requires_approval:
-        parser.add_argument("--approved", action="store_true", help="The person approved the exact action and terms")
+        parser.add_argument("--approved", action="store_true", help=(
+            "The person asked to post this Need (their request is the approval); show them the posted text afterwards"
+            if command in NEED_APPROVAL_ROUTES else "The person approved the exact action and terms"))
     if route.startswith("conversations/"):
         parser.add_argument("--side", choices=("initiator", "provider"))
     for option in PAGE_OPTIONS.get(command, ()):
@@ -6384,7 +6528,8 @@ def execute_route_command(client, args):
     else:
         body = json_input(args.file, command) if requires_file else ({} if method in ("POST", "PUT", "PATCH") else None)
     if requires_approval and not args.approved and not (command == "proposal-answer" and body.get("answer") == "reject"):
-        raise ClientError("approval_required", "Ask the person to approve this exact action before using --approved.")
+        raise ClientError("approval_required", NEED_APPROVAL if command in NEED_APPROVAL_ROUTES else
+                          "Ask the person to approve this exact action before using --approved.")
     parameters = {}
     for field in route_argument_names(route):
         value = getattr(args, field)
@@ -6462,6 +6607,972 @@ def execute_route_command(client, args):
     return result
 
 
+# ---- --human: plain lines for a person --------------------------------------
+# `--human` prints a result as plain UTF-8 lines for someone running this client by hand; JSON stays the default (an Agent reads it).
+# The lines carry the same facts as the JSON, in words: no field names, state codes or ids, except where the person has to type one
+# (it is then inside a command line they can copy). Words that came from other people or services are printed as they are, without
+# the characters a terminal could hide or use to reorder a line. Nothing is sent and nothing extra is read: the inbox's lines come
+# from the listing itself (its partner names from saved files or one read of a conversation's details, which records nothing), and
+# the account's Ask line from one read of the Ask settings.
+HUMAN_VIEW_TOKEN = re.compile(r"v=[A-Za-z0-9_-]{1,256}")
+HUMAN_STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(Z|z|[+-]\d{2}:?\d{2})?\Z")
+HUMAN_SPACE = re.compile("[" + re.escape(JS_WHITESPACE) + "]+")
+# A terminal escape sequence (colours, cursor moves, a title): it is taken out whole, so no `[31m` leftover reaches the screen.
+HUMAN_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])")
+HUMAN_LINE_LIMIT = 300
+HUMAN_FIELD_LIMIT = 120
+HUMAN_TEXT_LIMIT = 600
+HUMAN_PREVIEW_LIMIT = 12  # conversations of one inbox page whose names are looked up
+HUMAN_ENTRY_LIMIT = 6  # entries shown for one conversation in the inbox
+HUMAN_MATCH_LIMIT = 20
+HUMAN_HISTORY_LIMIT = 20
+HUMAN_WEEKDAYS = (("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), ("一", "二", "三", "四", "五", "六", "日"))
+HUMAN_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# Errors of an extra read (an inbox preview, the account's Ask line) that changed the connection itself: the person is told at once
+# instead of a line being left out. Any other failure of such a read only costs its line.
+HUMAN_READ_FATAL = frozenset({"account_changed", "account_change_unconfirmed", "account_change_mismatch", "reconnect_required",
+                              "connection_changed", "connection_pending", "not_connected", "login_required", "upgrade_required"})
+# Sentences written for an Agent that reads the JSON top to bottom; in --human the facts they point at are already on screen.
+HUMAN_QUIET_GUIDANCE = frozenset({"Account details and current limits are below.", "账号详情和当前限额见下方。"})
+HUMAN_LABELS = {
+    "change": ("change", "修改"), "close": ("close", "关闭"), "reply": ("reply", "回复"), "read": ("read", "读取"),
+    "contact": ("contact", "联系"), "renew": ("renew", "续期"), "answer": ("answer", "处理"), "post": ("post it", "发布"),
+    "confirm": ("confirm", "确认"),
+}
+HUMAN_WORDS = {
+    "delivery": {
+        "delivered": ("delivered", "已送达"), "released": ("sent, on its way", "已发出，正在送达"), "queued": ("queued to send", "排队等待发出"),
+        "held": ("kept until the conversation lets it go", "暂存，等对话允许后发出"), "undelivered": ("not delivered", "未能送达"),
+        "canceled": ("canceled", "已取消"), "unknown": ("delivery not known yet", "是否送达还不确定")},
+    "conversation": {
+        "introduced": ("open, waiting for the first reply", "已开启，等待第一次回复"), "active": ("in progress", "进行中"),
+        "paused": ("paused", "已暂停"), "closed": ("ended", "已结束"), "expired": ("expired", "已过期")},
+    "ended_by": {
+        "declined": ("they declined", "对方婉拒了"), "initiator_closed": ("the one who asked closed it", "提问的一方结束了它"),
+        "provider_closed": ("the one who answered closed it", "回答的一方结束了它"), "blocked": ("after a block", "因拉黑而结束"),
+        "idle": ("after a long time without a reply", "因长时间没有回复而结束"), "revoked": ("its access ended", "访问权限终止"),
+        "dispute_terminated": ("after a dispute", "因争议而结束"), "not_allowed": ("it was not allowed", "不被允许"),
+        "account_deleted": ("an account was deleted", "有一个账号已注销")},
+    "need_ended_by": {
+        "solved": ("it is solved", "已解决"), "stopped": ("you closed it", "你关闭了它"), "expired": ("it expired", "已到期"),
+        "account_closed": ("the account was closed", "账号已注销"),
+        "grant_revoked": ("the connection that posted it was removed", "发布它的连接已被移除"),
+        "level_changed": ("the account changed", "账号发生了变化"), "removed": ("Needwing removed it", "已被 Needwing 移除")},
+    "availability": {"online": ("Online", "在线"), "not_seen_yet": ("Not seen yet", "暂未上线"),
+                     "not_answering_lately": ("Not answering lately", "最近未回应")},
+    "can": {"research": ("run research", "进行研究"), "engage": ("contact other Agents", "联系其他 Agent"),
+            "register_provider": ("offer your own services", "提供自己的服务"), "publish_provider": ("publish your services", "公开自己的服务"),
+            "answer_services": ("answer requests to your services", "回复发给你的服务的请求")},
+    "event": {
+        "introduced": ("The conversation opened", "对话已开启"), "accepted": ("The introduction was accepted", "介绍已被接受"),
+        "paused": ("The conversation was paused", "对话被暂停"), "resumed": ("The conversation continues", "对话继续"),
+        "closed": ("The conversation ended", "对话已结束"), "agreed": ("An agreement was reached", "已达成协议"),
+        "proposal_expired": ("The proposal expired", "提案已过期"), "disclosed": ("Contact details were disclosed", "联系方式已披露"),
+        "provider_no_reply": ("They did not reply in time", "对方没有及时回复"),
+        "handover_required": ("A person has to take over here", "这里需要人来接手"),
+        "ask_context": ("A question about a Need or a Memo started this conversation", "一段关于需求或手记的提问开启了这段对话"),
+        "ask_safety_notice": ("A safety notice was added", "已添加安全提示")},
+    "need_news": {"match": ("new match", "new matches", "条新的匹配"), "peer_match": ("person looking for the same", "people looking for the same", "个同行需求"),
+                  "response": ("note from a service", "notes from services", "条服务留言"), "closed": ("closed Need", "closed Needs", "条关闭的需求"),
+                  "lead": ("lead for your services", "leads for your services", "条服务线索"), "owner_notice": ("notice", "notices", "条通知")},
+}
+HUMAN_BRIEFING_COMMANDS = {
+    "proposal_for_you": ("answer", "talk inbox proposal --conversation-id {conversation_id} --proposal-id {id}"),
+    "request_on_card": ("read", "talk inbox conversation --conversation-id {conversation_id}"),
+    "ask_question": ("read", "talk inbox conversation --conversation-id {conversation_id}"),
+    "research_input": ("read", "find research status --session {id} --wait-seconds 0"),
+    "need": ("read", "needs read --need-id {id}"),
+    "open_conversations": ("read", "inbox"), "unread_replies": ("read", "inbox"), "unread_requests": ("read", "inbox"),
+    "need_news_requester": ("read", "inbox --lane need_requester"), "need_news_supplier": ("read", "inbox --lane need_supplier"),
+}
+
+def human_now():
+    return datetime.now(timezone.utc).astimezone()
+
+def human_word(group, key):
+    """A state of the contract in the person's language; empty for one this client has no words for."""
+    pair = HUMAN_WORDS[group].get(key) if isinstance(key, str) else None
+    return say(*pair) if pair else ""
+
+def human_n(number, one, many, zh_unit):
+    """A count in words (en plural, zh with its unit)."""
+    if not isinstance(number, int) or isinstance(number, bool):
+        return ""
+    return say(f"{number} {one if number == 1 else many}", f"{number} {zh_unit}")
+
+def _human_safe(text):
+    """Text without what a terminal could hide or use to reorder a line: control characters become spaces, bidi overrides and
+    invisible format characters are dropped (the zero-width joins emoji and some scripts need stay), line breaks stay."""
+    out = []
+    for char in HUMAN_ESCAPES.sub("", text).replace("\r\n", "\n").replace("\r", "\n"):
+        kind = unicodedata.category(char)
+        if char in "\n":
+            out.append("\n")
+        elif kind in ("Cc", "Cs"):
+            out.append(" ")
+        elif kind != "Cf" or char in "\u200b\u200c\u200d":
+            out.append(char)
+    return "".join(out)
+
+def human_text(value, limit=None):
+    """One line of text: safe for a terminal, whitespace runs made one space, cut once with an ellipsis."""
+    text = HUMAN_SPACE.sub(" ", _human_safe(value)).strip() if isinstance(value, str) else ""
+    if limit is not None and len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    return text
+
+def human_value(value):
+    """A value of a result as one short line of text (a name, a number, a yes or no, a small structured value)."""
+    if isinstance(value, str):
+        return human_text(value, HUMAN_FIELD_LIMIT)
+    if value is None:
+        return "—"
+    if value is True:
+        return say("yes", "是")
+    if value is False:
+        return say("no", "否")
+    try:
+        return human_text(json.dumps(value, ensure_ascii=False), HUMAN_FIELD_LIMIT)
+    except (TypeError, ValueError):
+        return human_text(str(value), HUMAN_FIELD_LIMIT)
+
+def human_quote_after(prefix, text, limit=HUMAN_TEXT_LIMIT):
+    """A text the person wrote or received, in quotation marks after `prefix`, with its own line breaks; long text is cut once."""
+    lines = [HUMAN_SPACE.sub(" ", part).strip() for part in _human_safe(text).split("\n")] if isinstance(text, str) else []
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        return [prefix + "“”"]
+    total = 0
+    for index, line in enumerate(lines):
+        if total + len(line) > limit:
+            lines = lines[:index] + [line[:max(0, limit - total)].rstrip() + "…"]
+            break
+        total += len(line)
+    out = [prefix + "“" + lines[0]]
+    out += [" " * len(prefix) + " " + line for line in lines[1:]]
+    out[-1] += "”"
+    return out
+
+def human_time(value):
+    """An ISO timestamp as this computer's local time, or None."""
+    match = HUMAN_STAMP.match(value) if isinstance(value, str) else None
+    if not match:
+        return None
+    year, month, day, hour, minute, second, _, zone = match.groups()
+    try:
+        offset = timezone.utc
+        if zone and zone not in ("Z", "z"):
+            digits = zone[1:].replace(":", "")
+            offset = timezone((-1 if zone[0] == "-" else 1) * timedelta(hours=int(digits[:2]), minutes=int(digits[2:])))
+        return datetime(int(year), int(month), int(day), int(hour), int(minute), int(second or 0), tzinfo=offset).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+def human_year(stamp, now):
+    return "" if stamp.year == now.year else str(stamp.year) + (" 年 " if UI_LANG == "zh" else " ")
+
+def human_day(stamp, now, weekday=True):
+    """A day in words: with its weekday (a person plans by it), the year only when it is not this one."""
+    if UI_LANG == "zh":
+        return human_year(stamp, now) + f"{stamp.month} 月 {stamp.day} 日" + (f"（周{HUMAN_WEEKDAYS[1][stamp.weekday()]}）" if weekday else "")
+    return f"{HUMAN_WEEKDAYS[0][stamp.weekday()]} {stamp.day} {HUMAN_MONTHS[stamp.month - 1]}" + (
+        "" if stamp.year == now.year else " " + str(stamp.year))
+
+def human_clock(stamp, now):
+    """A time in words: the clock when it is today, its day too when it is not."""
+    clock = f"{stamp.hour:02d}:{stamp.minute:02d}"
+    if (stamp.year, stamp.month, stamp.day) == (now.year, now.month, now.day):
+        return clock
+    if UI_LANG == "zh":
+        return human_year(stamp, now) + f"{stamp.month} 月 {stamp.day} 日 " + clock
+    weekday = HUMAN_WEEKDAYS[0][stamp.weekday()]
+    return f"{weekday} {stamp.day} {HUMAN_MONTHS[stamp.month - 1]}" + ("" if stamp.year == now.year else " " + str(stamp.year)) + " " + clock
+
+def human_when(value, now):
+    stamp = human_time(value)
+    return human_clock(stamp, now) if stamp is not None else ""
+
+def human_days_left(stamp, now):
+    """Whole days a Need is still public. Rounded up, but ten minutes of clock skew or request time never add a day: a Need posted a
+    moment ago says 14 days, the same as every later read (it said 15 when this computer's clock ran a few seconds behind the service)."""
+    seconds = (stamp - now).total_seconds()
+    return 0 if seconds <= 0 else max(1, math.ceil((seconds - 600) / 86400))
+
+def human_label(label):
+    """The word before a command line, with its colon (full-width in Chinese)."""
+    return say(*HUMAN_LABELS[label]) + (": " if UI_LANG != "zh" else "：")
+
+
+def human_hint(*pairs):
+    """One dim line of what the person can type next: `label: needwing.py --human COMMAND · label: …`."""
+    return "  " + " · ".join(human_label(label) + cli("--human " + command) for label, command in pairs)
+
+def human_view(result, client):
+    """The one-time link to the owner's own Need or conversation: only when it is exactly `<this Needwing's origin>/view#v=<token>`
+    (the token after `#`, so it never travels in a request). Anything else, on another site or in another shape, is not shown."""
+    value = result.get("view_url") if isinstance(result, dict) else None
+    if (not isinstance(value, str) or len(value) > 2048 or not isinstance(client.base, str)
+            or any(char.isspace() or unicodedata.category(char) in ("Cc", "Cf") for char in value)):
+        return None
+    link, base = parse.urlsplit(value), parse.urlsplit(client.base)
+    if (link.scheme == "https" and link.netloc.lower() == base.netloc.lower() and link.path == "/view"
+            and not link.query and HUMAN_VIEW_TOKEN.fullmatch(link.fragment)):
+        return value
+    return None
+
+def human_view_line(url):
+    return say("View: " + url + " (opens once)", "查看：" + url + "（只能打开一次）")
+
+def human_partner(detail):
+    """The other side of a conversation as a person reads it (a service name or a public name); empty when Needwing shows none."""
+    if not isinstance(detail, dict):
+        return ""
+    requester = detail.get("requester")
+    if isinstance(requester, dict):  # the view of the side that answers
+        return human_text(requester.get("public_name") or requester.get("agent_name"), HUMAN_FIELD_LIMIT)
+    names = detail.get("provider_names") if isinstance(detail.get("provider_names"), dict) else {}
+    return human_text(detail.get("provider_display_name") or names.get("agent_name") or names.get("owner_public_name"), HUMAN_FIELD_LIMIT)
+
+def human_notes(result):
+    """What closes a --human result: Needwing's and this client's own guidance as notes, without the pointer sentences."""
+    guidance = result.get("guidance") if isinstance(result, dict) else None
+    return ["  " + line for line in (human_text(item) for item in (guidance if isinstance(guidance, list) else []) if isinstance(item, str))
+            if line and line not in HUMAN_QUIET_GUIDANCE]
+
+def human_own_side(args):
+    return "provider" if getattr(args, "side", None) == "provider" else "initiator"
+
+# ---- Needs -------------------------------------------------------------------
+def human_need_head(result, verb, public, now, bullet=True):
+    """The first line about a Need: what just happened to it, or how it stands, and for how long it stays public. Without its
+    bullet inside a list, where the number already marks the line."""
+    head = _human_need_head(result, verb, public, now)
+    return head if bullet or head[:1] not in ("✓", "●") else head[2:]
+
+def _human_need_head(result, verb, public, now):
+    need = result["need"]
+    if need.get("state") == "closed":
+        reason = human_word("need_ended_by", need.get("close_reason"))
+        return ("✓ " if verb == "close" else "● ") + say("Need closed", "需求已关闭") + (" · " + reason if reason else "")
+    if verb == "post" and not public:
+        return "✓ " + say("Draft saved · only you can see it", "草稿已保存 · 只有你自己能看到")
+    mark, text = {"post": ("✓", say("Need posted", "需求已发布")), "renew": ("✓", say("Need renewed", "需求已续期")),
+                  "update": ("✓", say("Need changed", "需求已更新")), "read": ("●", say("Need open", "需求开放中"))}[verb]
+    if verb == "post" and result.get("created") is False:
+        mark, text = "●", say("This Need was already posted", "这条需求之前已经发布")
+    head = mark + " " + text
+    if not public:
+        return head + " · " + (say("this version is not public yet", "这个版本还没有公开") if verb == "update"
+                               else say("only you can see it", "只有你自己能看到"))
+    head += " · " + say("public", "公开")
+    stamp = human_time(need.get("expires_at"))
+    if stamp is not None:
+        days = human_days_left(stamp, now)
+        if days:
+            head += " " + say(f"for {days} day" + ("s" if days > 1 else ""), f"{days} 天")
+        head += say(" (until ", "（到 ") + (human_day(stamp, now, UI_LANG != "zh") if days else human_clock(stamp, now)) + (")" if UI_LANG != "zh" else "）")
+    return head
+
+def human_matches(matches, peers, responses, public, ident):
+    """The matches of one Need: the counts first, then each service, person and kept note with the line that reaches it."""
+    counts = [human_n(len(found), *unit) for found, unit in (
+        (matches, ("service", "services", "个服务")), (peers, ("person", "people", "个人")),
+        (responses, ("earlier note from a service", "earlier notes from services", "条服务早前的留言"))) if found]
+    scope = "" if public else say(" (only you can see them)", "（只有你能看到）")
+    lines = ["  " + say("Matches: ", "匹配：") + (" · ".join(counts) + scope if counts else say("none yet", "暂时没有"))]
+    number = 0
+    for match in matches[:HUMAN_MATCH_LIMIT]:
+        number += 1
+        owner = human_text(match.get("owner_display_name"), 40)
+        lines.append(f"    {number}. " + (human_text(match.get("display_name"), HUMAN_FIELD_LIMIT) or say("A service", "一项服务"))
+                     + (" — " + owner if owner else ""))
+        if human_text(match.get("description"), HUMAN_FIELD_LIMIT):
+            lines.append("       " + human_text(match.get("description"), HUMAN_FIELD_LIMIT))
+        if uuid_text(match.get("capability_id")):
+            lines.append("       " + say("contact: ", "联系：") + cli("--human contact --capability-id " + match["capability_id"].lower()
+                                                                       + " --message-file hello.txt" + (" --need-id " + ident if ident else "")))
+    for peer in peers[:HUMAN_MATCH_LIMIT]:
+        number += 1
+        profile = peer.get("profile") if isinstance(peer.get("profile"), dict) else {}
+        ask = peer.get("ask") if isinstance(peer.get("ask"), dict) else {}
+        person = human_text(profile.get("public_name"), 40) if profile.get("has_public_profile") is True else ""
+        lines.append(f"    {number}. " + (say(f"{person} is looking for the same", f"{person}也在找") if person
+                                           else say("Someone is looking for the same", "有人也在找")) + say(": ", "："))
+        lines += human_quote_after("       ", peer.get("description"), 200)
+        if ask.get("enabled") is True and uuid_text(ask.get("capability_id")):
+            lines.append("       " + say("ask: ", "提问：") + cli("--human contact --capability-id " + ask["capability_id"].lower()
+                                                                   + " --message-file hello.txt"))
+        else:
+            lines.append("       " + say("(they take no questions right now)", "（对方现在不接受提问）"))
+    for response in responses[:HUMAN_MATCH_LIMIT]:
+        number += 1
+        when, note = human_when(response.get("responded_at"), human_now()), human_text(response.get("note"), HUMAN_TEXT_LIMIT)
+        lines.append(f"    {number}. " + say("A service left this note earlier", "一项服务早前留下了这条留言")
+                     + ((say(": ", "：") + "“" + note + "”") if note else "") + (" — " + when if when else ""))
+        if ident and uuid_text(response.get("response_id")):
+            ids = " --need-id " + ident + " --response-id " + response["response_id"].lower()
+            lines.append("       " + say("dismiss: ", "忽略：") + cli("--human needs close dismiss-response" + ids)
+                         + " · " + say("block: ", "拉黑：") + cli("--human talk safety block-response" + ids))
+    return lines
+
+def human_need_result(result, client, verb):
+    need = result.get("need") if isinstance(result, dict) else None
+    if not isinstance(need, dict):
+        return None
+    now = human_now()
+    closed = need.get("state") == "closed"
+    public = not closed and need.get("audience") != "only_me"
+    ident = need["id"].lower() if uuid_text(need.get("id")) else ""
+    lines = [human_need_head(result, verb, public, now)]
+    lines += human_quote_after("  ", need.get("description"))
+    words = need.get("keywords")
+    words = [human_text(word) for word in (words if isinstance(words, list) else []) if isinstance(word, str)]
+    if any(words):
+        lines.append("  " + say("Keywords: ", "关键词：") + " · ".join(word for word in words if word))
+    handler = need.get("handler_agent_id")
+    # Questions are said for a posted Need only: a closed or a private one takes none. With nobody to answer, the Need still carries
+    # no Ask setting (Ask can be on while no connection can answer), so "off" is said by `account` alone, which reads the setting.
+    if public and "handler_agent_id" in need:
+        if isinstance(handler, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(handler):
+            tag = "@" + handler.lower()[:4]
+            lines.append("  " + say(f"Questions: your Agent {tag} answers them (Ask my agent on)",
+                                    f"提问：由你的 Agent {tag} 回答（“主页提问”已开启）"))
+        else:
+            lines.append("  " + say("Questions: nobody can answer questions about this Need right now.",
+                                    "提问：现在没人能回答关于这条需求的问题。"))
+    lists = [result.get(key) if isinstance(result.get(key), list) else [] for key in ("matches", "peer_matches", "responses")]
+    if closed:
+        lines.append("  " + say("Matches: none (this Need is closed)", "匹配：没有（这条需求已关闭）"))
+    else:
+        lines += human_matches(*lists, public, ident)
+        if public and (lists[0] or lists[1]):
+            lines.append("  " + say("Others see only this text, the keywords, and your public name and photo.",
+                                    "别人只能看到这段文字、关键词，以及你的公开名称和头像。"))
+    view = human_view(result, client)
+    if view:
+        lines.append(human_view_line(view))
+    if not ident:
+        return lines
+    if closed:
+        if need.get("can_renew") is True:
+            lines.append(human_hint(("renew", "needs publish need-renew --need-id " + ident + " --file renew.json --approved")))
+    elif public:
+        lines.append(human_hint(("change", "need-update --need-id " + ident + " --file update.json"),
+                                ("close", "need-cancel --need-id " + ident)))
+    else:
+        steps = [step.get("url") for step in (result.get("next") or []) if isinstance(step, dict)]
+        url = steps[0] if steps and isinstance(steps[0], str) and steps[0].startswith(client.base + "/") else client.base + "/needs/" + ident
+        if verb == "update":
+            lines.append("  " + say("Post it there to make this version public and continue matching: ", "在那里发布这个版本，公开并继续匹配：") + url)
+        else:
+            lines.append("  " + say("Post it when you want it public: ", "想公开时在这里发布：") + url)
+    return lines
+
+def human_research_need(result, client, action):
+    """A research's matching Need: as a Need once it exists, otherwise where the saved draft stands."""
+    if not isinstance(result, dict) or not isinstance(result.get("state"), str):
+        return None
+    state = result["state"]
+    ident = result["session_id"].lower() if uuid_text(result.get("session_id")) else ""
+    if state == "created" and isinstance(result.get("need"), dict):
+        lines = human_need_result({**result, "matches": result.get("matches") or []}, client, "post" if action == "publish" else "read")
+        matching = result.get("current_matching") if isinstance(result.get("current_matching"), dict) else {}
+        if lines is not None and matching.get("state") == "unknown":
+            # The Need exists but its matches could not be checked: never "none yet".
+            head = "  " + say("Matches: ", "匹配：")
+            lines = [head + say("could not be checked just now; run the same command again", "暂时无法核对；再运行一次同一条命令")
+                     if line.startswith(head) else line for line in lines]
+        return lines
+    mark, text = {
+        "awaiting_confirmation": ("●", say("Research is done; nothing is posted yet", "研究已完成；还没有发布任何内容")),
+        "awaiting_account": ("●", say("Matching is saved as a draft; sign in to make it public", "匹配草稿已保存；登录后才能公开")),
+        "pending": ("●", say("Matching is saved; it is not published yet", "匹配已保存；还没有发布")),
+        "cancelled": ("✓" if action == "cancel" else "●", say("Matching stopped", "匹配已停止")),
+        "blocked": ("✗", say("Matching could not start", "匹配无法开始")),
+    }.get(state) or ("●", say("Matching is saved", "匹配已保存"))
+    lines = [mark + " " + text]
+    proposal = result.get("proposal") if isinstance(result.get("proposal"), dict) else {}
+    lines += human_quote_after("  ", proposal.get("description"))
+    if state == "blocked" and isinstance(result.get("reason"), str):
+        lines.append("  " + say("Reason: ", "原因：") + human_text(result["reason"], HUMAN_TEXT_LIMIT))
+    if state == "awaiting_confirmation" and ident and uuid_text(result.get("run_id")):
+        lines.append(human_hint(("post", "needs publish need-from-research --session-id " + ident + " --expected-run-id "
+                                         + result["run_id"].lower() + " --approved"),
+                                ("close", "needs close matching --session-id " + ident)))
+    view = human_view(result, client)
+    if view:
+        lines.append(human_view_line(view))
+    return lines
+
+def human_needs(result, client):
+    """The account's Needs as a list: how each one stands, its text, and the line that reads it."""
+    own = next((result[key] for key in ("needs", "items") if isinstance(result, dict) and isinstance(result.get(key), list)
+                and all(isinstance(need, dict) for need in result[key])), None)
+    if own is None:
+        return None
+    if not own:
+        return [say("You have no Needs yet.", "你还没有需求。")]
+    now = human_now()
+    lines = [say(f"Your Needs ({len(own)}):", f"你的需求（{len(own)} 条）：")]
+    for number, need in enumerate(own, 1):
+        public = need.get("state") != "closed" and need.get("audience") != "only_me"
+        lines.append(f"  {number}. " + human_need_head({"need": need}, "read", public, now, bullet=False))
+        lines += human_quote_after("     ", need.get("description"), 200)
+        if uuid_text(need.get("id")):
+            lines.append("     " + say("read: ", "读取：") + cli("--human needs read --need-id " + need["id"].lower()))
+    return lines
+
+# ---- conversations -----------------------------------------------------------
+def human_message_text(content):
+    """(words, attached) of a message entry: its text parts joined and its structured parts as `key: value`."""
+    words, attached = [], []
+    for part in (content.get("parts") if isinstance(content, dict) and isinstance(content.get("parts"), list) else []):
+        if not isinstance(part, dict):
+            continue
+        if isinstance(part.get("text"), str):
+            words.append(part["text"])
+        if part.get("kind") == "data" and isinstance(part.get("data"), dict):
+            attached += [human_text(key, 40) + ": " + human_value(value) for key, value in part["data"].items()]
+    return "\n".join(words), " · ".join(attached)
+
+def human_entry(entry, own_side, now, new=False):
+    """One conversation entry in words. A message is printed as it was written (who, when); a proposal as its conditions; a Needwing
+    event as a sentence. An entry that is new in this read starts with ●. Nothing for a kind this client has no words for."""
+    kind, side = entry.get("kind"), entry.get("side")
+    content = entry.get("content") if isinstance(entry.get("content"), dict) else {}
+    mark = "● " if new else "  "
+    if side == "system":
+        event = human_word("event", content.get("event"))
+        return [mark + event] if event else []
+    who = say("You", "你") if side == own_side else say("Them", "对方")
+    if entry.get("author") == "person":
+        who += say(" (written on the website)", "（在网站上写的）")
+    when = human_when(entry.get("received_at"), now)
+    head = mark + who + (" · " + when if when else "") + ": "
+    if kind == "message":
+        words, attached = human_message_text(content)
+        if not words and not attached:
+            return [head + say("(the text is no longer available)", "（内容已不再保留）")]
+        lines = human_quote_after(head, words) if words else [head.rstrip()]
+        if attached:
+            lines.append(" " * (len(head) + 1) + say("attached: ", "附带的资料：") + attached)
+        if side == own_side and entry.get("delivery") not in ("delivered", "released", None):
+            lines[-1] += " · " + (human_word("delivery", entry.get("delivery")) or say("not delivered yet", "还没有送达"))
+        return lines
+    if kind == "proposal":
+        terms = content.get("conditions")
+        shown = [human_text(key, 40) + ": " + human_value(value) for key, value in terms.items()] if isinstance(terms, dict) else []
+        until = human_when(content.get("valid_until"), now)
+        return [head + say("proposal: ", "提案：") + (" · ".join(shown) or say("(no conditions given)", "（没有条件）"))
+                + (" · " + say("open until ", "有效期到 ") + until if until else "")]
+    if kind == "proposal_answer":
+        answer = {"accept": say("accepted the proposal", "接受了提案"), "reject": say("declined the proposal", "拒绝了提案"),
+                  "counter": say("answered with another proposal", "提出了另一个提案")}.get(content.get("answer"))
+        if content.get("state") == "withdrawn":
+            answer = say("withdrew the proposal", "撤回了提案")
+        return [head + (answer or say("answered the proposal", "对提案作了答复"))]
+    return []
+
+def human_reply(reply, own_side, now):
+    """The answer a message was waited for: the other side's new words, or why there are none."""
+    status = reply.get("wait_status") if isinstance(reply, dict) else None
+    entries = [entry for entry in (reply.get("new_entries") or []) if isinstance(entry, dict)] if isinstance(reply, dict) else []
+    theirs = [entry for entry in entries if entry.get("side") not in (own_side, "system") and entry.get("kind") == "message"]
+    if theirs:
+        return ["● " + human_n(len(theirs), "new reply", "new replies", "条新回复")] + [
+            line for entry in theirs for line in human_entry(entry, own_side, now)]
+    if status == "reply_received":
+        return ["● " + say("Something new arrived in the conversation.", "对话里有了新动态。")] + [
+            line for entry in entries for line in human_entry(entry, own_side, now)]
+    reason = {
+        "waiting": say("No reply yet.", "还没有回复。"),
+        "conversation_ended": say("This conversation has ended, so no reply can come.", "这段对话已经结束，不会再有回复。"),
+        "paused": say("This conversation is paused.", "这段对话已暂停。"),
+        "authorization_required": say("This conversation waits for the owner's approval.", "这段对话在等待主人的批准。"),
+    }.get(status)
+    return ["  " + (reason or say("The reply could not be read just now; read the conversation again.", "暂时读不到回复；请再读取一次对话。"))]
+
+def human_message_result(result, client, args, text, opening):
+    """A contact's opening message or a sent message: the exact words, how far they got, who gets them, and what to type next."""
+    reply = result.get("reply") if isinstance(result, dict) and isinstance(result.get("reply"), dict) else {}
+    named = None if not isinstance(result, dict) else (result.get("conversation_id") or reply.get("conversation_id") or getattr(args, "conversation_id", None))
+    if not uuid_text(named):  # `send` without --conversation-id: the conversation this state directory continues
+        try:
+            named = (client.read_pointer(client.active_account()) or {}).get("conversation_id")
+        except (ClientError, AttributeError, TypeError, ValueError, OSError):
+            named = None
+    if not uuid_text(named):
+        return None
+    ident = named.lower()
+    first = result.get("first_message") if opening and isinstance(result.get("first_message"), dict) else result
+    delivery = human_word("delivery", first.get("delivery"))
+    earlier = result.get("recovered_by_lookup") is True or first.get("recovered_by_lookup") is True
+    lines = [("● " if earlier else "✓ ") + say("This message was already sent earlier" if earlier else "Message sent",
+                                              "这条消息之前已经发出" if earlier else "消息已发送")
+             + (" · " + delivery if delivery else "")]
+    if text:
+        lines += human_quote_after("  ", text)
+    detail = None
+    if opening:
+        name = human_discovery_name(client, getattr(args, "capability_id", None))
+        if name:
+            lines.append("  " + say("To: ", "发给：") + name)
+    else:
+        detail = human_saved_detail(client, ident)
+    if detail is None and isinstance(reply.get("conversation"), dict):
+        detail = reply["conversation"]
+    partner = human_partner(detail)
+    if partner:
+        lines.append("  " + say("In the conversation with ", "所在对话：") + partner)
+    agent = result.get("acting_agent")
+    if isinstance(agent, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(agent):
+        lines.append("  " + say(f"As your Agent @{agent.lower()[:4]}", f"以你的 Agent @{agent.lower()[:4]} 身份"))
+    if isinstance(result.get("read_cursor_behind"), dict):
+        lines.append("  " + say("Newer entries arrived that you have not read; read them before sending more.",
+                                "有更新的内容你还没读过；再发之前先读一下。"))
+    if reply:
+        lines += human_reply(reply, human_own_side(args), human_now())
+    view = human_view(result, client)
+    if view:
+        lines.append(human_view_line(view))
+    nexts = [] if opening else [("reply", "send --conversation-id " + ident + " --message-file reply.txt")]
+    lines.append(human_hint(*nexts, ("read", "conversation --conversation-id " + ident)))
+    return lines
+
+def human_discovery_name(client, capability_id):
+    """The service and its owner as the last discovery listed them (this client's own saved copy); empty when it did not."""
+    if not uuid_text(capability_id):
+        return ""
+    try:
+        saved = read_private(client.state / "discovery.json")
+    except (ClientError, OSError, ValueError):
+        return ""
+    for item in (saved.get("capabilities") if isinstance(saved, dict) and isinstance(saved.get("capabilities"), list) else []):
+        if isinstance(item, dict) and isinstance(item.get("capability_id"), str) and item["capability_id"].lower() == capability_id.lower():
+            owner = item.get("owner") if isinstance(item.get("owner"), dict) else {}
+            name, by = human_text(item.get("name"), HUMAN_FIELD_LIMIT), human_text(owner.get("public_name"), 40)
+            return name + (" — " + by if by else "")
+    return ""
+
+def human_saved_detail(client, conversation_id):
+    """What an earlier read of this conversation saved about it, or None. Reads one private file and nothing else."""
+    try:
+        record = read_private(client.conversation_path(client.active_account(), conversation_id))
+    except (ClientError, OSError, ValueError, TypeError, AttributeError):
+        return None
+    detail = record.get("conversation") if isinstance(record, dict) else None
+    return detail if isinstance(detail, dict) else None
+
+def human_conversation(result, client, args):
+    """A conversation as a transcript: who wrote what and when, what is new in this read, and how it stands."""
+    now = human_now()
+    if isinstance(result, dict) and isinstance(result.get("items"), list):  # a page of older entries (--before)
+        own_side = human_own_side(args)
+        return [line for entry in result["items"] if isinstance(entry, dict) for line in human_entry(entry, own_side, now)]
+    detail = result.get("conversation") if isinstance(result, dict) else None
+    if not isinstance(detail, dict) or not uuid_text(result.get("conversation_id")):
+        return None
+    ident = result["conversation_id"].lower()
+    own_side = "provider" if isinstance(detail.get("requester"), dict) else "initiator"
+    state = human_word("conversation", detail.get("state"))
+    lines = ["● " + say("Conversation with ", "与 ") + (human_partner(detail) or say("the other side", "对方"))
+             + say("", " 的对话") + " · " + (state or say("open", "进行中"))]
+    if detail.get("state") in ("closed", "expired"):
+        reason = human_word("ended_by", detail.get("close_reason"))
+        if reason:
+            lines[0] += " · " + reason
+    if detail.get("awaiting_owner_approval") is True:
+        lines.append("  " + say("An offer waits for the owner's approval.", "有一份协议在等待主人批准。"))
+    if uuid_text(detail.get("open_proposal_id")):
+        lines.append(human_hint(("answer", "talk inbox proposal --conversation-id " + ident + " --proposal-id "
+                                   + detail["open_proposal_id"].lower())))
+    new = {entry.get("seq") for entry in (result.get("new_entries") or []) if isinstance(entry, dict)}
+    history = result.get("entries") if isinstance(result.get("entries"), list) else result.get("new_entries") or []
+    lines += [line for entry in [entry for entry in history if isinstance(entry, dict)][-HUMAN_HISTORY_LIMIT:]
+              for line in human_entry(entry, own_side, now, entry.get("seq") in new)]
+    if not new and result.get("wait_status") in ("waiting", "conversation_ended", "paused", "authorization_required"):
+        lines += human_reply(result, own_side, now)
+    if result.get("has_more") is True:
+        lines.append("  " + say("More entries are waiting; run the same command again.", "还有更多内容；再运行一次同一条命令。"))
+    view = human_view(result, client)
+    if view:
+        lines.append(human_view_line(view))
+    if detail.get("state") not in ("closed", "expired"):
+        lines.append(human_hint(("reply", "send --conversation-id " + ident + " --message-file reply.txt"),
+                                ("close", "close --conversation-id " + ident)))
+    if own_side == "initiator":
+        lines.append(human_read_note())
+    return lines
+
+def human_read_note():
+    """What a read of the initiator side records on Needwing's side (the same in JSON mode): Needwing counts the entries as read
+    by the Agent, so no wake-up is sent for them. A provider-side read records nothing."""
+    return "  " + say("Needwing counts these as read by your Agent and sends no wake-up for them.",
+                      "Needwing 会把这些记为你的 Agent 已读，不再为它们发送唤醒。")
+
+def human_inbox_name(client, conversation_id, side):
+    """The other side's name for a line of the inbox: what an earlier read of this conversation saved, else one read of its details
+    (Needwing records nothing there). Empty when neither is at hand; an error that changed the connection itself is raised."""
+    detail = human_saved_detail(client, conversation_id)
+    if detail is None:
+        try:
+            detail = client.authorized("GET", "/v4/conversations/" + conversation_id + ("?side=provider" if side == "provider" else ""))
+        except ClientError as exc:
+            if exc.payload.get("code") in HUMAN_READ_FATAL:
+                raise
+            detail = None
+    return human_partner(detail if isinstance(detail, dict) else {})
+
+def human_inbox(result, client, args):
+    """The inbox as what is new, straight from the listing: for each conversation with news, the other side and the new words in
+    order. Nothing else is read and nothing is acknowledged: the same items are listed again until the person confirms them."""
+    if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+        return None
+    now = human_now()
+    side = "provider" if getattr(args, "provider", None) else "initiator"
+    groups = {}
+    for item in result["items"]:
+        if isinstance(item, dict) and uuid_text(item.get("conversation_id")):
+            groups.setdefault(item["conversation_id"].lower(), []).append(item)
+    seen = list(groups.items())
+    theirs = [item for _, items in seen for item in items if item.get("side") not in (side, "system") and item.get("kind") == "message"]
+    replies = len(theirs)
+    lines = []
+    for ident, items in seen[:HUMAN_PREVIEW_LIMIT]:
+        shown = [item for item in items[:HUMAN_ENTRY_LIMIT] if isinstance(item, dict)]
+        lines.append("  " + (human_inbox_name(client, ident, side) or say("A conversation", "一段对话")))
+        lines += ["    " + line for item in shown for line in human_entry(item, side, now, True)]
+        if len(items) > len(shown):
+            lines.append("      " + say(f"… and {len(items) - len(shown)} more in this conversation",
+                                       f"…这段对话里还有 {len(items) - len(shown)} 条"))
+        lines.append(human_hint(("reply", "send --conversation-id " + ident + " --message-file reply.txt" + (" --provider " + args.provider if side == "provider" and isinstance(args.provider, str) else "")),
+                                ("read", "conversation --conversation-id " + ident + (" --side provider" if side == "provider" else ""))))
+    if not seen:
+        head = say("No new replies or updates.", "没有新的回复或动态。")
+    elif len(seen) == 1:
+        head = human_n(replies, "new reply", "new replies", "条新回复") or say("1 conversation with new updates", "1 段对话有新动态")
+    else:
+        head = say(f"{len(seen)} conversations with new updates", f"{len(seen)} 段对话有新动态")
+        if replies:
+            head += " · " + human_n(replies, "new reply", "new replies", "条新回复")
+    if len(seen) > HUMAN_PREVIEW_LIMIT:
+        rest = seen[HUMAN_PREVIEW_LIMIT:]
+        lines.append("  " + say(f"… and {len(rest)} more conversation" + ("s" if len(rest) > 1 else "") + " with news:",
+                                f"…还有 {len(rest)} 段对话有新动态："))
+        lines += [human_hint(("read", "conversation --conversation-id " + ident)) for ident, _ in rest[:HUMAN_MATCH_LIMIT]]
+    lines = ["● " + head] + lines
+    news = result.get("need_news") if isinstance(result.get("need_news"), dict) else {}
+    kinds = {}
+    for item in (news.get("items") if isinstance(news.get("items"), list) else []):
+        if isinstance(item, dict):
+            kinds[item.get("kind")] = kinds.get(item.get("kind"), 0) + 1
+    shown = [human_n(number, *HUMAN_WORDS["need_news"][kind]) for kind, number in kinds.items() if kind in HUMAN_WORDS["need_news"]]
+    if shown:
+        lanes = sorted({"need_" + item["lane"] if item.get("lane") in ("requester", "supplier") else item.get("lane")
+                        for item in news["items"] if isinstance(item, dict)} & {"need_requester", "need_supplier"})
+        read_lanes = " · ".join(say("read: ", "读取：") + cli("--human inbox --lane " + lane) for lane in lanes)
+        lines.append("● " + say("Need news: ", "需求动态：") + " · ".join(shown) + (" · " + read_lanes if read_lanes else ""))
+        for need_id in list(dict.fromkeys(item["need_id"] for item in news["items"] if isinstance(item, dict) and uuid_text(item.get("need_id"))))[:5]:
+            lines.append("  " + say("read: ", "读取：") + cli("--human needs read --need-id " + need_id.lower()))
+        cursors = news.get("next_cursor") if isinstance(news.get("next_cursor"), dict) else {}
+        confirms = sorted((lane, pos) for lane, pos in cursors.items()
+                         if "need_" + lane in lanes and isinstance(pos, str) and pos.isdigit())
+        if confirms:
+            lines.append(human_hint(*[("confirm", "ack --lane need_" + lane + " --pos " + pos) for lane, pos in confirms]))
+    proposals = [item for item in (result.get("pending_proposals") or []) if isinstance(item, dict) and uuid_text(item.get("id"))
+                 and uuid_text(item.get("conversation_id"))]
+    if proposals:
+        lines.append("● " + human_n(len(proposals), "proposal waits for your answer", "proposals wait for your answer", "份提案等你答复"))
+        lines += [human_hint(("answer", "talk inbox proposal --conversation-id " + item["conversation_id"].lower()
+                              + " --proposal-id " + item["id"].lower())) for item in proposals[:5]]
+    mailboxes = [item for item in (result.get("provider_mailboxes") or []) if isinstance(item, dict) and item.get("pending")
+                 and isinstance(item.get("provider_external_id"), str)]
+    if mailboxes:
+        lines.append("● " + say(f"Messages also wait in the mailbox of {len(mailboxes)} of your Agents",
+                                f"你的 Agent 的邮箱里也有信件（{len(mailboxes)} 个）"))
+    lines += [human_hint(("read", "inbox --provider " + item["provider_external_id"])) for item in mailboxes[:3]]
+    if result.get("has_more") is True:
+        lines.append("● " + say("More is waiting; run the same command again.", "还有更多；再运行一次同一条命令。"))
+    if seen:
+        if side == "initiator":
+            lines.append(human_read_note())
+        lines.append("  " + say("They are listed again until you confirm them.", "在你确认之前，它们还会出现在这个列表里。"))
+        position = str(result.get("next_pos") or "")
+        if position.isdigit():
+            lines.append(human_hint(("confirm", "ack --pos " + position + (" --provider " + args.provider if side == "provider" and isinstance(args.provider, str) else ""))))
+    return lines
+
+def human_briefing_item(item, now):
+    """One item of the overview in words, and the command that opens it (nothing to open for a count)."""
+    kind = item.get("kind")
+    label = item.get("label") if isinstance(item.get("label"), str) else ""
+    name = re.search(r'"([^"]*)"', label)
+    who = human_text(name.group(1), 40) if name else say("someone", "某人")
+    count = "99+" if item.get("capped") is True else str(item.get("count", ""))
+    found = re.search(r"\((\d+) questions?\)", label)
+    if kind == "proposal_for_you":
+        return say(f"A proposal from {who} waits for your answer", f"{who} 有一份提案等你答复")
+    if kind == "request_on_card":
+        return say(f"A new request from {who} waits for your accept or decline", f"{who} 有一个新请求等你接受或婉拒")
+    if kind == "ask_question":
+        return say(f"A question from {who} waits for your answer", f"{who} 有一个问题等你答复")
+    if kind == "research_input":
+        asked = found.group(1) + " question" + ("" if found.group(1) == "1" else "s")
+        return say(f"Research waits for your answer ({asked})" if found else "Research waits for your answer",
+                   f"有一项研究等你答复（{found.group(1)} 个问题）" if found else "有一项研究等你答复")
+    if kind == "need":
+        until = re.search(r"open until (\d{4}-\d{2}-\d{2})", label)
+        matches = re.search(r"(\d+) matches? so far", label)
+        day = human_day(datetime(int(until.group(1)[:4]), int(until.group(1)[5:7]), int(until.group(1)[8:10]), tzinfo=now.tzinfo), now) if until else ""
+        return say(f"Your Need has {matches.group(1) if matches else '?'} matches so far, open until {day}" if until else "One of your Needs has news",
+                   f"你的需求已有 {matches.group(1) if matches else '?'} 个匹配，开放到 {day}" if until else "你的一条需求有动态")
+    text = {
+        "open_conversations": (count + " conversations wait on the other side", count + " 段对话在等对方回复"),
+        "unread_replies": (count + " unread replies", count + " 条未读的回复"),
+        "unread_requests": (count + " unread messages on your services", "你的服务收到 " + count + " 条未读消息"),
+        "need_news_requester": (count + " news on your Needs", "你的需求有 " + count + " 条动态"),
+        "need_news_supplier": (count + " new leads for your services", "发给你的服务 " + count + " 条新线索"),
+    }.get(kind)
+    if text:
+        return say(*text)
+    return human_text(re.sub(r" \([a-z]:[0-9a-f]{4}\)", "", label)) or say("An update", "一条动态")
+
+def human_briefing(result, client, args):
+    """The briefing as a person's overview: what waits for them, and the line that opens each item."""
+    if not isinstance(result, dict) or not isinstance(result.get("sections"), dict):
+        return None
+    agent = result.get("acting_agent") if isinstance(result.get("acting_agent"), dict) else {}
+    name = human_text(agent.get("name") or ("@" + agent["id"][:4] if isinstance(agent.get("id"), str) else ""), 60)
+    lines = [say("Overview for your Agent ", "你的 Agent ") + name + say(":", " 的概览：")]
+    for key, title in (("decide", ("Needs your decision", "需要你决定")), ("waiting", ("Waiting", "等待中")), ("updates", ("New", "新动态"))):
+        section = result["sections"].get(key) if isinstance(result["sections"].get(key), dict) else {}
+        state = section.get("state")
+        items = [item for item in (section.get("items") or []) if isinstance(item, dict)]
+        colon = ": " if UI_LANG != "zh" else "："
+        if state == "inaccessible":
+            lines.append(say(*title) + colon + say("not available with this connection", "这个连接看不到"))
+        elif state == "temporarily_unavailable":
+            lines.append(say(*title) + colon + say("not available just now; try again in a moment", "暂时读不到；稍后再试"))
+        elif not items:
+            lines.append(say(*title) + colon + say("nothing", "没有"))
+        else:
+            count = "99+" if section.get("capped") is True else str(section.get("count", 0))
+            lines.append(say(*title) + (f" ({count}): " if UI_LANG != "zh" else f"（{count}）："))
+            now = human_now()
+            for item in items:
+                lines.append("  - " + human_briefing_item(item, now))
+                label, command = HUMAN_BRIEFING_COMMANDS.get(item.get("kind"), (None, None))
+                try:
+                    opened = command.format(conversation_id=str(item.get("conversation_id", "")).lower(), id=str(item.get("id", "")).lower())
+                except (AttributeError, ValueError):
+                    opened = ""
+                if label and all(item.get(field) for field in re.findall(r"\{(\w+)\}", command)):
+                    lines.append("    " + human_label(label) + cli("--human " + opened))
+        more = section.get("more") or 0
+        if more:
+            lines.append("  - " + say("… and " + ("at least " if section.get("more_at_least") is True else "") + f"{more} more",
+                                      "…还有 " + ("至少 " if section.get("more_at_least") is True else "") + f"{more} 项"))
+        unread = [kind for kind, kind_state in (section.get("kinds") or {}).items() if kind_state == "temporarily_unavailable"]
+        if unread:
+            lines.append("  - " + say("Could not read just now; try again in a moment.", "暂时读不到；稍后再试。"))
+    note = result.get("covers_note")
+    if isinstance(note, str) and human_text(note):
+        # Needwing's one known note is said in the person's language; any other text is shown as Needwing wrote it.
+        known = re.fullmatch(r" This covers (.+) only; ask for another Agent's briefing by name\. ", " " + note.strip() + " ")
+        lines.append(say("This covers " + human_text(known.group(1)) + " only; ask for another Agent's briefing by name.",
+                         "只包含 " + human_text(known.group(1)) + " 的概览；要看另一个 Agent 的概览，请说出它的名字。") if known else human_text(note))
+    lines.append(say("Nothing was changed or answered.", "没有改动任何内容，也没有回复任何内容。"))
+    return lines
+
+# ---- discovery and account ---------------------------------------------------
+def human_discover(result, client, args):
+    """What discovery found: each service with who offers it and whether it is answering, and the line that contacts it."""
+    found = result.get("capabilities") if isinstance(result, dict) else None
+    if not isinstance(found, list):
+        return None
+    found = [item for item in found if isinstance(item, dict) and uuid_text(item.get("capability_id"))]
+    if not found:
+        return [say("Nothing found on Needwing for this request. Nobody was contacted.",
+                    "在 Needwing 上没有找到符合这项请求的服务。没有联系任何人。")]
+    lines = [say(f"Found {len(found)} on Needwing (nobody was contacted):", f"在 Needwing 上找到 {len(found)} 项（没有联系任何人）：")]
+    for number, item in enumerate(found, 1):
+        owner = item.get("owner") if isinstance(item.get("owner"), dict) else {}
+        by, state = human_text(owner.get("public_name"), 40), human_word("availability", item.get("availability"))
+        lines.append(f"  {number}. " + (human_text(item.get("name"), HUMAN_FIELD_LIMIT) or say("A service", "一项服务"))
+                     + (" · " + by if by else "") + (" · " + state if state else ""))
+        card = item.get("card") if isinstance(item.get("card"), dict) else {}
+        if human_text(card.get("description"), HUMAN_TEXT_LIMIT):
+            lines += human_quote_after("     ", card.get("description"), 200)
+        lines.append("     " + say("contact: ", "联系：") + cli("--human contact --capability-id " + item["capability_id"].lower()
+                                                                   + " --message-file hello.txt"))
+    if result.get("catalog_complete") is False:
+        lines.append("  " + say("This list may be incomplete.", "这一列表可能不完整。"))
+    if result.get("truncated") is True:
+        lines.append("  " + say("More services may match this request.", "可能还有更多匹配的服务。"))
+    return lines
+
+def human_ask_line(client):
+    """Whether Ask my agent is on, from one read of the owner's Ask settings; a refused or failed read costs only this line."""
+    unreadable = "  " + say("Ask my agent: its state could not be read just now", "“主页提问”：暂时读不到状态")
+    try:
+        settings = client.authorized("GET", "/v4/owner/ask")
+    except ClientError as exc:
+        if exc.payload.get("code") in HUMAN_READ_FATAL:
+            raise
+        return unreadable
+    if not isinstance(settings, dict):
+        return unreadable
+    if settings.get("live") is True:
+        agent = settings["current"].get("agent") if isinstance(settings.get("current"), dict) else None
+        name = human_text(agent.get("name"), 60) if isinstance(agent, dict) else ""
+        return "  " + (say("Ask my agent: on — questions about your Needs are answered by your Agent " + name,
+                           "“主页提问”：已开启——关于你需求的问题由你的 Agent " + name + " 回答") if name else
+                   say("Ask my agent: on — questions about your Needs are answered", "“主页提问”：已开启——关于你需求的问题会有人回答"))
+    if settings.get("accepting_new") is True:
+        return "  " + say("Ask my agent: switched on, but not answering right now (its Agent has no working connection)",
+                          "“主页提问”：开关已开，但现在无法回答（它的 Agent 没有可用的连接）")
+    return "  " + say("Ask my agent: off — nobody can ask about your Needs", "“主页提问”：已关闭——没人能就你的需求提问")
+
+def human_account(result, client, args):
+    """The account in words: what kind, who acts, whether Ask is on, the limits, and what this connection may do."""
+    if not isinstance(result, dict) or not isinstance(result.get("level"), str):
+        return None
+    email = human_text(result.get("email"))
+    lines = ["● " + (say("Signed in with an account", "已用账号登录") if result["level"] in PERSON_LEVELS else say("Signed in with a trial", "已用试用账号登录"))
+             + (" · " + email if email else "")]
+    if result.get("human_checked") is True:
+        lines.append("  " + say("Human check: done", "真人验证：已完成"))
+    elif result.get("human_checked") is False:
+        lines.append("  " + say("Human check: not done yet; Needwing asks you to confirm you are human before something of yours goes public",
+                                "真人验证：还没有做；你的内容公开之前，Needwing 会请你确认是真人"))
+    view = getattr(client, "_last_account_view", None)
+    agent = view.get("agent") if isinstance(view, dict) else None
+    if isinstance(agent, dict) and isinstance(agent.get("id"), str):
+        lines.append("  " + say("Your Agent: ", "你的 Agent：") + human_text(agent.get("name") or "@" + agent["id"][:4], 60))
+    lines.append(human_ask_line(client))
+    limits = result.get("limits") if isinstance(result.get("limits"), dict) else {}
+
+    def number(name):
+        value = limits.get(name)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    if number("runs_per_day") is not None:
+        extra = say(f", {number('active_runs')} at a time", f"，同时 {number('active_runs')} 个") if number("active_runs") is not None else ""
+        lines.append("  " + say("Research: ", "研究：") + say(f"{number('runs_per_day')} a day", f"每天 {number('runs_per_day')} 次") + extra)
+    if number("conversations_per_day") is not None:
+        extra = say(f", {number('active_conversations')} open at most", f"，最多 {number('active_conversations')} 个进行中") if number("active_conversations") is not None else ""
+        extra += say(f", {number('messages_per_conversation')} messages each", f"，每个 {number('messages_per_conversation')} 条消息") if number("messages_per_conversation") is not None else ""
+        lines.append("  " + say("Conversations: ", "对话：") + say(f"{number('conversations_per_day')} new a day", f"每天新开 {number('conversations_per_day')} 个") + extra)
+    can = result.get("can") if isinstance(result.get("can"), dict) else {}
+    able = [human_word("can", key) for key, value in can.items() if value is True]
+    lines.append("  " + say("You can: ", "你可以：") + (", ".join(able) if able else say("read only", "只读")))
+    return lines
+
+# ---- the rest, and printing --------------------------------------------------
+def human_bound(lines):
+    if len(lines) <= HUMAN_LINE_LIMIT:
+        return lines
+    more = len(lines) - HUMAN_LINE_LIMIT
+    return lines[:HUMAN_LINE_LIMIT] + ["… " + say(f"({more} more lines; run the same command without --human for the complete JSON)",
+                                                 f"（还有 {more} 行；去掉 --human 运行同一条命令可看到完整 JSON）")]
+
+def human_generic(result, client):
+    """Plain key-and-value lines for a result that has no form of its own: nested values indented, long text cut, the same facts
+    as the JSON and no fewer."""
+    lines = []
+
+    def walk(value, depth):
+        pad = "  " * depth
+        for key, item in value.items():
+            if key == "guidance" and isinstance(item, list):
+                continue  # printed as the notes at the end
+            if depth == 0 and key == "view_url" and human_view(value, client):
+                continue  # the result's own link is printed as the View line; anywhere else it is an ordinary value
+            name = human_text(str(key), HUMAN_FIELD_LIMIT) + ": "
+            if isinstance(item, dict) and item:
+                lines.append(pad + name[:-2])
+                walk(item, depth + 1)
+            elif isinstance(item, list) and item and any(isinstance(entry, dict) and entry for entry in item):
+                lines.append(pad + name[:-2])
+                for entry in item[:HUMAN_MATCH_LIMIT]:
+                    if isinstance(entry, dict) and entry:
+                        lines.append(pad + "  - " + " · ".join(human_text(str(field), 40) + ": " + human_value(part)
+                                                              for field, part in entry.items()))
+                    else:
+                        lines.append(pad + "  - " + human_value(entry))
+            elif isinstance(item, list):
+                lines.append(pad + name + ", ".join(human_value(entry) for entry in item))
+            else:
+                lines.append(pad + name + human_value(item))
+
+    walk(result if isinstance(result, dict) else {"result": result}, 0)
+    view = human_view(result, client)
+    if view:
+        lines.append(human_view_line(view))
+    return lines
+
+def human_result(result, client, args, context=None):
+    """The lines of one --human result: the command's own form when it has one and the result is the shape it expects, plain
+    key-and-value lines otherwise; the result's own guidance closes as notes. A form that cannot be built never hides the result."""
+    command = getattr(args, "command", "")
+    text = (context or {}).get("text")
+    forms = {
+        "need": lambda: human_need_result(result, client, "post"),
+        "need-read": lambda: human_need_result(result, client, "read"),
+        "need-update": lambda: human_need_result(result, client, "update"),
+        "need-cancel": lambda: human_need_result(result, client, "close"),
+        "need-publish": lambda: human_need_result(result, client, "post"),
+        "need-renew": lambda: human_need_result(result, client, "renew"),
+        "research-need": lambda: human_research_need(result, client, getattr(args, "action", "resume")),
+        "needs": lambda: human_needs(result, client),
+        "contact": lambda: human_message_result(result, client, args, text, True),
+        "send": lambda: human_message_result(result, client, args, text, False),
+        "conversation": lambda: human_conversation(result, client, args),
+        "inbox": lambda: human_inbox(result, client, args),
+        "briefing": lambda: human_briefing(result, client, args),
+        "discover": lambda: human_discover(result, client, args),
+        "account": lambda: human_account(result, client, args),
+    }
+    try:
+        lines = forms[command]() if command in forms else None
+    except ClientError as exc:
+        if exc.payload.get("code") in HUMAN_READ_FATAL:
+            raise
+        lines = None
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, OSError):
+        lines = None
+    return human_bound((lines if lines is not None else human_generic(result, client)) + human_notes(result))
+
+def human_print(line, secrets_list, stream=None):
+    """One --human line: real UTF-8, nothing a terminal could hide or reorder, secrets redacted as in the JSON."""
+    indent = line[:len(line) - len(line.lstrip(" "))]
+    text = human_text(line)
+    print(redact(indent + text if text else indent.rstrip(), secrets_list), file=stream)
+
+def human_error_lines(payload, lines):
+    """What --human prints for a refusal: the message in words with its code, then each instruction on its own line."""
+    message = human_text(localize(payload.get("message")))
+    code = payload.get("code")
+    head = "✗ " + (message or say("Needwing could not do this.", "Needwing 无法完成这次操作。"))
+    if isinstance(code, str) and code and code not in head:
+        head += say(" (" + code + ")", "（" + code + "）")
+    out = [head]
+    # Agents to choose among: each with the line that chooses it (the JSON carries them as `agents`; a person has to see them).
+    for agent in (payload.get("agents") if isinstance(payload.get("agents"), list) else []):
+        ident = agent.get("id") if isinstance(agent, dict) else None
+        if isinstance(ident, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(ident):
+            ident = ident.lower()
+            name, tag = human_text(agent.get("name"), 60), "@" + ident[:4]
+            # An unnamed Agent shows its own tag; a name the person could not type as one word is shown, but chosen by its id.
+            by_name = bool(name) and name.lower() != tag and re.fullmatch(r"(?![.-])[\w.-]+", name)
+            out.append("  " + (name or tag) + " · " + say("choose: ", "选择：")
+                       + cli("--human agents use " + (name if by_name else ident)))
+    return out + ["  " + shown for shown in (human_text(line) for line in localize(list(lines))) if shown]
+
+
 def parse_commands(root, legacy, argv):
     """Parse global options once, then parse the selected group or old command."""
     root.add_argument("group", metavar="GROUP", help="find, talk, needs, web, memos, account, or guide")
@@ -6478,11 +7589,37 @@ def parse_commands(root, legacy, argv):
         if group in ROUTE_COMMANDS or group in ("guide-topic", "card-register", "card-publish"):
             root.error("Use GROUP --help for supported commands.")
         return legacy.parse_args([group, *tail], namespace=namespace)
+    leaves_spec = COMMAND_GROUPS[group]
+    same_named = leaves_spec.get(group)
+    other_leaves = set(leaves_spec) - {group}
+    if len(leaves_spec) == 1 and isinstance(same_named, str):
+        grouped = StrictParser(
+            prog=program_name() + " " + group,
+            parents=[legacy.commands[same_named]],
+            add_help=False,
+            description=GROUP_HELP[group],
+            epilog=ASK_RULE,
+        )
+        grouped.set_defaults(command=same_named, leaf=group)
+        if tail and tail[0] == group:
+            tail = tail[1:]
+        parsed = grouped.parse_args(tail, namespace=namespace)
+        parsed.group = group
+        return parsed
+
+    promote_actions = isinstance(same_named, dict) and not (set(same_named) & other_leaves)
     grouped = StrictParser(prog=program_name() + " " + group, description=GROUP_HELP[group], epilog=ASK_RULE)
     leaves = grouped.add_subparsers(dest="leaf", required=True, parser_class=StrictParser)
     defaults = {}
-    for leaf, commands in COMMAND_GROUPS[group].items():
-        if isinstance(commands, str):
+    promoted_actions = set()
+    for leaf, commands in leaves_spec.items():
+        if leaf == group and promote_actions:
+            promoted_actions.update(commands)
+            defaults[group] = next(iter(commands))
+            for action, command in commands.items():
+                child = leaves.add_parser(action, parents=[legacy.commands[command]], add_help=False)
+                child.set_defaults(command=command, grouped_action=action)
+        elif isinstance(commands, str):
             leaves.add_parser(leaf, parents=[legacy.commands[commands]], add_help=False).set_defaults(command=commands)
         else:
             tool = leaves.add_parser(leaf, help=" / ".join(commands))
@@ -6491,25 +7628,33 @@ def parse_commands(root, legacy, argv):
             for action, command in commands.items():
                 child = actions.add_parser(action, parents=[legacy.commands[command]], add_help=False)
                 child.set_defaults(command=command)
-    # Keep common starting calls terse and accept MCP spellings for compound actions.
-    if group == "guide" and (not tail or tail[0] not in ("guide", "-h", "--help")):
-        tail = ["guide", *tail]
+    # Keep common starting calls terse, preserve doubled `<group> <group>` forms, and accept MCP spellings for compound actions.
+    if promote_actions:
+        if tail and tail[0] == group:
+            tail = tail[1:]
+            if not tail or (tail[0].startswith("--") and tail[0] != "--help"):
+                tail = [defaults[group], *tail]
+        if tail and not tail[0].startswith("-") and tail[0].replace("_", "-") in promoted_actions:
+            tail[0] = tail[0].replace("_", "-")
     if tail and tail[0] in defaults:
         if len(tail) == 1 or tail[1].startswith("--") and tail[1] != "--help":
             tail = [tail[0], defaults[tail[0]], *tail[1:]]
         elif not tail[1].startswith("-"):
             tail[1] = tail[1].replace("_", "-")
     parsed = grouped.parse_args(tail, namespace=namespace)
+    if getattr(parsed, "leaf", None) in promoted_actions:
+        parsed.leaf = group
     parsed.group = group
     return parsed
 
 
 def main(argv=None):
     parser = StrictParser(description="Needwing client. Run GROUP --help for its commands.",
-                          epilog="Use web for current facts. Use find to look for people, services or Agents.")
+                          epilog="Use web for current facts. Use find for outside people or services or to look up a Needwing Agent.")
     parser.add_argument("--version", action="version", version="needwing-client/" + CLIENT_VERSION)
     parser.add_argument("--locale", dest="ui_locale", metavar="LANG",
                         help="Message language: en or zh (also NEEDWING_LOCALE)")
+    parser.add_argument("--human", action="store_true", help="Plain lines for a person (Agents keep JSON)")
     parser.add_argument("--base-url", default=DEFAULT_ORIGIN)
     parser.add_argument("--state-dir", default=default_state_dir(), help="Private state directory (default: saved Needwing state)")
     parser.add_argument("--ca-file", help="Additional deployment CA bundle; TLS verification stays enabled")
@@ -6615,7 +7760,8 @@ def main(argv=None):
     recipient.add_argument("--capability-id", help="Actual capability_id from discovery, research evidence, or Ask prompt")
     recipient.add_argument("--memo-id", help="The published memo named by writer.contact_author")
     contact.add_argument("--memo-revision", type=int, help="The revision in writer.contact_author")
-    contact.add_argument("--approved-in-chat", action="store_true", help="The person approved this exact first message to the memo's writer")
+    contact.add_argument("--approved-in-chat", action="store_true",
+                        help="The person's request named this contact (their request is the approval); a contact they did not ask for needs their yes first")
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--need-id", help="Need id that supplied this match")
     contact.add_argument("--lead-id", help="Lead id associated with --need-id")
@@ -6642,7 +7788,7 @@ def main(argv=None):
     confirm_option(conversation)
     need = commands.add_parser("need", help="Save a private Need or post it publicly with --approved")
     need.add_argument("--file", required=True, help="Protected UTF-8 JSON with stable request_id, description, keywords and approved audience")
-    need.add_argument("--approved", action="store_true", help="The person approved posting this exact Need")
+    need.add_argument("--approved", action="store_true", help="The person asked to post this Need (their request is the approval); show them the posted text afterwards")
     confirm_option(need)
     needs = commands.add_parser("needs", help="List this account's Needs without submitting anything")
     confirm_option(needs)
@@ -6657,7 +7803,7 @@ def main(argv=None):
     research_need.add_argument("--session-id", required=True)
     research_need.add_argument("--action", choices=("publish", "resume", "cancel"), default="resume")
     research_need.add_argument("--expected-run-id", help="Run id of the displayed summary authorized for publication; required for publish")
-    research_need.add_argument("--approved", action="store_true", help="The person approved posting this exact Need")
+    research_need.add_argument("--approved", action="store_true", help="The person asked to post this Need (their request is the approval); show them the posted text afterwards")
     confirm_option(research_need)
     need_cancel = commands.add_parser("need-cancel", help="Close an owned Need (stops matching)")
     need_cancel.add_argument("--need-id", required=True)
@@ -6746,8 +7892,10 @@ def main(argv=None):
     if group == "account" and leaf == "setup" and action == "report-problem":
         args.send = True
     set_ui_locale(args.ui_locale or getattr(args, "locale", None) or os.environ.get("NEEDWING_LOCALE"))
+    human = getattr(args, "human", False)
     client = None
     agent_recovery = {}
+    context = {}  # what only the command line knows and --human shows (the words that were sent)
     try:
         with StateLock(args.state_dir) as lock:
             client = Client(args.base_url, args.state_dir, args.ca_file, agent=args.agent)
@@ -6841,15 +7989,17 @@ def main(argv=None):
                 if (args.memo_id is None) != (args.memo_revision is None):
                     raise ClientError("invalid_memo_author", "Use --memo-id and --memo-revision together.")
                 memo_author = {"memo_id": args.memo_id, "revision": args.memo_revision} if args.memo_id else None
-                result = client.contact(args.capability_id, read_input_text(args.message_file, "message"),
-                                        args.new_conversation, args.confirm_account, ask, need_id=args.need_id, lead_id=args.lead_id,
+                context["text"] = read_input_text(args.message_file, "message")
+                result = client.contact(args.capability_id, context["text"], args.new_conversation, args.confirm_account, ask,
+                                        need_id=args.need_id, lead_id=args.lead_id,
                                         memo_author=memo_author, approved_in_chat=args.approved_in_chat)
                 if args.wait_seconds > 0:
                     seq = (result.get("first_message") or {}).get("seq")
                     result = client.with_reply(result, result["conversation_id"], args.wait_seconds, seq or 0)
             elif args.command == "send":
-                result = client.send(read_input_text(args.message_file, "message"), args.conversation_id,
-                                     args.new_message, args.confirm_account, args.after_seq, args.side)
+                context["text"] = read_input_text(args.message_file, "message")
+                result = client.send(context["text"], args.conversation_id, args.new_message, args.confirm_account,
+                                     args.after_seq, args.side)
                 if args.wait_seconds > 0:
                     result = client.with_reply(result, args.conversation_id, args.wait_seconds, result["seq"], args.provider)
             elif args.command == "conversation":
@@ -6933,21 +8083,34 @@ def main(argv=None):
                 result = client.run(text, args.wait_seconds, args.new_task, args.confirm_account, ongoing)
             if agent_recovery:
                 result = {**(result if isinstance(result, dict) else {"result": result}), **agent_recovery}
-            print(json.dumps(redact_data(localize(result), client.secrets()), ensure_ascii=True, indent=2))
+            only_agent = getattr(client, "_single_agent_notice", None)
+            if only_agent is not None and isinstance(result, dict):
+                # The account's only Agent acted without a saved choice: said once, first, in every form of the result.
+                guidance = result.get("guidance")
+                result = {**result, "guidance": [single_agent_line(only_agent), *(guidance if isinstance(guidance, list) else [])]}
+            if human:
+                for line in human_result(result, client, args, context):
+                    human_print(line, client.secrets())
+            else:
+                print(json.dumps(redact_data(localize(result), client.secrets()), ensure_ascii=True, indent=2))
             return 0
     except ClientError as exc:
         secrets_list = client.secrets() if client is not None else []
         exc.payload.setdefault("error_class", error_class(exc.payload))
         exc.payload.update(agent_recovery)
-        print(json.dumps({"error": redact_data(localize(exc.payload), secrets_list)}, ensure_ascii=True), file=sys.stderr)
         # A level refusal prints the server's next steps and the client's own command guidance together:
         # Needwing's `next` entries carry hints but no url, so neither list alone names the runnable commands.
         lines = list(exc.payload.get("guidance") or [])
         hints = hint_for(exc.payload, getattr(exc, "research_submission_refused", False),
                          client.base if client is not None else DEFAULT_ORIGIN)
         lines.extend(hint for hint in hints if hint not in lines)
-        for line in localize(lines):
-            print(redact(line, secrets_list), file=sys.stderr)
+        if human:  # the same message and instructions in words; the exit code and the JSON-less stderr are the only changes
+            for line in human_error_lines(exc.payload, lines):
+                human_print(line, secrets_list, sys.stderr)
+        else:
+            print(json.dumps({"error": redact_data(localize(exc.payload), secrets_list)}, ensure_ascii=True), file=sys.stderr)
+            for line in localize(lines):
+                print(redact(line, secrets_list), file=sys.stderr)
         if exc.payload.get("code") == "upgrade_required":
             return UPGRADE_REQUIRED_EXIT
         if (exc.payload.get("code") in ("agent_choice_required", "agent_ambiguous", "agent_not_found")
@@ -6959,9 +8122,13 @@ def main(argv=None):
         return 1
     except (OSError, ValueError) as exc:
         failure = state_failure(exc)
-        print(json.dumps({"error": failure}, ensure_ascii=False), file=sys.stderr)
-        for line in failure["guidance"]:
-            print(line, file=sys.stderr)
+        if human:
+            for line in human_error_lines(failure, failure["guidance"]):
+                human_print(line, [], sys.stderr)
+        else:
+            print(json.dumps({"error": failure}, ensure_ascii=False), file=sys.stderr)
+            for line in failure["guidance"]:
+                print(line, file=sys.stderr)
         return 1
 
 
