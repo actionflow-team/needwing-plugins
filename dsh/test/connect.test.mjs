@@ -1964,3 +1964,17 @@ test("reconnect hints name the panel path, because DSH web passes no argument to
     }
   }
 });
+
+test("first-time hints send a new person to the panel and the website, never to a command web cannot run", async () => {
+  const { copyFor } = await import("../lib/copy.js");
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["signedOut", "connect", "invitation", "invitationRegistered", "collision", "watchNeedsAccount"]) {
+      assert.match(copy(key, { email: "" }), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key, { email: "" }), /\/needwing (connect|invite|sign-in)/, `${locale} ${key}`);
+    }
+    // The website, not the chat, takes the invitation and the email code.
+    assert.match(copy("connect"), locale === "en" ? /website asks for your invitation and email code; never type them in chat/ : /网站收取，不要在对话里输入/);
+    assert.match(copy("invitation"), locale === "en" ? /website, never in chat/ : /网站上填写，不要发到对话里/);
+  }
+});

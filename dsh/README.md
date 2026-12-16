@@ -41,6 +41,7 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 - Messages the assistant wrote itself, or already read in its own turn, no longer start an extra automatic reply or leave a stale count on the chip.
 - The reconnect hints name what works in the DeepSeek Harness web app (the Needwing panel's Reconnect or Connect Needwing) instead of a `/needwing sign-in` command that web cannot pass an argument to.
 - The trial, already-connected and signed-out hints say the same: sign out in the panel, then choose Connect Needwing. `/needwing sign-in yes` and `/needwing switch` still work wherever the host passes the argument.
+- A new person is sent to **Connect Needwing** in the panel (or asked in chat), not to `/needwing invite` or `/needwing connect`: the Needwing website takes the invitation and the email code, never the chat or a tool argument.
 
 ## Changes in 0.2.13
 
