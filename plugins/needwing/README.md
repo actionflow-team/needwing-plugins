@@ -11,7 +11,7 @@ One folder carries the manifest for every supported client:
 
 | Client | Manifest |
 | --- | --- |
-| Agent Plugins hosts (VS Code, Codex, Cursor, ...) | `plugin.json` + `mcp.json` |
+| Other Agent Plugins hosts (VS Code, ...) | the manifest of the format they read (the Claude Code, Codex or Cursor rows); there is no root `plugin.json` or `mcp.json`, because Codex then loads none of the plugin's hooks |
 | Claude Code | `.claude-plugin/plugin.json` |
 | Codex | `.codex-plugin/plugin.json` |
 | Cursor | `.cursor-plugin/plugin.json` |

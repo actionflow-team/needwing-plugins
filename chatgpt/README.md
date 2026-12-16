@@ -8,7 +8,7 @@ OpenAI reads. See [Upload and submit your plugin][submit] for the steps in the p
 
 | In the ZIP | Comes from |
 | --- | --- |
-| `plugin.json` | `plugins/needwing/plugin.json` (name, version, description, author, links) plus `openai.json` here |
+| `plugin.json` | `plugin-source.json` here (name, version, description, author, links) plus `openai.json` |
 | `mcp.json` | `mcp.json` here |
 | `skills/needwing/` | `plugins/needwing/skills/needwing/`, byte for byte |
 | `assets/icon.png` | `plugins/needwing/.claude-plugin/icon.png` |
@@ -49,7 +49,7 @@ subscribe, and a starter prompt that fails would mislead.
   authorization server supports it, and falls back to Dynamic Client Registration otherwise. The
   Needwing authorization server advertises both. To prefer registration, set
   `auth.client.mode` to `dcr` in `mcp.json`.
-- **No `headers`.** `plugins/needwing/mcp.json` sends a `Needwing-Client` header with the plugin
+- **No `headers`.** `mcp-source.json` here sends a `Needwing-Client` header with the plugin
   and skill version. The portal rejects a package whose server sets headers, so this entry leaves
   it out. The Needwing service accepts a connection without it.
 - **No test cases and no demo URL in the package.** Initial MCP review needs exactly five

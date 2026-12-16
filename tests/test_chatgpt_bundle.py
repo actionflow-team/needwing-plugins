@@ -86,7 +86,7 @@ class PackageCase(unittest.TestCase):
     def mcp_problems(self, change):
         mcp = copy.deepcopy(self.mcp)
         change(mcp)
-        return self.problems(bundle.check_mcp, mcp, bundle.read_json(bundle.PLUGIN / "mcp.json"))
+        return self.problems(bundle.check_mcp, mcp, bundle.read_json(bundle.PORTABLE_MCP))
 
 
 class TestPackage(PackageCase):
@@ -97,7 +97,7 @@ class TestPackage(PackageCase):
         self.assertEqual(bundle.check_archive(archive), [])
 
     def test_identity_comes_from_the_portable_plugin(self):
-        portable = bundle.read_json(bundle.PLUGIN / "plugin.json")
+        portable = bundle.read_json(bundle.PORTABLE_PLUGIN)
         overlay = bundle.read_json(bundle.OVERLAY)
         self.assertEqual({key: value for key, value in self.manifest.items() if key != "extensions"},
                          {key: value for key, value in portable.items() if key != "extensions"})
@@ -114,7 +114,7 @@ class TestPackage(PackageCase):
 
     def test_mcp_entry_is_the_plugin_server_as_chatgpt_needs_it(self):
         server = self.mcp["mcpServers"]["needwing"]
-        portable = bundle.read_json(bundle.PLUGIN / "mcp.json")["mcpServers"]["needwing"]
+        portable = bundle.read_json(bundle.PORTABLE_MCP)["mcpServers"]["needwing"]
         self.assertEqual(server["url"], portable["url"])
         self.assertNotIn("headers", server)
         self.assertEqual(server["extensions"]["com.openai"]["auth"],
@@ -359,7 +359,7 @@ class TestMcpRules(PackageCase):
 
     def test_the_entry_leads_where_the_plugin_leads(self):
         self.assertProblem(self.mcp_problems(lambda m: m["mcpServers"]["needwing"].update(
-            url="https://example.com/mcp")), "differs from plugins/needwing/mcp.json")
+            url="https://example.com/mcp")), "differs from chatgpt/mcp-source.json")
         self.assertProblem(self.mcp_problems(lambda m: m["mcpServers"].update(
             {"other-server": m["mcpServers"].pop("needwing")})), "has no server named other-server")
 

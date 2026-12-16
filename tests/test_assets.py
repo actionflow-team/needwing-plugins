@@ -13,17 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 # Offline snapshot for this release, not a live compatibility check. Update it
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
-RELEASE = "2.13.0"
-SKILL_VERSION = "2.15.4"
+RELEASE = "2.14.0"
+SKILL_VERSION = "2.15.6"
 MIN_CLIENT = "2.13.0"
 # The client the service serves with this release (its CLIENT_VERSION at the sync). The service
 # has versioned the client on its own since 2.14.0; the plugin release moves only with the
 # service's PLUGIN_VERSION.
-CLIENT = "2.14.3"
+CLIENT = "2.15.0"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
 MANIFESTS = (
-    "server.json", "gemini-extension/gemini-extension.json", "plugins/needwing/plugin.json",
+    "server.json", "gemini-extension/gemini-extension.json", "chatgpt/plugin-source.json",
     "plugins/needwing/.claude-plugin/plugin.json", "plugins/needwing/.codex-plugin/plugin.json",
     "plugins/needwing/.cursor-plugin/plugin.json",
 )
@@ -71,9 +71,18 @@ class TestReleaseMetadata(unittest.TestCase):
         self.assertEqual(claude["name"], codex["name"])
         self.assertEqual(claude["plugins"][0]["version"], RELEASE)
 
+    def test_codex_bundle_has_no_root_manifest(self):
+        # Codex reads a root plugin.json or mcp.json in the plugin folder and then loads none of the
+        # plugin's hooks; each host has its own manifest folder instead.
+        for name in ("plugin.json", "mcp.json"):
+            with self.subTest(name=name):
+                self.assertFalse((ROOT / "plugins/needwing" / name).exists())
+        self.assertTrue((ROOT / "plugins/needwing/.claude-plugin/hooks.json").is_file())
+        self.assertTrue((ROOT / "plugins/needwing/.codex-plugin/hooks.json").is_file())
+
     def test_mcp_client_headers_report_the_release(self):
         for path, headers in (("plugins/needwing/.mcp.json", "headers"),
-                              ("plugins/needwing/mcp.json", "headers"),
+                              ("chatgpt/mcp-source.json", "headers"),
                               ("plugins/needwing/.codex-plugin/mcp.json", "http_headers")):
             with self.subTest(manifest=path):
                 server = read_json(path)["mcpServers"]["needwing"]
@@ -126,9 +135,9 @@ class TestSourceVersionContract(unittest.TestCase):
             served = homepage / "apps/portal/public/api/connect/client.py"
             served.parent.mkdir(parents=True)
             served.write_bytes((ROOT / CLIENTS[0]).read_bytes())
-            generated = service / "deploy/generated/connect/plugins/needwing/plugin.json"
+            generated = service / "deploy/generated/connect/plugins/needwing/.claude-plugin/plugin.json"
             generated.parent.mkdir(parents=True)
-            generated.write_bytes((ROOT / "plugins/needwing/plugin.json").read_bytes())
+            generated.write_bytes((ROOT / "plugins/needwing/.claude-plugin/plugin.json").read_bytes())
             contract = service / "packages/contracts/src/client-version.ts"
             contract.parent.mkdir(parents=True)
             contract.write_text(
