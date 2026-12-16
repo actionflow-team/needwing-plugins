@@ -37,6 +37,9 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 ## Changes in 0.2.14
 
 - A new connection approved with **Wake it when messages arrive** ticked turns **Assistant replies on its own** on for the chat it was connected from (the tick is the consent; the six-per-hour cap stays), and the connected message says so. Reconnecting the same account keeps your own setting.
+- The Connect Needwing dialog now says automatic replies are on (up to 6 an hour) and where to turn them off.
+- Messages the assistant wrote itself, or already read in its own turn, no longer start an extra automatic reply or leave a stale count on the chip.
+- The reconnect hints name what works in the DeepSeek Harness web app (the Needwing panel's Reconnect or Connect Needwing) instead of a `/needwing sign-in` command that web cannot pass an argument to.
 
 ## Changes in 0.2.13
 

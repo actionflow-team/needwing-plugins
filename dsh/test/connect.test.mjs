@@ -1946,3 +1946,14 @@ test("needwing_setup is not registered when a listing offers only the actions DS
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   assert.ok(!state.tools.has("mcp__needwing__needwing_setup"));
 });
+
+test("reconnect hints name the panel path, because DSH web passes no argument to chat commands", async () => {
+  const { copyFor } = await import("../lib/copy.js");
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["reconnectNeeded", "scopeInsufficient", "fullAccess", "accountMismatch", "accountUnknown", "expired"]) {
+      assert.match(copy(key), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key), /\/needwing|\/nw/, `${locale} ${key}`);
+    }
+  }
+});

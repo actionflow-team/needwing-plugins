@@ -7,7 +7,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { acknowledgeInbox, BellJournal, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
+import { acknowledgeInbox, BellJournal, handledInbox, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
@@ -603,6 +603,14 @@ export class NeedwingRuntime {
         return undefined;
       }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
       this.publishGui();
+    }
+    if (!result.isError && name === "needwing_inbox") {
+      await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+        const grant = asGrant(record);
+        if (grant?.state === "signed-in" && connectionId(grant) === connection
+          && await handledInbox(this.dir, connection, acting, args, result.structuredContent)) this.publishGui();
+        return undefined;
+      }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
     }
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting) await this.recoverRemovedAgent(connection, acting);

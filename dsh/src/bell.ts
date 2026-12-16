@@ -5,7 +5,10 @@ import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
 import type { InboxRow } from "./gui-state.js";
-import { clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexedBellCount, indexInboxPage, migrateInboxIndex } from "./inbox-index.js";
+import {
+  clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexBellDelivered, indexedBellCount, indexedBellUnread,
+  indexHandled, indexInboxPage, migrateInboxIndex,
+} from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
 import type { Cursor, Page } from "./waiter.js";
@@ -30,6 +33,8 @@ export interface BellTarget {
 interface Delivery {
   target: BellTarget;
   count: number;
+  /** The newest indexed row this bell covers; a read or acknowledgment that clears all of them drops the bell. */
+  upto?: number;
   messageId?: UserMessage["id"];
 }
 
@@ -190,6 +195,12 @@ export class BellJournal {
       const pending = file.pending;
       if (!pending || !sameTarget(pending.target, target)) return;
       if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
+      // Nothing left to tell: the Agent read it all in its own turn, or the person acknowledged it.
+      if (!pending.delivery && pending.queue > 0 && indexedBellUnread(this.dir, target.connection).count <= 0) {
+        delete file.pending;
+        await this.save(file);
+        return;
+      }
       const now = this.clock();
       file.sent = file.sent.filter(({ at }) => at > now - HOUR);
       const times = file.sent.filter(({ session }) => session === target.session).map(({ at }) => at);
@@ -197,7 +208,8 @@ export class BellJournal {
       if (!pending.delivery && next > now) { this.schedule(next - now); return; }
       if (!pending.delivery) {
         if (pending.queue <= 0) return;
-        pending.delivery = { target, count: pending.queue };
+        const unread = indexedBellUnread(this.dir, target.connection);
+        pending.delivery = { target, count: Math.max(1, Math.min(pending.queue, unread.count)), upto: unread.upto };
         pending.queue = 0;
         await this.save(file);
       }
@@ -221,6 +233,14 @@ export class BellJournal {
       const now = this.clock();
       file.sent = file.sent.filter(({ at }) => at > now - HOUR);
       const { agent } = resolution;
+      if (!delivery.messageId && delivery.upto !== undefined && indexedBellUnread(this.dir, target.connection, delivery.upto).count <= 0) {
+        // Read while this bell waited for the turn to end.
+        delete pending.delivery;
+        if (!pending.queue) delete file.pending;
+        await this.save(file);
+        if (file.pending) this.schedule();
+        return;
+      }
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
       const count = { count: delivery.count };
@@ -236,6 +256,7 @@ export class BellJournal {
       });
       if (!flushed) { this.schedule(RETRY_MS); return; }
       file.sent.push({ session: target.session, at: this.clock() });
+      if (delivery.upto !== undefined) indexBellDelivered(this.dir, target.connection, delivery.upto);
       delete pending.delivery;
       if (!pending.queue) delete file.pending;
       await this.save(file);
@@ -327,6 +348,30 @@ export async function unreadInbox(dir: string, connection: string, agent?: strin
   const reader = new InboxProjection(dir);
   try { return reader.read(connection, agent); }
   finally { reader.close(); }
+}
+
+/**
+ * Called under the grant lock after a conversation or inbox read: those entries were read in the Agent's own turn, so
+ * they stay out of the bell and the unread chip. Reads nothing from the body, only ids and positions.
+ */
+export async function handledInbox(
+  dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
+): Promise<number> {
+  const structured = object(result);
+  const reads: { conversation: string; seq: number }[] = [];
+  const add = (conversation: unknown, seq: unknown) => {
+    if (typeof conversation === "string" && /^[\w-]{1,64}$/.test(conversation)
+      && typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0) reads.push({ conversation, seq });
+  };
+  if (args.action === "conversation") {
+    const id = typeof args.conversation_id === "string" ? args.conversation_id : object(structured.conversation).id;
+    for (const entry of Array.isArray(structured.entries) ? structured.entries.slice(0, 500) : []) add(id, object(entry).seq);
+  } else if (args.action === undefined || args.action === "new" || args.action === "headlines") {
+    for (const item of Array.isArray(structured.items) ? structured.items.slice(0, 500) : []) {
+      add(object(item).conversation_id, object(item).seq);
+    }
+  }
+  return indexHandled(dir, connection, agent, reads);
 }
 
 /** Called under the grant lock when the server accepts an acknowledgment. */
