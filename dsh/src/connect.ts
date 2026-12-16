@@ -399,6 +399,7 @@ export function grantFromToken(origin: string, level: unknown, token: JsonObject
     accountLevel: level,
     connectionId: randomUUID(),
     ...(accountPending ? { accountPending } : {}),
+    ...(token.needwing_wake === "on" ? { wakeRequested: true as const } : {}),
     state: "signed-in",
   };
 }

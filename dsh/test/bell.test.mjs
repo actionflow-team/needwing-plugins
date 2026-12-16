@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { acknowledgeInbox, BellJournal, clearInbox, unreadInbox } from "../lib/bell.js";
+import { acknowledgeInbox, BellJournal, clearInbox, handledInbox, unreadInbox } from "../lib/bell.js";
 import { copyFor } from "../lib/copy.js";
 import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
@@ -111,7 +111,9 @@ test("a receipt accepted while the bell resolves its chat survives delivery and 
   } finally {
     release();
   }
-  await until(async () => (await fixture.file()).sent.length === 1);
+  // Everything it would announce was acknowledged meanwhile: no automatic turn is spent on it.
+  await until(async () => (await fixture.file()).pending === undefined);
+  assert.equal(fixture.messages.length, 0);
   assert.equal((await unread()).unread, 0);
   fixture.ready(false);
   await journal.record(input);
@@ -273,4 +275,107 @@ test("rebinding a missing session retains its pending work for the same connecti
   assert.match(fixture.messages[0].content[0].text, /\b3 new messages\b/);
   assert.equal((await fixture.file()).sent[0].session, rebound.session);
   assert.deepEqual(await current.cursor(), { since: 3, need: {} });
+});
+
+const reply = (pos, seq, extra = {}) => ({ pos: String(pos), kind: "message", side: "provider", conversation: "conversation-1", seq, ...extra });
+const turn = (rows, since = rows.at(-1).pos) => ({ cursor: { since: Number(since), need: {} }, count: rows.length, more: false, rows });
+const unreadOf = (fixture) => unreadInbox(fixture.dir, target.connection, target.agent);
+const readConversation = (fixture, seqs) => handledInbox(fixture.dir, target.connection, target.agent,
+  { action: "conversation", conversation_id: "conversation-1" }, { entries: seqs.map((seq) => ({ seq })) });
+
+test("what this Agent wrote itself never rings the bell or counts as unread", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  await journal.record(turn([{ pos: "1", kind: "message", side: "initiator", conversation: "conversation-1", seq: 1 }]));
+  assert.equal((await unreadOf(fixture)).unread, 0);
+  assert.equal((await fixture.file()).pending, undefined);
+  assert.equal(fixture.messages.length, 0);
+  // A service mailbox is the provider side: its own entries are the provider ones.
+  await journal.record(turn([reply(2, 1), { pos: "3", kind: "message", side: "initiator", conversation: "conversation-2", seq: 1 }]), "service");
+  assert.equal((await unreadOf(fixture)).unread, 1);
+  // Let the one bell for the service entry finish before the scratch directory is removed.
+  await until(async () => (await fixture.file()).sent.length === 1);
+});
+
+test("entries the Agent read in its own turn spend no automatic turn and leave the chip", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const journal = fixture.make();
+  await journal.record(turn([reply(1, 2), reply(2, 3)]));
+  assert.equal((await unreadOf(fixture)).unread, 2);
+  assert.equal(await readConversation(fixture, [2, 3]), 2);
+  const { unread, rows } = await unreadOf(fixture);
+  assert.equal(unread, 0);
+  assert.deepEqual(rows, []);
+  fixture.ready(true);
+  journal.resume();
+  await until(async () => (await fixture.file()).pending === undefined);
+  assert.equal(fixture.messages.length, 0);
+  assert.equal((await fixture.file()).sent.length, 0);
+});
+
+test("a read that covers only some entries rings once for the rest, with their count", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const journal = fixture.make();
+  await journal.record(turn([reply(1, 2), reply(2, 3), reply(3, 4)]));
+  await readConversation(fixture, [2, 3]);
+  fixture.ready(true);
+  journal.resume();
+  await until(async () => (await fixture.file()).sent.length === 1);
+  assert.match(fixture.messages[0].content[0].text, /1 new message\./);
+});
+
+test("a read that lands before the entry reaches the waiter keeps it out of the index", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  await readConversation(fixture, [5]);
+  await journal.record(turn([reply(9, 5)]));
+  assert.equal((await unreadOf(fixture)).unread, 0);
+  assert.equal(fixture.messages.length, 0);
+  await journal.record(turn([reply(10, 6)]));
+  assert.equal((await unreadOf(fixture)).unread, 1);
+  await until(async () => (await fixture.file()).sent.length === 1);
+});
+
+test("a bell waiting for the running turn is dropped when that turn reads its entries", async (t) => {
+  const fixture = await setup(t);
+  fixture.running(true);
+  const journal = fixture.make();
+  await journal.record(turn([reply(1, 2)]));
+  await until(async () => (await fixture.file()).pending?.delivery !== undefined);
+  assert.equal(await readConversation(fixture, [2]), 1);
+  fixture.running(false);
+  await until(async () => (await fixture.file()).pending === undefined, 5000);
+  assert.equal(fixture.messages.length, 0);
+});
+
+test("entries a delivered bell announced do not ring again when a later read covers only new ones", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  await journal.record(turn([reply(1, 2)]));
+  await until(async () => (await fixture.file()).sent.length === 1);
+  // Entry 2 stays unacknowledged. A new reply arrives and is read in the turn.
+  fixture.ready(false);
+  await journal.record(turn([reply(2, 3)]));
+  await readConversation(fixture, [3]);
+  fixture.ready(true);
+  fixture.advance(60_000);
+  journal.resume();
+  await until(async () => (await fixture.file()).pending === undefined);
+  assert.equal(fixture.messages.length, 1);
+  assert.equal((await fixture.file()).sent.length, 1);
+});
+
+test("an inbox read counts as reading what it returned", async (t) => {
+  const fixture = await setup(t);
+  fixture.ready(false);
+  const journal = fixture.make();
+  await journal.record(turn([reply(1, 2)]));
+  await handledInbox(fixture.dir, target.connection, target.agent, { action: "new" }, { items: [{ pos: 1, conversation_id: "conversation-1", seq: 2 }] });
+  assert.equal((await unreadOf(fixture)).unread, 0);
+  // Other reads and unrelated tool results change nothing.
+  await journal.record(turn([reply(2, 3)]));
+  assert.equal(await handledInbox(fixture.dir, target.connection, target.agent, { action: "briefing" }, { items: [{ conversation_id: "conversation-1", seq: 3 }] }), 0);
+  assert.equal((await unreadOf(fixture)).unread, 1);
 });

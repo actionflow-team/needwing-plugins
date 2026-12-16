@@ -186,7 +186,7 @@ test("only the private slash command verifies a trial email and preserves the sa
   assert.ok(!Object.hasOwn(schema.properties, "code"));
   assert.ok(!Object.hasOwn(schema.properties, "invitation_code"));
   const calls = state.calls.length;
-  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /\/needwing sign-in/);
+  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /sign out in the Needwing panel.*Connect Needwing/);
   await assert.rejects(state.call("needwing_setup", { action: "verify", code: "123456" }), /\/needwing verify/);
   await assert.rejects(state.call("needwing_setup", { action: "sign_up", code: "123456" }), /\/needwing verify/);
   assert.equal(state.calls.length, calls);
@@ -812,7 +812,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch } = {}) {
+function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch, wake } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -841,7 +841,7 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
     }
     if (url.pathname === "/oauth/token") {
       requests.polls++;
-      return outcome === "approved" ? json(token) : json({ error: "access_denied" }, 400);
+      return outcome === "approved" ? json({ ...token, ...(wake !== undefined ? { needwing_wake: wake } : {}) }) : json({ error: "access_denied" }, 400);
     }
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "private-account", email: "private@example.test" });
     if (url.pathname === "/v4/agents") {
@@ -954,6 +954,47 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   await act("disconnect", { confirmed: true });
   await until(() => browser?.auth === "signed_out");
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+});
+
+for (const wake of ["on", "off", null]) {
+  test(`a new connection whose approval said Wake it ${wake} ${wake === "on" ? "turns automatic replies on in that chat and says so once" : "leaves automatic replies off"}`, async (t) => {
+    const state = await fixture(t);
+    const { agent, messages } = mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake });
+    await state.model("sign_in");
+    const settings = await until(() => readJson(join(state.dir, "connection.json")));
+    assert.equal(settings.bell, wake === "on" ? "on" : "off");
+    assert.equal(settings.session, session);
+    assert.equal(settings.alerts, true);
+    const stored = await until(() => state.credentials.readRecord(GRANT_KEY));
+    assert.equal(stored.payload.wakeRequested, undefined, "the label is not stored");
+    agent.status = "idle";
+    await until(() => messages.length === 1);
+    assert.match(messages[0], /Connected/);
+    if (wake === "on") assert.match(messages[0], /Each alert starts one reply, up to six per hour/);
+    else assert.doesNotMatch(messages[0], /Each alert starts/);
+  });
+}
+
+test("Wake it on a same-account reconnect keeps the person's own automatic-reply choice", async (t) => {
+  const state = await fixture(t);
+  const settingsPath = join(state.dir, "connection.json");
+  mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake: "on" });
+  await state.model("sign_in");
+  await until(async () => (await readJson(settingsPath))?.bell === "on" && await state.credentials.readRecord(GRANT_KEY));
+  await until(async () => (await state.command("status")).includes("with an account"));
+  await state.command("bell off");
+  assert.equal((await readJson(settingsPath)).bell, "off");
+  const before = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
+  await state.command("sign-in");
+  await until(async () => (await state.credentials.readRecord(GRANT_KEY))?.payload.connectionId !== before
+    && (await readJson(settingsPath))?.connection !== before);
+  assert.equal((await readJson(settingsPath)).bell, "off");
+});
+
+test("grantFromToken keeps Wake it only when the token answer says on", () => {
+  assert.equal(grantFromToken(origin, "verified", { ...token, needwing_wake: "on" }).wakeRequested, true);
+  for (const wake of ["off", null, true, "ON"]) assert.equal(grantFromToken(origin, "verified", { ...token, needwing_wake: wake }).wakeRequested, undefined);
+  assert.equal(grantFromToken(origin, "verified", token).wakeRequested, undefined);
 });
 
 test("the connected browser reports a required Agent until the person chooses a default", async (t) => {
@@ -1225,7 +1266,7 @@ test("chat sign-in gives one website link, reuses it, and cancels only the chat'
   assert.deepEqual(messages, []);
 });
 
-for (const [level, command] of [["trial", "/needwing sign-in yes"], ["verified", "/needwing switch"]]) {
+for (const [level, command] of [["trial", "sign out in the Needwing panel, then choose Connect Needwing and sign in to your account"], ["verified", "sign out in the Needwing panel, then choose Connect Needwing"]]) {
   test(`chat sign-in refuses to replace a ${level} connection`, async (t) => {
     const state = await fixture(t);
     const { requests } = mockModelSignIn(state);
@@ -1904,4 +1945,36 @@ test("needwing_setup is not registered when a listing offers only the actions DS
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "trial", token)));
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   assert.ok(!state.tools.has("mcp__needwing__needwing_setup"));
+});
+
+test("reconnect hints name the panel path, because DSH web passes no argument to chat commands", async () => {
+  const { copyFor } = await import("../lib/copy.js");
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["reconnectNeeded", "scopeInsufficient", "fullAccess", "accountMismatch", "accountUnknown", "expired"]) {
+      assert.match(copy(key), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key), /\/needwing|\/nw/, `${locale} ${key}`);
+    }
+  }
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["trialConnect", "confirmMove", "connect", "alreadyConnected", "wrongAccount"]) {
+      assert.match(copy(key), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key), /\/needwing sign-in|\/needwing switch/, `${locale} ${key}`);
+    }
+  }
+});
+
+test("first-time hints send a new person to the panel and the website, never to a command web cannot run", async () => {
+  const { copyFor } = await import("../lib/copy.js");
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["signedOut", "connect", "invitation", "invitationRegistered", "collision", "watchNeedsAccount"]) {
+      assert.match(copy(key, { email: "" }), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key, { email: "" }), /\/needwing (connect|invite|sign-in)/, `${locale} ${key}`);
+    }
+    // The website, not the chat, takes the invitation and the email code.
+    assert.match(copy("connect"), locale === "en" ? /website asks for your invitation and email code; never type them in chat/ : /网站收取，不要在对话里输入/);
+    assert.match(copy("invitation"), locale === "en" ? /website, never in chat/ : /网站上填写，不要发到对话里/);
+  }
 });

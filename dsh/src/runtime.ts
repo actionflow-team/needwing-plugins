@@ -7,13 +7,13 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { acknowledgeInbox, BellJournal, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
+import { acknowledgeInbox, BellJournal, handledInbox, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
-import { GRANT_KEY, asGrant, connectionId, grantRecord, isAgentAccount, type GrantPayload } from "./grant.js";
+import { GRANT_KEY, asGrant, connectionId, grantRecord, installedGrant, isAgentAccount, type GrantPayload } from "./grant.js";
 import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
 import { pluginVersion, serviceSupported } from "./http.js";
@@ -604,6 +604,14 @@ export class NeedwingRuntime {
       }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
       this.publishGui();
     }
+    if (!result.isError && name === "needwing_inbox") {
+      await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+        const grant = asGrant(record);
+        if (grant?.state === "signed-in" && connectionId(grant) === connection
+          && await handledInbox(this.dir, connection, acting, args, result.structuredContent)) this.publishGui();
+        return undefined;
+      }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
+    }
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting) await this.recoverRemovedAgent(connection, acting);
     if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
@@ -1157,7 +1165,9 @@ export class NeedwingRuntime {
       const maskedAccount = maskEmail(account?.email);
       await writeJson(this.settingsPath, {
         connection, generation: randomUUID(), session: (sameAccount ? disk!.session ?? session : session) || undefined,
-        bell: sameAccount ? disk!.bell : "off", alerts: sameAccount ? alertsEnabled(disk) : true, agents,
+        // A new connection whose approval ticked "Wake it" answers in this chat on its own (the tick is the consent;
+        // the hourly cap stays). A same-account reconnect keeps the person's own choice.
+        bell: sameAccount ? disk!.bell : grant.wakeRequested && session ? "on" : "off", alerts: sameAccount ? alertsEnabled(disk) : true, agents,
         ...(maskedAccount ? { maskedAccount } : {}),
         ...(setup?.agent ? { defaultAgent: { id: setup.agent.id, name: setup.agent.name } } : {}),
         ...(needsChoice ? { agentChoiceRequired: true } : {}),
@@ -1169,7 +1179,7 @@ export class NeedwingRuntime {
         } satisfies SignInFollowup, true);
       }
       installed = true;
-      return grantRecord(grant);
+      return grantRecord(installedGrant(grant));
     });
     if (!installed && (!grant.enrollmentId || asGrant(record)?.enrollmentId !== grant.enrollmentId)) {
       throw new NeedwingError("busy");

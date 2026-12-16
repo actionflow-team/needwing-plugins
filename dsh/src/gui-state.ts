@@ -12,6 +12,9 @@ export interface InboxRow {
   kind: "message" | "update" | "need";
   side?: "provider" | "initiator";
   time?: number;
+  /** Used by the index to tell what the Agent already read; never shown or sent to the browser. */
+  conversation?: string;
+  seq?: number;
 }
 
 export function displayLabel(value: unknown): string | undefined {
@@ -34,6 +37,9 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
       who: displayLabel(entry.sender_name),
       topic: displayLabel(entry.topic),
       time: Number.isFinite(time) ? time : undefined,
+      ...(typeof entry.conversation_id === "string" && /^[\w-]{1,64}$/.test(entry.conversation_id)
+        && typeof entry.seq === "number" && Number.isSafeInteger(entry.seq) && entry.seq > 0
+        ? { conversation: entry.conversation_id, seq: entry.seq } : {}),
     });
   }
   const news = object(body.need_news).items;

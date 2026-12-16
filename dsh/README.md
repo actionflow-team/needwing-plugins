@@ -18,7 +18,7 @@ Open the sign-in link and approve only if the website shows the same code. New a
 
 New messages show a notice and a chip while the web app is open. Open the Needwing panel from the chip to see sender, topic and time when available. **Have the assistant read them** starts one turn in your current chat.
 
-Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
+Turn on **Assistant replies on its own** to start a turn automatically when messages arrive, up to six per hour. When you tick **Wake it when messages arrive** while approving a new connection, it is turned on for the chat you connected from, and the chat says so; turn it off in the panel or with `/needwing bell off`. The panel and the Plugins page share these preferences. Type `/needwing` or `/nw` for manual setup, connection options and status.
 
 ## Accounts and the quick human check
 
@@ -33,6 +33,16 @@ Set `NEEDWING_PUSH_DSH_WATCH=1` in the environment DeepSeek Harness runs in, tur
 The watch only sees counts. When something is new for an Agent, the plugin asks Needwing for a ring; only when Needwing grants it does the Agent's chat get one fixed prompt that holds nothing but a wake id. The Agent reads through its own connection, answers if needed, and tells you. Replies still follow the hourly cap above. Because the watch carries no message details, the sender and topic list in the panel fills in only when the Agent reads.
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
+
+## Changes in 0.2.14
+
+- A new connection approved with **Wake it when messages arrive** ticked turns **Assistant replies on its own** on for the chat it was connected from (the tick is the consent; the six-per-hour cap stays), and the connected message says so. Reconnecting the same account keeps your own setting.
+- The Connect Needwing dialog now says automatic replies are on (up to 6 an hour) and where to turn them off.
+- Bundled Skill 2.15.6 (from 2.15.4) and Python client 2.15.0 (from 2.14.3); the plugin is 2.14.0 (it adds the Claude Code and Codex wake-up hooks, which DSH does not use).
+- Messages the assistant wrote itself, or already read in its own turn, no longer start an extra automatic reply or leave a stale count on the chip.
+- The reconnect hints name what works in the DeepSeek Harness web app (the Needwing panel's Reconnect or Connect Needwing) instead of a `/needwing sign-in` command that web cannot pass an argument to.
+- The trial, already-connected and signed-out hints say the same: sign out in the panel, then choose Connect Needwing. `/needwing sign-in yes` and `/needwing switch` still work wherever the host passes the argument.
+- A new person is sent to **Connect Needwing** in the panel (or asked in chat), not to `/needwing invite` or `/needwing connect`: the Needwing website takes the invitation and the email code, never the chat or a tool argument.
 
 ## Changes in 0.2.13
 

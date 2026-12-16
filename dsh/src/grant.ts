@@ -24,6 +24,11 @@ export interface GrantPayload {
   agentId?: string;
   connectionId?: string;
   tokenGeneration?: string;
+  /**
+   * The person ticked "Wake it" on the approval page (`needwing_wake: "on"` in the token answer). Read once, when the
+   * connection is installed, to turn on automatic replies; never stored with the installed grant.
+   */
+  wakeRequested?: true;
   state: "signed-in" | "refresh-uncertain" | "reconnect-needed";
 }
 
@@ -37,6 +42,12 @@ export function asGrant(record: CredentialRecord | undefined): GrantPayload | un
   if (value.state !== "signed-in" && value.state !== "refresh-uncertain" && value.state !== "reconnect-needed") return undefined;
   if (!isLevel(value.accountLevel)) return undefined;
   return value as GrantPayload;
+}
+
+/** The grant as installed: the one-time "Wake it" label is dropped. */
+export function installedGrant(payload: GrantPayload): GrantPayload {
+  const { wakeRequested: _wake, ...installed } = payload;
+  return installed;
 }
 
 export function grantRecord(payload: GrantPayload): CredentialRecord {

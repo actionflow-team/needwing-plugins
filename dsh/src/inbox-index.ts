@@ -31,6 +31,16 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS bell_ingest (
     connection TEXT PRIMARY KEY, generation TEXT NOT NULL, count INTEGER NOT NULL
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS entry (
+    id INTEGER PRIMARY KEY, bucket INTEGER NOT NULL REFERENCES bucket(id) ON DELETE CASCADE, pos TEXT NOT NULL,
+    connection TEXT NOT NULL, agent TEXT NOT NULL, conversation TEXT NOT NULL, seq INTEGER NOT NULL, bell INTEGER NOT NULL,
+    UNIQUE (bucket, pos)
+  );
+  CREATE INDEX IF NOT EXISTS entry_conversation ON entry (connection, agent, conversation, seq);
+  CREATE TABLE IF NOT EXISTS handled (
+    connection TEXT NOT NULL, agent TEXT NOT NULL, conversation TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (connection, agent, conversation, seq)
+  ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS total (
     connection TEXT NOT NULL, agent TEXT NOT NULL, unread INTEGER NOT NULL,
     PRIMARY KEY (connection, agent)
@@ -71,12 +81,23 @@ function addTotal(db: DatabaseSync, connection: string, agent: string, delta: nu
   `).run(connection, agent, delta);
 }
 
-function append(db: DatabaseSync, connection: string, agent: string, mailbox: string, entries: InboxRow[]): number {
+/** The side an Agent writes on in the inbox it reads: a service mailbox is the provider side, the mixed inbox the requester side. */
+const ownSide = (mailbox: string) => mailbox ? "provider" : "initiator";
+const HANDLED_TTL = 86_400_000;
+
+function append(
+  db: DatabaseSync, connection: string, agent: string, mailbox: string, entries: InboxRow[], bell = false,
+): number {
   const buckets = new Map<string, Bucket>();
   const addReceipt = db.prepare("INSERT OR IGNORE INTO receipt VALUES (?, ?)");
   const addDisplay = db.prepare("INSERT INTO display VALUES (?, ?, ?, ?, ?, ?)");
+  const addEntry = db.prepare("INSERT OR IGNORE INTO entry (bucket, pos, connection, agent, conversation, seq, bell) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const isHandled = db.prepare("SELECT 1 FROM handled WHERE connection=? AND agent=? AND conversation=? AND seq=?");
   let added = 0;
-  for (const { pos, lane, ...info } of entries) {
+  for (const { pos, lane, conversation, seq, ...info } of entries) {
+    // What this Agent wrote itself, or already read in its own turn, is not news to the person.
+    if (info.kind !== "need" && info.side === ownSide(mailbox)) continue;
+    if (conversation !== undefined && seq !== undefined && isHandled.get(connection, agent, conversation, seq)) continue;
     const name = lane ?? "";
     let target = buckets.get(name);
     if (!target) {
@@ -87,6 +108,7 @@ function append(db: DatabaseSync, connection: string, agent: string, mailbox: st
     if (value <= target.accepted || !addReceipt.run(target.id, value).changes) continue;
     const key = createHash("sha256").update(JSON.stringify([connection, agent, mailbox, lane, pos])).digest("hex").slice(0, 24);
     addDisplay.run(target.id, value, connection, agent, info.time ?? 0, JSON.stringify({ ...info, key }));
+    addEntry.run(target.id, value, connection, agent, conversation ?? "", seq ?? 0, bell ? 1 : 0);
     added++;
   }
   addTotal(db, connection, agent, added);
@@ -104,7 +126,7 @@ export function indexInboxPage(
 ): { added: number; bellCount: number } {
   if (!rows.length) return { added: 0, bellCount: generation === undefined ? 0 : indexedBellCount(dir, connection, generation) };
   return write(dir, (db) => {
-    const added = append(db, connection, agent ?? "", mailbox ?? "", rows);
+    const added = append(db, connection, agent ?? "", mailbox ?? "", rows, generation !== undefined);
     if (generation === undefined) return { added, bellCount: 0 };
     if (added) db.prepare(`
       INSERT INTO bell_ingest VALUES (?, ?, ?) ON CONFLICT (connection) DO UPDATE SET
@@ -138,6 +160,7 @@ function acknowledge(db: DatabaseSync, connection: string, agent: string, mailbo
   if (accepted <= target.accepted) return;
   const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("DELETE FROM display WHERE bucket=? AND pos <= ?").run(target.id, accepted);
+  db.prepare("DELETE FROM entry WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("UPDATE bucket SET accepted=? WHERE id=?").run(accepted, target.id);
   addTotal(db, connection, agent, -Number(changes));
 }
@@ -146,6 +169,60 @@ export function indexAcknowledgment(
   dir: string, connection: string, agent: string | undefined, mailbox: string | undefined, lane: string | undefined, pos: string,
 ): void {
   write(dir, (db) => acknowledge(db, connection, agent ?? "", mailbox ?? "", lane ?? "", pos));
+}
+
+/**
+ * The Agent read these entries in its own turn (a conversation read or an inbox read): they are no longer news. Unread rows
+ * for them leave the index and the chip, and a row that has not arrived yet is skipped when it does. The server's inbox
+ * position is untouched; only an acknowledgment moves it.
+ */
+export function indexHandled(
+  dir: string, connection: string, agent: string | undefined, reads: { conversation: string; seq: number }[],
+): number {
+  if (!reads.length) return 0;
+  return write(dir, (db) => {
+    const who = agent ?? "";
+    const now = Date.now();
+    db.prepare("DELETE FROM handled WHERE at < ?").run(now - HANDLED_TTL);
+    const mark = db.prepare("INSERT OR REPLACE INTO handled VALUES (?, ?, ?, ?, ?)");
+    const find = db.prepare("SELECT bucket, pos FROM entry WHERE connection=? AND agent=? AND conversation=? AND seq=?");
+    let removed = 0;
+    for (const { conversation, seq } of reads) {
+      mark.run(connection, who, conversation, seq, now);
+      for (const row of find.all(connection, who, conversation, seq) as { bucket: number; pos: string }[]) {
+        const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        removed += Number(changes);
+      }
+    }
+    addTotal(db, connection, who, -removed);
+    return removed;
+  });
+}
+
+/** Rows ingested for the bell that nothing has delivered, acknowledged or read since, and the newest of them. */
+export function indexedBellUnread(dir: string, connection: string, upto?: number): { count: number; upto: number } {
+  const path = filename(dir);
+  if (!existsSync(path)) return { count: 0, upto: 0 };
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout=2000");
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='entry'").get()) return { count: 0, upto: 0 };
+    const row = db.prepare("SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS upto FROM entry WHERE connection=? AND bell=1 AND id<=?")
+      .get(connection, upto ?? Number.MAX_SAFE_INTEGER);
+    return { count: Number(row?.count ?? 0), upto: Number(row?.upto ?? 0) };
+  } finally {
+    db.close();
+  }
+}
+
+/** A bell for these rows reached the chat: they never ring again, whether or not they stay unread. */
+export function indexBellDelivered(dir: string, connection: string, upto: number): void {
+  if (!existsSync(filename(dir))) return;
+  write(dir, (db) => {
+    db.prepare("UPDATE entry SET bell=0 WHERE connection=? AND bell=1 AND id<=?").run(connection, upto);
+  });
 }
 
 export function clearIndexMailbox(dir: string, connection: string, agent: string | undefined, mailbox: string | undefined): void {
@@ -165,6 +242,7 @@ export function clearIndexConnection(dir: string, connection: string): void {
   if (!existsSync(filename(dir))) return;
   write(dir, (db) => {
     db.prepare("DELETE FROM bucket WHERE connection=?").run(connection);
+    db.prepare("DELETE FROM handled WHERE connection=?").run(connection);
     db.prepare("DELETE FROM total WHERE connection=?").run(connection);
     db.prepare("DELETE FROM bell_ingest WHERE connection=?").run(connection);
   });

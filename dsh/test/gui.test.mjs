@@ -47,7 +47,7 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
     items: [
       { pos: 3, kind: "message", side: "provider", sender_name: "Sam", topic: "Question",
         received_at: "2026-01-01T15:30:00Z", content: { text: "PRIVATE MESSAGE" } },
-      { pos: 4, kind: "system", side: "initiator", content: { sender_name: "PRIVATE MESSAGE" } },
+      { pos: 4, kind: "system", content: { sender_name: "PRIVATE MESSAGE" } },
     ],
     next_pos: 4,
     need_news: { items: [{ pos: "9007199254740993", lane: "need_requester", content: "PRIVATE MESSAGE" }] },
@@ -63,7 +63,7 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   const file = await readJson(join(dir, "inbox.json"));
   assert.equal(file.pending, undefined);
   assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 6);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 5); // the provider mailbox skips the row its own side wrote
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
   await acknowledgeInbox(dir, "connection", "agent", { provider_external_id: "provider" }, { pos: 3 });
   await acknowledgeInbox(dir, "connection", "agent", { lane: "need_requester" }, { pos: "9007199254740993" });
@@ -493,5 +493,26 @@ test("the shipped sign-in dialog rounds the server deadline up in both languages
     assert.equal(client.mount(expiry.type, expiry.props).tree.children[0], twenty);
     now = expiresAt - 361_000;
     assert.equal(client.mount(expiry.type, expiry.props).tree.children[0], seven);
+  }
+});
+
+test("the connected dialog says automatic replies are on, with the cap and where to turn them off", async () => {
+  for (const [language, connect, on, off] of [
+    ["en", "Connect Needwing", "Assistant replies on its own is on (up to 6 an hour). Turn it off in the Needwing panel.", /Assistant replies on its own/],
+    ["zh", "连接 Needwing", "「助手自动回复」已开启（每小时最多 6 次）。可在 Needwing 面板里关闭。", /助手自动回复/],
+  ]) {
+    for (const autoReply of [true, false]) {
+      const client = await shippedClient({ language, fetch: () => Promise.resolve(Response.json({})) });
+      client.publish({ auth: "pending", signIn: { url: origin + "/activate", code: "TEST-CODE", expiresAt: 1_200_000 } });
+      const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+      const open = findElement(panel.tree, (node) => node.props?.onClick && node.children.includes(connect));
+      await open.props.onClick();
+      client.publish({ auth: "connected", account: "person@example.test", autoReply });
+      const overlay = client.mount("shell.overlay", {});
+      const text = JSON.stringify(overlay.tree) + JSON.stringify(client.mount(overlay.tree.children[0].type, {}).tree);
+      assert.ok(text.includes("person@example.test"), "the dialog is the connected one");
+      assert.equal(text.includes(on), autoReply, `${language} autoReply=${autoReply}`);
+      if (!autoReply) assert.doesNotMatch(text, off);
+    }
   }
 });
