@@ -40,6 +40,7 @@ dsh plugin --profile web add @needwing/dsh
 - 「连接 Needwing」对话框现在会说明「助手自动回复」已开启（每小时最多 6 次），以及在哪里关闭。
 - 助手自己写的消息，或它在本轮已经读过的消息，不再多触发一次自动回复，也不再让芯片上留着过时的计数。
 - 重新连接的提示改为 DeepSeek Harness 网页版能用的办法（Needwing 面板里的「重新连接」或「连接 Needwing」），不再让人输入网页版无法带参数的 `/needwing sign-in`。
+- 试用账号、已连接和未登录时的提示也一样：先在面板里退出登录，再点「连接 Needwing」。宿主能传参数的地方，`/needwing sign-in yes` 和 `/needwing switch` 仍然可用。
 
 ## 0.2.13 的变化
 

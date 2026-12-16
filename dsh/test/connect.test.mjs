@@ -186,7 +186,7 @@ test("only the private slash command verifies a trial email and preserves the sa
   assert.ok(!Object.hasOwn(schema.properties, "code"));
   assert.ok(!Object.hasOwn(schema.properties, "invitation_code"));
   const calls = state.calls.length;
-  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /\/needwing sign-in/);
+  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /sign out in the Needwing panel.*Connect Needwing/);
   await assert.rejects(state.call("needwing_setup", { action: "verify", code: "123456" }), /\/needwing verify/);
   await assert.rejects(state.call("needwing_setup", { action: "sign_up", code: "123456" }), /\/needwing verify/);
   assert.equal(state.calls.length, calls);
@@ -1266,7 +1266,7 @@ test("chat sign-in gives one website link, reuses it, and cancels only the chat'
   assert.deepEqual(messages, []);
 });
 
-for (const [level, command] of [["trial", "/needwing sign-in yes"], ["verified", "/needwing switch"]]) {
+for (const [level, command] of [["trial", "sign out in the Needwing panel, then choose Connect Needwing and sign in to your account"], ["verified", "sign out in the Needwing panel, then choose Connect Needwing"]]) {
   test(`chat sign-in refuses to replace a ${level} connection`, async (t) => {
     const state = await fixture(t);
     const { requests } = mockModelSignIn(state);
@@ -1954,6 +1954,13 @@ test("reconnect hints name the panel path, because DSH web passes no argument to
     for (const key of ["reconnectNeeded", "scopeInsufficient", "fullAccess", "accountMismatch", "accountUnknown", "expired"]) {
       assert.match(copy(key), panel, `${locale} ${key}`);
       assert.doesNotMatch(copy(key), /\/needwing|\/nw/, `${locale} ${key}`);
+    }
+  }
+  for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
+    const copy = copyFor(locale);
+    for (const key of ["trialConnect", "confirmMove", "connect", "alreadyConnected", "wrongAccount"]) {
+      assert.match(copy(key), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key), /\/needwing sign-in|\/needwing switch/, `${locale} ${key}`);
     }
   }
 });
