@@ -293,6 +293,8 @@ test("what this Agent wrote itself never rings the bell or counts as unread", as
   // A service mailbox is the provider side: its own entries are the provider ones.
   await journal.record(turn([reply(2, 1), { pos: "3", kind: "message", side: "initiator", conversation: "conversation-2", seq: 1 }]), "service");
   assert.equal((await unreadOf(fixture)).unread, 1);
+  // Let the one bell for the service entry finish before the scratch directory is removed.
+  await until(async () => (await fixture.file()).sent.length === 1);
 });
 
 test("entries the Agent read in its own turn spend no automatic turn and leave the chip", async (t) => {
@@ -333,6 +335,7 @@ test("a read that lands before the entry reaches the waiter keeps it out of the 
   assert.equal(fixture.messages.length, 0);
   await journal.record(turn([reply(10, 6)]));
   assert.equal((await unreadOf(fixture)).unread, 1);
+  await until(async () => (await fixture.file()).sent.length === 1);
 });
 
 test("a bell waiting for the running turn is dropped when that turn reads its entries", async (t) => {
