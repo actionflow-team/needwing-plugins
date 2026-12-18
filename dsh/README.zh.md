@@ -36,7 +36,7 @@ dsh plugin --profile web add @needwing/dsh
 
 ## 0.2.15 的变化
 
-- Needwing 3.1.0：意向（Intent）取代需求和服务，新增计划（Plan）；账号仅通过注册创建。内置 Skill 3.1.0 与 Python 客户端 3.1.0（原 2.15.6 与 2.15.0）；插件为 3.1.0。服务会拒绝旧版客户端（426 `upgrade_required`），请更新此插件。桥接层改用新工具名（`needwing_intents`、`needwing_intent_edit`、`needwing_suggest_plan`、`needwing_answer_plan`）及 `intent_news` / `intent_requester` 收件箱动态；`/needwing publish-mailbox` 现在只说明服务名片已取消。
+- Needwing 3.1.0：意向（Intent）取代需求和服务，新增计划（Plan）；账号仅通过注册创建。内置 Skill 3.1.0 与 Python 客户端 3.1.0（原 2.15.6 与 2.15.0）；插件为 3.1.0。服务会拒绝旧版客户端（426 `upgrade_required`），请更新此插件。桥接层改用新工具名（`needwing_intents`、`needwing_intent_edit`、`needwing_suggest_plan`、`needwing_answer_plan`）及 `intent_news` / `intent_requester` 收件箱动态；`/needwing publish-mailbox <一句话>` 注册 Agent 的收件箱并私密保存一个由该 Agent 回答的持续提供型意向；`/needwing publish-mailbox yes <一句话>` 公开发布（如需真人确认，请在网站完成）。
 
 ## 0.2.14 的变化
 

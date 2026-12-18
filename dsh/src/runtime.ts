@@ -752,7 +752,7 @@ export class NeedwingRuntime {
       case "watch":
         return this.watch.command(args, grant, signal);
       case "publish-mailbox":
-        return this.copy("mailboxRetired");
+        return this.publishMailbox(session, args, signal);
       default: return this.copy("help");
     }
   }
@@ -1380,6 +1380,57 @@ export class NeedwingRuntime {
     await this.watch.stop();
     await this.stopWaiters();
     if (release) await this.lease.release();
+  }
+
+  /**
+   * Register how this Agent is reached, save an ongoing offer Intent it answers itself (a private draft), and post it publicly only
+   * after the person typed `yes`. The offer line is the person's own sentence; nothing is invented.
+   */
+  private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
+    const agent = boundAgent(this.settings, session)?.id;
+    if (!agent) throw new NeedwingError("agentRequired");
+    const confirmed = /^yes\b/i.test(args);
+    const line = (confirmed ? args.replace(/^yes\s*/i, "") : args).trim();
+    if (!line) return this.copy("mailboxUsage");
+    const registered = await this.bridge.call("needwing_setup", {
+      action: "agent_register",
+      provider_external_id: `desktop-${agent}`,
+      display_name: this.copy("cardName"),
+      capability_external_id: "desktop-reply",
+      description: this.copy("cardDescription"),
+      keywords: [this.copy("cardKeyword")],
+      reply_window_seconds: 300,
+      channel: "mcp",
+      purpose: "service",
+      conversation: { max_concurrent: 5, accepts_proposals: false },
+    }, session, signal);
+    if (registered.isError && object(object(registered.structuredContent).error).code !== "agent_has_card") {
+      throw toolError(registered, this.copy, this.origin);
+    }
+    const saved = await this.bridge.call("needwing_intent_edit", {
+      action: "save",
+      request_id: `desktop-offer-${agent}`,
+      have_text: line,
+      have_keywords: [this.copy("cardKeyword")],
+      ongoing: true,
+      answering_agent_id: agent,
+    }, session, signal);
+    if (saved.isError) throw toolError(saved, this.copy, this.origin);
+    if (!confirmed) return this.copy("mailboxSaved", { line });
+    const body = object(saved.structuredContent);
+    const intent = object(body.intent ?? body);
+    if (typeof intent.intent_id !== "string" || typeof intent.text_revision !== "number" || typeof intent.lifecycle_epoch !== "string") {
+      throw new NeedwingError("unavailable");
+    }
+    const posted = await this.bridge.call("needwing_publish", {
+      action: "intent",
+      intent_id: intent.intent_id,
+      text_revision: intent.text_revision,
+      lifecycle_epoch: intent.lifecycle_epoch,
+      audience: "public",
+    }, session, signal);
+    if (posted.isError) throw toolError(posted, this.copy, this.origin);
+    return this.copy("mailboxPosted", { line });
   }
 }
 

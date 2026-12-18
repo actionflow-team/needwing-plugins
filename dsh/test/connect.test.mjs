@@ -1714,11 +1714,63 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
   assert.ok(state.logs.some((line) => /watch key was removed/.test(line)));
 });
 
-test("publish-mailbox is retired: it says so and calls no tool", async (t) => {
+const offerLine = "I can answer questions about my projects.";
+const savedIntent = { content: [{ type: "text", text: "saved" }], structuredContent: { intent: { intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7" } } };
+const okResult = { content: [{ type: "text", text: "ok" }], structuredContent: {} };
+
+test("publish-mailbox without a sentence explains itself and calls no tool", async (t) => {
   const { run, stages } = await slashFixture(t, () => undefined);
-  const said = await run("publish-mailbox");
-  assert.match(said.text ?? said, /Service cards are gone/);
+  assert.match((await run("publish-mailbox")).text ?? "", /one sentence in your own words/);
   assert.deepEqual(stages(), []);
+});
+
+test("publish-mailbox registers, saves a private offer draft answered by this Agent and posts nothing until yes", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
+  const said = await run("publish-mailbox " + offerLine);
+  assert.match(said.text, /Saved privately/);
+  assert.ok(said.text.includes(`publish-mailbox yes ${offerLine}`), said.text);
+  assert.deepEqual(calls().map(({ name, arguments: a }) => [name, a.action]), [["needwing_setup", "agent_register"], ["needwing_intent_edit", "save"]]);
+  const save = calls()[1].arguments;
+  assert.equal(save.have_text, offerLine);
+  assert.equal(save.answering_agent_id, selected);
+  assert.equal(save.ongoing, true);
+  assert.equal(save.audience, undefined);
+});
+
+test("publish-mailbox yes posts the saved revision publicly and keeps an existing registration", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => {
+    if (params.name === "needwing_setup") {
+      return { isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "agent_has_card", message: "has a card" } } };
+    }
+    return params.name === "needwing_intent_edit" ? savedIntent : okResult;
+  });
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(calls().at(-1), { name: "needwing_publish", arguments: {
+    action: "intent", intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7", audience: "public", agent: selected,
+  } });
+});
+
+test("publish-mailbox yes tells the person to finish the human check on the website", async (t) => {
+  const { run } = await slashFixture(t, (params) => {
+    if (params.name === "needwing_intent_edit") return savedIntent;
+    if (params.name !== "needwing_publish") return okResult;
+    return { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: {
+      code: "account_check_required", message: "One quick human check is needed.",
+      next: [{ action: "open", url: `${origin}/check#h=opaque-check-token&p=intent`, hint: "Open this link once." }],
+    } } };
+  });
+  const refused = await run("publish-mailbox yes " + offerLine);
+  assert.equal(refused.kind, "error");
+  assert.ok(refused.text.includes(copyFor("en")("accountCheckWait")), refused.text);
+  assert.ok(!refused.text.includes("raw"), refused.text);
+});
+
+test("publish-mailbox stops at a refused registration and saves nothing", async (t) => {
+  const { run, stages } = await slashFixture(t, (params) => params.name === "needwing_setup"
+    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "agent_not_found", message: "no such Agent." } } }
+    : undefined);
+  assert.equal((await run("publish-mailbox " + offerLine)).kind, "error");
+  assert.deepEqual(stages(), ["needwing_setup"]);
 });
 
 /** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
@@ -1742,7 +1794,7 @@ async function slashFixture(t, respond) {
     calls.push(rpc.params);
     const result = respond(rpc.params);
     if (result) return json({ jsonrpc: "2.0", id: rpc.id, result });
-  }, [...toolNames, "needwing_publish"]);
+  }, [...toolNames, "needwing_publish", "needwing_intent_edit"]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   apply(ctx, { origin, locale: "en" });
   t.after(() => cleanup?.());
@@ -1755,7 +1807,7 @@ async function slashFixture(t, respond) {
   assert.equal((await run("agent " + selected)).kind, "success");
   calls.length = 0;
   const stages = () => calls.filter(({ name, arguments: args }) => name !== "needwing_account" || args.action === "service").map(({ name }) => name);
-  return { run, stages };
+  return { run, stages, calls: () => calls };
 }
 
 
