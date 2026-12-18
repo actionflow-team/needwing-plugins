@@ -32,7 +32,7 @@ let failRefresh = false;
 let head = 0;
 let bookmark = 0;
 const conversation = [];
-const need = { need_requester: [], need_supplier: [] };
+const need = { intent_requester: [] };
 const waiters = new Set();
 
 function token() {
@@ -171,7 +171,7 @@ function page(query) {
     acting_agent: grant?.agent !== undefined ? { id: grant.agent, name: null } : null,
   };
   if (includeNews) {
-    const lanes = ["need_requester", "need_supplier"];
+    const lanes = ["intent_requester"];
     const newsItems = [];
     const nextCursor = { ...cursor };
     for (const lane of lanes) {
@@ -183,7 +183,7 @@ function page(query) {
     }
     newsItems.sort((left, right) => left.pos < right.pos ? -1 : left.pos > right.pos ? 1 : 0);
     const pageItems = newsItems.slice(0, limit);
-    body.need_news = { items: pageItems, next_cursor: nextCursor, has_more: newsItems.length > limit };
+    body.intent_news = { items: pageItems, next_cursor: nextCursor, has_more: newsItems.length > limit };
   }
   return { status: 200, body };
 }
@@ -303,7 +303,7 @@ const server = createServer(async (request, response) => {
           head += 1;
           conversation.push({ pos: head, kind: "message", text: String(text) });
         }
-      } else if (lane === "need_requester" || lane === "need_supplier") {
+      } else if (lane === "intent_requester") {
         const pos = String((need[lane].at(-1)?.pos !== undefined ? Number(need[lane].at(-1).pos) : 0) + 1);
         need[lane].push({ lane, pos, kind: "news", text: String(body.text ?? "") });
       } else {
@@ -366,7 +366,7 @@ const server = createServer(async (request, response) => {
       }
       const waitMs = Math.min(25_000, Math.max(0, Number(url.searchParams.get("wait_ms") ?? 0)));
       let result = page(url.searchParams);
-      if (result.status === 200 && result.body.items.length === 0 && result.body.need_news?.items.length !== undefined && result.body.need_news.items.length === 0 && waitMs > 0) {
+      if (result.status === 200 && result.body.items.length === 0 && result.body.intent_news?.items.length !== undefined && result.body.intent_news.items.length === 0 && waitMs > 0) {
         await new Promise((resolve) => {
           const timer = setTimeout(resolve, waitMs);
           const wake = () => { clearTimeout(timer); resolve(); };
@@ -375,7 +375,7 @@ const server = createServer(async (request, response) => {
         });
         if (response.writableEnded) return;
         result = page(url.searchParams);
-      } else if (result.status === 200 && result.body.items.length === 0 && result.body.need_news === undefined && waitMs > 0) {
+      } else if (result.status === 200 && result.body.items.length === 0 && result.body.intent_news === undefined && waitMs > 0) {
         await new Promise((resolve) => {
           const timer = setTimeout(resolve, waitMs);
           const wake = () => { clearTimeout(timer); resolve(); };

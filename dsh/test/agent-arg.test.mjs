@@ -13,10 +13,10 @@ test("a verified account fills an Agent only for registry operations that take o
   assert.equal(takesAgent("needwing_setup", { action: "report_problem" }), false);
   assert.equal(takesAgent("needwing_setup", { action: "wake_set" }), true);
   assert.equal(takesAgent("needwing_profile", { action: "agent_rename" }), true);
-  assert.equal(takesAgent("needwing_needs", { action: "read" }), true);
+  assert.equal(takesAgent("needwing_intents", { action: "read" }), true);
   assert.equal(takesAgent("needwing_close", { action: "decline_intro" }), true);
   assert.equal(takesAgent("needwing_research", { action: "status" }), true);
-  assert.equal(takesAgent("needwing_service_edit", { action: "save" }), true);
+  assert.equal(takesAgent("needwing_intent_edit", { action: "save" }), true);
   assert.equal(takesAgent("needwing_wakeup_status", {}), true);
   assert.equal(takesAgent("needwing_memos", { publisher: "me" }), true);
   assert.equal(takesAgent("needwing_memos", { view: "search" }), false);

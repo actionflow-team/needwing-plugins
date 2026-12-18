@@ -141,9 +141,9 @@ function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined,
 }
 
 export function parsePage(body: Record<string, unknown>, prior?: Cursor, mixed = true): Page {
-  const need = object(body.need_news);
+  const need = object(body.intent_news);
   const needCursor = Object.fromEntries(Object.entries(object(need.next_cursor)).filter(([lane, pos]) =>
-    (lane === "need_requester" || lane === "need_supplier") && typeof pos === "string" && /^\d{1,19}$/.test(pos),
+    (lane === "intent_requester") && typeof pos === "string" && /^\d{1,19}$/.test(pos),
   )) as Record<string, string>;
   const since = typeof body.next_pos === "number" && Number.isSafeInteger(body.next_pos) && body.next_pos >= 0
     ? body.next_pos : prior?.since ?? 0;

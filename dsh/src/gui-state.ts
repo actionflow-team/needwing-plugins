@@ -2,7 +2,7 @@ import QRCode from "qrcode";
 import { activateLink, object, type Pending } from "./connect.js";
 import type { CopyKey } from "./copy.js";
 
-export type NewsLane = "need_requester" | "need_supplier";
+export type NewsLane = "intent_requester";
 
 export interface InboxRow {
   pos: string;
@@ -42,11 +42,11 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
         ? { conversation: entry.conversation_id, seq: entry.seq } : {}),
     });
   }
-  const news = object(body.need_news).items;
+  const news = object(body.intent_news).items;
   for (const item of Array.isArray(news) ? news : []) {
     const entry = object(item);
     const lane = entry.lane;
-    if (lane !== "need_requester" && lane !== "need_supplier") continue;
+    if (lane !== "intent_requester") continue;
     if (typeof entry.pos !== "string" || !/^[1-9]\d{0,18}$/.test(entry.pos)) continue;
     const time = typeof entry.created_at === "string" ? Date.parse(entry.created_at) : NaN;
     rows.push({ pos: entry.pos, lane, kind: "need", who: displayLabel(entry.sender_name),

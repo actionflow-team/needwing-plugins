@@ -752,7 +752,7 @@ export class NeedwingRuntime {
       case "watch":
         return this.watch.command(args, grant, signal);
       case "publish-mailbox":
-        return this.publishMailbox(session, signal);
+        return this.copy("mailboxRetired");
       default: return this.copy("help");
     }
   }
@@ -1380,43 +1380,6 @@ export class NeedwingRuntime {
     await this.watch.stop();
     await this.stopWaiters();
     if (release) await this.lease.release();
-  }
-
-  private async publishMailbox(session: string, signal: AbortSignal): Promise<string> {
-    const agent = boundAgent(this.settings, session)?.id;
-    if (!agent) throw new NeedwingError("agentRequired");
-    const externalId = `desktop-${agent}`;
-    const capabilityId = "desktop-reply";
-    const called = await this.bridge.call("needwing_service_edit", {
-      action: "save",
-      provider_external_id: externalId,
-      display_name: this.copy("defaultCard"),
-      capability_external_id: capabilityId,
-      description: this.copy("cardDescription"),
-      keywords: [this.copy("cardKeyword")],
-      reply_window_seconds: 300,
-      channel: "mcp",
-      purpose: "service",
-      conversation: { max_concurrent: 5, accepts_proposals: false },
-    }, session, signal);
-    if (called.isError) throw toolError(called, this.copy, this.origin);
-    let revision = object(called.structuredContent).revision;
-    if (typeof revision !== "number") {
-      const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
-      if (listed.isError) throw toolError(listed, this.copy, this.origin);
-      const { providers } = object(listed.structuredContent);
-      if (!Array.isArray(providers)) throw new NeedwingError("unavailable");
-      revision = object(providers.find((item) => object(item).provider_external_id === externalId
-        && object(item).capability_external_id === capabilityId)).latest_revision;
-    }
-    if (typeof revision !== "number") throw new NeedwingError("unavailable");
-    const result = await this.bridge.call("needwing_publish", {
-      action: "service",
-      provider_external_id: externalId, capability_external_id: capabilityId, revision,
-      publish_key: `desktop-${agent}-r${revision}`,
-    }, session, signal);
-    if (result.isError) throw toolError(result, this.copy, this.origin);
-    return this.copy("cardPublished");
   }
 }
 

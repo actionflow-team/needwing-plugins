@@ -379,7 +379,7 @@ export async function acknowledgeInbox(
   dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
 ): Promise<void> {
   const { pos } = object(result);
-  const lane = args.lane === "need_requester" || args.lane === "need_supplier" ? args.lane : undefined;
+  const lane = args.lane === "intent_requester" ? args.lane : undefined;
   if (lane ? typeof pos !== "string" || !/^\d{1,19}$/.test(pos)
     : typeof pos !== "number" || !Number.isSafeInteger(pos) || pos < 0) return;
   const mailbox = typeof args.provider_external_id === "string" ? args.provider_external_id : undefined;
