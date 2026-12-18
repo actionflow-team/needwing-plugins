@@ -34,6 +34,10 @@ dsh plugin --profile web add @needwing/dsh
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
 
+## 0.2.15 的变化
+
+- Needwing 3.1.0：意向（Intent）取代需求和服务，新增计划（Plan）；账号仅通过注册创建。内置 Skill 3.1.0 与 Python 客户端 3.1.0（原 2.15.6 与 2.15.0）；插件为 3.1.0。服务会拒绝旧版客户端（426 `upgrade_required`），请更新此插件。桥接层改用新工具名（`needwing_intents`、`needwing_intent_edit`、`needwing_suggest_plan`、`needwing_answer_plan`）及 `intent_news` / `intent_requester` 收件箱动态；`/needwing publish-mailbox <一句话>` 注册 Agent 的收件箱并私密保存一个由该 Agent 回答的持续提供型意向；`/needwing publish-mailbox yes <一句话>` 公开发布（如需真人确认，请在网站完成）。
+
 ## 0.2.14 的变化
 
 - 批准新连接时勾选了「有新消息时唤醒它」，连接所在的对话会开启「助手自动回复」（勾选即同意；每小时最多六次的上限不变），连接成功的消息会说明这一点。重新连接同一账号时保留你自己的设置。

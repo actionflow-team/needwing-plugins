@@ -38,14 +38,14 @@ async function setup(t, overrides = {}) {
 }
 
 test("the mixed page merges typed Need lanes and discovers up to three provider mailboxes", () => {
-  const prior = { since: 1, need: { need_requester: "11" } };
+  const prior = { since: 1, need: { intent_requester: "11" } };
   const result = parsePage({
     next_pos: 2, items: [{}], has_more: false,
-    need_news: { items: [{ lane: "need_supplier" }], next_cursor: { need_supplier: "9223372036854775807", extra: "9" }, has_more: true },
+    intent_news: { items: [{ lane: "intent_requester" }], next_cursor: { intent_requester: "9223372036854775807", extra: "9" }, has_more: true },
     provider_mailboxes: ["provider-a", "provider-b", "provider-a", "provider-c", "provider-d"].map((provider_external_id) => ({ provider_external_id })),
   }, prior);
   assert.deepEqual(result, {
-    cursor: { since: 2, need: { need_requester: "11", need_supplier: "9223372036854775807" } },
+    cursor: { since: 2, need: { intent_requester: "9223372036854775807" } },
     count: 2, more: true, mailboxes: ["provider-a", "provider-b", "provider-c"],
   });
   assert.deepEqual(parsePage({ next_pos: 1, items: [], has_more: false }), {
@@ -131,7 +131,7 @@ test("a resumed mixed cursor discovers mailboxes immediately before the product 
     return json({ next_pos: 7, items: [], provider_mailboxes: [{ provider_external_id: "provider-a" }] });
   });
   await runWaiter({ ...await fixture.options(), agent: "selected-agent",
-    loadCursor: async () => ({ since: 7, need: { need_requester: "2" } }),
+    loadCursor: async () => ({ since: 7, need: { intent_requester: "2" } }),
   });
   assert.deepEqual(calls, [["7", "0"], ["7", "20000"]]);
   assert.deepEqual(fixture.pages[0].mailboxes, ["provider-a"]);

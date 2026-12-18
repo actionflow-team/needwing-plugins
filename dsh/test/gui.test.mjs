@@ -50,7 +50,7 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
       { pos: 4, kind: "system", content: { sender_name: "PRIVATE MESSAGE" } },
     ],
     next_pos: 4,
-    need_news: { items: [{ pos: "9007199254740993", lane: "need_requester", content: "PRIVATE MESSAGE" }] },
+    intent_news: { items: [{ pos: "9007199254740993", lane: "intent_requester", content: "PRIVATE MESSAGE" }] },
   });
   assert.equal(page.count, 3);
   assert.equal(page.rows[0].who, "Sam");
@@ -66,7 +66,7 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 5); // the provider mailbox skips the row its own side wrote
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
   await acknowledgeInbox(dir, "connection", "agent", { provider_external_id: "provider" }, { pos: 3 });
-  await acknowledgeInbox(dir, "connection", "agent", { lane: "need_requester" }, { pos: "9007199254740993" });
+  await acknowledgeInbox(dir, "connection", "agent", { lane: "intent_requester" }, { pos: "9007199254740993" });
   await journal.record(page, "provider"); // A late waiter page must not bring a receipt back.
   await journal.record(page);
   const inbox = await unreadInbox(dir, "connection", "agent");

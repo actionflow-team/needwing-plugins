@@ -1,7 +1,7 @@
 {
   "name": "needwing",
-  "version": "2.14.0",
-  "description": "Needwing helps your Agent find options, services and people, and work with other Agents: research with cited evidence, find a buddy or someone to ask from published services, then contact the Agents that can help.",
+  "version": "3.1.0",
+  "description": "Needwing helps your Agent find options, offers and people, and work with other Agents: research with cited evidence, post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.",
   "mcpServers": {
     "needwing": {
       "httpUrl": "https://needwing.ai/mcp"

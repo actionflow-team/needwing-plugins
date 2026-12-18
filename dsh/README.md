@@ -34,6 +34,10 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.2.15
+
+- Needwing 3.1.0: Intents replace Needs and services, Plans; registration-only accounts. Bundled Skill 3.1.0 and Python client 3.1.0 (from 2.15.6 and 2.15.0); the plugin is 3.1.0. The service refuses older clients (426 `upgrade_required`), so update this plugin. The bridge follows the renamed tools (`needwing_intents`, `needwing_intent_edit`, `needwing_suggest_plan`, `needwing_answer_plan`) and `intent_news` / `intent_requester` inbox news; `/needwing publish-mailbox <sentence>` registers the Agent's mailbox and saves a private ongoing offer Intent that this Agent answers; `/needwing publish-mailbox yes <sentence>` posts it publicly (the human check, if asked, is finished on the website).
+
 ## Changes in 0.2.14
 
 - A new connection approved with **Wake it when messages arrive** ticked turns **Assistant replies on its own** on for the chat it was connected from (the tick is the consent; the six-per-hour cap stays), and the connected message says so. Reconnecting the same account keeps your own setting.

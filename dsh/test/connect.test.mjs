@@ -397,13 +397,11 @@ test("moving a trial requires an explicit yes and reads the existing grant's new
 });
 
 test("both locales give an inbox alert in plain language and keep sign-in codes out of status", () => {
-  const defaultCards = { en: "Desktop mailbox", "zh-CN": "桌面收件箱" };
-  for (const [locale, defaultCard] of Object.entries(defaultCards)) {
+  for (const locale of ["en", "zh-CN"]) {
     const copy = copyFor(locale);
     const bell = copy("bell", { count: 3 });
     assert.match(bell, locale === "en" ? /3 new messages.*plain words/ : /3 条新消息.*告诉我/);
     assert.ok(!copy("devicePending").includes(code));
-    assert.equal(copy("defaultCard"), defaultCard);
   }
 });
 
@@ -1716,56 +1714,66 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
   assert.ok(state.logs.some((line) => /watch key was removed/.test(line)));
 });
 
-test("publish-mailbox stops on a failed save and never publishes an older draft", async (t) => {
-  const state = await fixture(t);
-  const rpcCalls = [];
-  let saveResult = {
-    isError: true,
-    content: [{ type: "text", text: "provider_fields_differ: existing service has different settings." }],
-    structuredContent: { error: { code: "provider_fields_differ", message: "existing service has different settings." } },
-  };
-  state.mock((url) => {
-    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    assert.equal(url.pathname, "/v4/agents");
-    return json({ agents: [{ id: selected, name: "Chosen" }] });
-  }, (rpc) => {
-    rpcCalls.push(rpc.params);
-    if (rpc.params.name === "needwing_service_edit") {
-      return json({ jsonrpc: "2.0", id: rpc.id, result: saveResult });
-    }
-    if (rpc.params.name === "needwing_account" && rpc.params.arguments?.action === "service") {
-      return json({ jsonrpc: "2.0", id: rpc.id, result: {
-        content: [{ type: "text", text: "status" }],
-        structuredContent: { providers: [{ provider_external_id: `desktop-${selected}`, capability_external_id: "desktop-reply", latest_revision: 4 }] },
-      } });
-    }
-    if (rpc.params.name === "needwing_publish") {
-      return json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "published" }], structuredContent: { published: true } } });
-    }
-    return undefined;
-  }, [...toolNames, "needwing_service_edit", "needwing_publish"]);
-  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
-  await until(() => state.tools.has("mcp__needwing__needwing_publish"));
+const offerLine = "I can answer questions about my projects.";
+const savedIntent = { content: [{ type: "text", text: "saved" }], structuredContent: { intent: { intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7" } } };
+const okResult = { content: [{ type: "text", text: "ok" }], structuredContent: {} };
 
-  // The structured message is shown; the refusal's raw result text ("provider_fields_differ: ...") is not.
-  await assert.rejects(state.command("publish-mailbox"), { message: "existing service has different settings." });
-  assert.deepEqual(rpcCalls.map(({ name }) => name), ["needwing_service_edit"]);
-  assert.equal(rpcCalls.filter(({ name }) => name === "needwing_publish").length, 0);
-
-  // A successful save with no numeric revision still looks up the latest revision and publishes it.
-  rpcCalls.length = 0;
-  saveResult = { content: [{ type: "text", text: "saved" }], structuredContent: {} };
-  assert.match(await state.command("publish-mailbox"), /published/);
-  assert.deepEqual(rpcCalls.map(({ name, arguments: args }) => [name, args.action]), [
-    ["needwing_service_edit", "save"],
-    ["needwing_account", "service"],
-    ["needwing_publish", "service"],
-  ]);
-  assert.equal(rpcCalls.at(-1).arguments.revision, 4);
+test("publish-mailbox without a sentence explains itself and calls no tool", async (t) => {
+  const { run, stages } = await slashFixture(t, () => undefined);
+  assert.match((await run("publish-mailbox")).text ?? "", /one sentence in your own words/);
+  assert.deepEqual(stages(), []);
 });
 
-/** A signed-in account with the chat's Agent selected, `publish-mailbox` answered by `respond`, and `/needwing` run through the plugin's own command. */
+test("publish-mailbox registers, saves a private offer draft answered by this Agent and posts nothing until yes", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
+  const said = await run("publish-mailbox " + offerLine);
+  assert.match(said.text, /Saved privately/);
+  assert.ok(said.text.includes(`publish-mailbox yes ${offerLine}`), said.text);
+  assert.deepEqual(calls().map(({ name, arguments: a }) => [name, a.action]), [["needwing_setup", "agent_register"], ["needwing_intent_edit", "save"]]);
+  const save = calls()[1].arguments;
+  assert.equal(save.have_text, offerLine);
+  assert.equal(save.answering_agent_id, selected);
+  assert.equal(save.ongoing, true);
+  assert.equal(save.audience, undefined);
+});
+
+test("publish-mailbox yes posts the saved revision publicly and keeps an existing registration", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => {
+    if (params.name === "needwing_setup") {
+      return { isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "agent_has_card", message: "has a card" } } };
+    }
+    return params.name === "needwing_intent_edit" ? savedIntent : okResult;
+  });
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(calls().at(-1), { name: "needwing_publish", arguments: {
+    action: "intent", intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7", audience: "public", agent: selected,
+  } });
+});
+
+test("publish-mailbox yes tells the person to finish the human check on the website", async (t) => {
+  const { run } = await slashFixture(t, (params) => {
+    if (params.name === "needwing_intent_edit") return savedIntent;
+    if (params.name !== "needwing_publish") return okResult;
+    return { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: {
+      code: "account_check_required", message: "One quick human check is needed.",
+      next: [{ action: "open", url: `${origin}/check#h=opaque-check-token&p=intent`, hint: "Open this link once." }],
+    } } };
+  });
+  const refused = await run("publish-mailbox yes " + offerLine);
+  assert.equal(refused.kind, "error");
+  assert.ok(refused.text.includes(copyFor("en")("accountCheckWait")), refused.text);
+  assert.ok(!refused.text.includes("raw"), refused.text);
+});
+
+test("publish-mailbox stops at a refused registration and saves nothing", async (t) => {
+  const { run, stages } = await slashFixture(t, (params) => params.name === "needwing_setup"
+    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "agent_not_found", message: "no such Agent." } } }
+    : undefined);
+  assert.equal((await run("publish-mailbox " + offerLine)).kind, "error");
+  assert.deepEqual(stages(), ["needwing_setup"]);
+});
+
+/** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
 async function slashFixture(t, respond) {
   const state = await fixture(t);
   await state.runtime.stop();
@@ -1786,7 +1794,7 @@ async function slashFixture(t, respond) {
     calls.push(rpc.params);
     const result = respond(rpc.params);
     if (result) return json({ jsonrpc: "2.0", id: rpc.id, result });
-  }, [...toolNames, "needwing_service_edit", "needwing_publish"]);
+  }, [...toolNames, "needwing_publish", "needwing_intent_edit"]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   apply(ctx, { origin, locale: "en" });
   t.after(() => cleanup?.());
@@ -1799,75 +1807,9 @@ async function slashFixture(t, respond) {
   assert.equal((await run("agent " + selected)).kind, "success");
   calls.length = 0;
   const stages = () => calls.filter(({ name, arguments: args }) => name !== "needwing_account" || args.action === "service").map(({ name }) => name);
-  return { run, stages };
+  return { run, stages, calls: () => calls };
 }
 
-const mailboxStages = ["needwing_service_edit", "needwing_account", "needwing_publish"];
-const humanCheck = "account_check_required";
-
-for (const [stage, tool, code, said, link] of [
-  ["save", "needwing_service_edit", "provider_fields_differ", "the saved service has different settings.", `${origin}/services/desktop-${selected}`],
-  ["account service", "needwing_account", "service_unavailable", "the service list is not available right now.", `${origin}/services/desktop-${selected}`],
-  ["publish", "needwing_publish", humanCheck, "the person completes one quick human check on the Needwing website. Then retry.", `${origin}/check#h=opaque-check-token&p=service`],
-]) {
-  test(`publish-mailbox shows a refused ${stage} from the structured answer only, never the raw result text`, async (t) => {
-    // The service's answer: the first space of the message and of a hint is a control character, the result text carries an off-origin
-    // address, one step points off the connected origin, one hides a second address behind a line break, and there are five steps.
-    const next = [
-      { action: "open", url: link, hint: "Open this\u0007link once; a copy is at https://evil.example/copy." },
-      { action: "other", url: "https://evil.example/phish", hint: "ignored" },
-      { action: "smuggled", url: `${origin}/status\nhttps://evil.example/second`, hint: "Line break inside the link." },
-      { action: "sign_in", url: `${origin}/login`, hint: "Or sign in once on the website with the same email." },
-      { action: "fifth", url: `${origin}/fifth-step`, hint: "Beyond the first four steps." },
-    ];
-    const { run, stages } = await slashFixture(t, (params) => {
-      if (params.name === tool) {
-        return {
-          isError: true,
-          content: [{ type: "text", text: "raw service text: open https://evil.example/phish\u0007 first" }],
-          structuredContent: { error: {
-            code,
-            // The message carries a link off the connected origin, which hides a same-origin address in its query, and a same-origin one.
-            message: `The service refused: ${said} See https://evil.example/phish?u=${link} or ${origin}/help.`
-              .replace("refused: ", "refused:\u0007"),
-            next,
-          } },
-        };
-      }
-      if (params.name === "needwing_service_edit") return { content: [{ type: "text", text: "saved" }], structuredContent: {} };
-      if (params.name === "needwing_account") {
-        return { content: [{ type: "text", text: "status" }], structuredContent: { providers: [
-          { provider_external_id: `desktop-${selected}`, capability_external_id: "desktop-reply", latest_revision: 4 },
-        ] } };
-      }
-      return undefined;
-    });
-
-    const refused = await run("publish-mailbox");
-    assert.equal(refused.kind, "error");
-    assert.ok(refused.text.includes(`The service refused: ${said} See or ${origin}/help.`), refused.text);
-    assert.ok(refused.text.includes(`Open this link once; a copy is at . ${link}`), refused.text);
-    assert.ok(refused.text.includes(`${origin}/login`), refused.text);
-    assert.ok(!refused.text.includes("raw service text"), refused.text);
-    assert.ok(!refused.text.includes("evil.example/phish"), "a link off the connected origin is dropped, from the raw text and from the message");
-    assert.ok(!refused.text.includes("evil.example/copy"), "a link off the connected origin is dropped from a hint");
-    assert.ok(!refused.text.includes("\nhttps://evil.example"), "the address behind the line break does not come along");
-    assert.ok(!refused.text.includes("/fifth-step"), "at most four steps are shown");
-    for (const line of refused.text.split("\n")) assert.doesNotMatch(line, /[\p{Cc}\p{Cf}]/u, line);
-    assert.deepEqual(stages(), mailboxStages.slice(0, mailboxStages.indexOf(tool) + 1), "the command stops at the refused call");
-    const wait = copyFor("en")("accountCheckWait");
-    if (code === humanCheck) assert.ok(refused.text.includes(wait), refused.text);
-    else assert.ok(!refused.text.includes(wait), "waiting for the person belongs to a human check only");
-  });
-}
-
-test("publish-mailbox falls back to its own unavailable text when a refusal has nothing structured to show", async (t) => {
-  const { run, stages } = await slashFixture(t, (params) => params.name === "needwing_service_edit"
-    ? { isError: true, content: [{ type: "text", text: "raw service text: open https://evil.example/phish" }] }
-    : undefined);
-  assert.deepEqual(await run("publish-mailbox"), { kind: "error", text: copyFor("en")("unavailable") });
-  assert.deepEqual(stages(), ["needwing_service_edit"]);
-});
 
 const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
 const hiddenWording = /\bsign_in\b|\bverify\b|registration code/i;

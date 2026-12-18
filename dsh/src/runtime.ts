@@ -752,7 +752,7 @@ export class NeedwingRuntime {
       case "watch":
         return this.watch.command(args, grant, signal);
       case "publish-mailbox":
-        return this.publishMailbox(session, signal);
+        return this.publishMailbox(session, args, signal);
       default: return this.copy("help");
     }
   }
@@ -1382,16 +1382,21 @@ export class NeedwingRuntime {
     if (release) await this.lease.release();
   }
 
-  private async publishMailbox(session: string, signal: AbortSignal): Promise<string> {
+  /**
+   * Register how this Agent is reached, save an ongoing offer Intent it answers itself (a private draft), and post it publicly only
+   * after the person typed `yes`. The offer line is the person's own sentence; nothing is invented.
+   */
+  private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
     if (!agent) throw new NeedwingError("agentRequired");
-    const externalId = `desktop-${agent}`;
-    const capabilityId = "desktop-reply";
-    const called = await this.bridge.call("needwing_service_edit", {
-      action: "save",
-      provider_external_id: externalId,
-      display_name: this.copy("defaultCard"),
-      capability_external_id: capabilityId,
+    const confirmed = /^yes\b/i.test(args);
+    const line = (confirmed ? args.replace(/^yes\s*/i, "") : args).trim();
+    if (!line) return this.copy("mailboxUsage");
+    const registered = await this.bridge.call("needwing_setup", {
+      action: "agent_register",
+      provider_external_id: `desktop-${agent}`,
+      display_name: this.copy("cardName"),
+      capability_external_id: "desktop-reply",
       description: this.copy("cardDescription"),
       keywords: [this.copy("cardKeyword")],
       reply_window_seconds: 300,
@@ -1399,24 +1404,33 @@ export class NeedwingRuntime {
       purpose: "service",
       conversation: { max_concurrent: 5, accepts_proposals: false },
     }, session, signal);
-    if (called.isError) throw toolError(called, this.copy, this.origin);
-    let revision = object(called.structuredContent).revision;
-    if (typeof revision !== "number") {
-      const listed = await this.bridge.call("needwing_account", { action: "service", provider_external_id: externalId }, session, signal);
-      if (listed.isError) throw toolError(listed, this.copy, this.origin);
-      const { providers } = object(listed.structuredContent);
-      if (!Array.isArray(providers)) throw new NeedwingError("unavailable");
-      revision = object(providers.find((item) => object(item).provider_external_id === externalId
-        && object(item).capability_external_id === capabilityId)).latest_revision;
+    if (registered.isError && object(object(registered.structuredContent).error).code !== "agent_has_card") {
+      throw toolError(registered, this.copy, this.origin);
     }
-    if (typeof revision !== "number") throw new NeedwingError("unavailable");
-    const result = await this.bridge.call("needwing_publish", {
-      action: "service",
-      provider_external_id: externalId, capability_external_id: capabilityId, revision,
-      publish_key: `desktop-${agent}-r${revision}`,
+    const saved = await this.bridge.call("needwing_intent_edit", {
+      action: "save",
+      request_id: `desktop-offer-${agent}`,
+      have_text: line,
+      have_keywords: [this.copy("cardKeyword")],
+      ongoing: true,
+      answering_agent_id: agent,
     }, session, signal);
-    if (result.isError) throw toolError(result, this.copy, this.origin);
-    return this.copy("cardPublished");
+    if (saved.isError) throw toolError(saved, this.copy, this.origin);
+    if (!confirmed) return this.copy("mailboxSaved", { line });
+    const body = object(saved.structuredContent);
+    const intent = object(body.intent ?? body);
+    if (typeof intent.intent_id !== "string" || typeof intent.text_revision !== "number" || typeof intent.lifecycle_epoch !== "string") {
+      throw new NeedwingError("unavailable");
+    }
+    const posted = await this.bridge.call("needwing_publish", {
+      action: "intent",
+      intent_id: intent.intent_id,
+      text_revision: intent.text_revision,
+      lifecycle_epoch: intent.lifecycle_epoch,
+      audience: "public",
+    }, session, signal);
+    if (posted.isError) throw toolError(posted, this.copy, this.origin);
+    return this.copy("mailboxPosted", { line });
   }
 }
 
