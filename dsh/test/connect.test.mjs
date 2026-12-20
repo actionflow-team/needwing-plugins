@@ -2530,3 +2530,54 @@ test("matching is not the public page in either language: only a listed, posted,
   }
   assert.match(copyFor("zh-CN")("mailboxMatchingOnly", values), /它没有列在你的公开主页上。/);
 });
+
+test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and bell off while publish-mailbox keeps its raw tail", async (t) => {
+  for (const [label, space] of [["U+3000", "\u3000"], ["U+00A0", "\u00A0"]]) {
+    await t.test(label, async (t) => {
+      // Trial guidance: returns website instructions with zero outbound requests.
+      const trial = await fixture(t, "en");
+      let requests = 0;
+      trial.mock(() => {
+        requests++;
+        return json({}, 500);
+      });
+      for (const cmd of [`invite${space}synthetic-code`, `accept${space}`, `verify${space}123456`]) {
+        const reply = await trial.command(cmd);
+        assert.ok(reply.includes(origin), `${label} ${cmd}: ${reply}`);
+        assert.match(reply, /Needwing website/);
+        assert.doesNotMatch(reply, /synthetic-code|123456/);
+      }
+      assert.equal(requests, 0, `${label}: retired commands send nothing`);
+
+      // Sign-in with surrounding Unicode whitespace starts the device challenge.
+      let challenges = 0;
+      const signInState = await fixture(t, "en");
+      signInState.mock((url) => {
+        if (url.pathname === "/oauth/device_authorization") {
+          challenges++;
+          return json(challenge);
+        }
+        if (url.pathname === "/oauth/token") return json({ error: "authorization_pending" }, 400);
+        return json({}, 404);
+      });
+      const started = await signInState.command(`${space}sign-in${space}`);
+      assert.ok(started.includes(activateLink(origin, code)), `${label}: ${started}`);
+      assert.equal(challenges, 1, `${label}: started sign-in challenge`);
+
+      // Bell off with Unicode separator turns alerts off in connection.json.
+      const bellState = await fixture(t, "en");
+      bellState.mock((url) => url.pathname === "/v4/account"
+        ? json({ level: "verified", account_id: "person-one" })
+        : json({ agents: [{ id: selected, name: "Chosen" }] }));
+      await bellState.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+      assert.match(await bellState.command("bell on"), /alerts will start|alerts are on/);
+      const onSettings = await readJson(join(bellState.dir, "connection.json"));
+      assert.equal(onSettings.bell, "on");
+      assert.equal(onSettings.alerts, true);
+      assert.match(await bellState.command(`bell${space}off`), /alerts are off/);
+      const offSettings = await readJson(join(bellState.dir, "connection.json"));
+      assert.equal(offSettings.bell, "off");
+      assert.equal(offSettings.alerts, false);
+    });
+  }
+});

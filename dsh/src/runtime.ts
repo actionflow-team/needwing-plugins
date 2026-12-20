@@ -652,12 +652,7 @@ export class NeedwingRuntime {
   }
 
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
-    // Split on ASCII space/tab/newlines only so format characters (e.g. U+FEFF) and inner spacing stay intact for publish-mailbox.
-    const trimmed = input.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-    const split = /[ \t\r\n]+/.exec(trimmed);
-    const action = split ? trimmed.slice(0, split.index) : trimmed;
-    const rawTail = split ? trimmed.slice(split.index + split[0].length) : "";
-    const words = rawTail.trim() ? rawTail.trim().split(/\s+/) : [];
+    const [action = "", ...words] = input.trim().split(/\s+/);
     const args = words.join(" ");
     // The trial sign-up is retired (`/needwing invite`, `accept` and `verify`): everyone registers and signs in on the website, so
     // these three send nothing at all, whatever they are given.
@@ -732,9 +727,14 @@ export class NeedwingRuntime {
       }
       case "watch":
         return this.watch.command(args, grant, signal);
-      case "publish-mailbox":
+      case "publish-mailbox": {
         if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
+        // Preserve format characters (e.g. U+FEFF) and inner spacing for publish-mailbox only.
+        const rawTrimmed = input.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+        const split = /[ \t\r\n]+/.exec(rawTrimmed);
+        const rawTail = split ? rawTrimmed.slice(split.index + split[0].length) : "";
         return this.publishMailbox(session, rawTail, signal);
+      }
       default: return this.copy("help");
     }
   }
