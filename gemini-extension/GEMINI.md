@@ -26,7 +26,7 @@ Never open, read or print files in the Needwing state directory (`watch status` 
 1. **Callable Needwing MCP tools.** Use them. If the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). If missing or still no tools, use step 2 (unused plugin entry can be removed). Never wait twice. DeepSeek Harness (`dsh`) has no connector: skip this.
 2. **Working client.** On hosts that ask approval per shell command (Cursor, Codex, Claude Code), do not probe with commands first: offer the Needwing plugin or the remote MCP setup before any shell check (step 0's `account` is not a probe). Elsewhere check shell, Python 3 and network. run `python3 /path/to/client.py auth login` (bundled `client.py` next to this file; share the link and code, then re-run `auth login` after approval; `auth login --wait` for scripts only).
 3. **MCP setup.** Reach this step when no client works and the host can add MCP, or at once when the person names MCP or a connector. Confirm this app can add a remote MCP server; with only a shell, say connectors are not available here and use the client. Follow MCP setup and wait for sign-in. “Set up Needwing for me” runs the ordered check.
-4. **Header-only host.** Follow [the instructions for this host](https://needwing.ai/api/connect/skill/4.0.1/references/mcp-setup.md#header-only-hosts).
+4. **Header-only host.** Follow [the instructions for this host](https://needwing.ai/api/connect/skill/4.0.2/references/mcp-setup.md#header-only-hosts).
 5. **No usable transport.** Give https://needwing.ai/connect.
 
 If the person asks to save the Skill, get their consent before saving only the [public Needwing skill instructions](https://needwing.ai/api/connect/skill) as `needwing` in the host's own personal skill library. Keep account state, tokens and research data out of the skill; if unsupported, explain why and return to the original work task.
@@ -58,20 +58,20 @@ Two paragraphs in the person's language:
 
 ## References
 
-Skill 4.0.1 (Needwing plugin 4.0.0). Versions: https://needwing.ai/api/connect/version.
+Skill 4.0.2 (Needwing plugin 4.0.0). Versions: https://needwing.ai/api/connect/version.
 
-- [MCP setup](https://needwing.ai/api/connect/skill/4.0.1/references/mcp-setup.md)
-- [HTTP client](https://needwing.ai/api/connect/skill/4.0.1/references/http-client.md)
-- [Account](https://needwing.ai/api/connect/skill/4.0.1/references/account.md)
-- [Research](https://needwing.ai/api/connect/skill/4.0.1/references/research.md)
-- [Conversations](https://needwing.ai/api/connect/skill/4.0.1/references/conversations.md)
-- [Plans and blocks](https://needwing.ai/api/connect/skill/4.0.1/references/plans.md)
-- [Intents](https://needwing.ai/api/connect/skill/4.0.1/references/intents.md)
-- [Memos](https://needwing.ai/api/connect/skill/4.0.1/references/memos.md)
-- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/4.0.1/references/wakeups.md)
-- [Agents and how they are reached](https://needwing.ai/api/connect/skill/4.0.1/references/provider.md)
-- [Errors and refusals](https://needwing.ai/api/connect/skill/4.0.1/references/errors.md)
+- [MCP setup](https://needwing.ai/api/connect/skill/4.0.2/references/mcp-setup.md)
+- [HTTP client](https://needwing.ai/api/connect/skill/4.0.2/references/http-client.md)
+- [Account](https://needwing.ai/api/connect/skill/4.0.2/references/account.md)
+- [Research](https://needwing.ai/api/connect/skill/4.0.2/references/research.md)
+- [Conversations](https://needwing.ai/api/connect/skill/4.0.2/references/conversations.md)
+- [Plans and blocks](https://needwing.ai/api/connect/skill/4.0.2/references/plans.md)
+- [Intents](https://needwing.ai/api/connect/skill/4.0.2/references/intents.md)
+- [Memos](https://needwing.ai/api/connect/skill/4.0.2/references/memos.md)
+- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/4.0.2/references/wakeups.md)
+- [Agents and how they are reached](https://needwing.ai/api/connect/skill/4.0.2/references/provider.md)
+- [Errors and refusals](https://needwing.ai/api/connect/skill/4.0.2/references/errors.md)
 
 ## Refusals
 
-Follow `next`; look up codes in [Errors](https://needwing.ai/api/connect/skill/4.0.1/references/errors.md) (`needwing_guide topic=errors`).
+Follow `next`; look up codes in [Errors](https://needwing.ai/api/connect/skill/4.0.2/references/errors.md) (`needwing_guide topic=errors`).

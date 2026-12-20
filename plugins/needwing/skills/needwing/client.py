@@ -3272,8 +3272,8 @@ class Client:
     @classmethod
     def validate_intent_text(cls, body):
         """The wire's own rules for the flat text fields of an Intent (contracts needs.ts), checked before anything is sent; Needwing
-        stays authoritative. A want line (description) or an offer line (have_text) is required; an ongoing offer names its answering
-        Agent and has no want line, place limit or end date."""
+        stays authoritative. A want line (description) or an offer line (have_text) is required; an ongoing Intent names its answering
+        Agent and has no place limit or end date."""
         for name, limit in (("description", 500), ("have_text", 500), ("where_when", 200), ("note", 500), ("until_at", 40), ("money_amount", 32)):
             value = body.get(name)
             if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > limit):
@@ -3306,12 +3306,10 @@ class Client:
             raise ClientError("invalid_intent", "answering_agent_id is the 16-character public id of one of this account's Agents, or null.")
         cls.check_places_total(body.get("places_total"))
         if body.get("ongoing") is True:
-            if body.get("description") is not None or body.get("have_text") is None:
-                raise ClientError("invalid_intent", "Only an offer without a want line can be ongoing: give have_text and no description.")
             if answerer is None:
-                raise ClientError("invalid_intent", "An ongoing offer names its answering Agent (answering_agent_id).")
+                raise ClientError("invalid_intent", "An ongoing Intent names its answering Agent (answering_agent_id).")
             if body.get("places_total") is not None or body.get("until_at") is not None:
-                raise ClientError("invalid_intent", "An ongoing offer has no place limit or end date: leave places_total and until_at null.")
+                raise ClientError("invalid_intent", "An ongoing Intent has no place limit or end date: leave places_total and until_at null.")
 
     @classmethod
     def intent_text_applied(cls, need, body):
@@ -8732,7 +8730,7 @@ def human_briefing_item(item, now):
             day = human_day(datetime(int(until.group(1)[:4]), int(until.group(1)[5:7]), int(until.group(1)[8:10]), tzinfo=now.tzinfo), now)
             return say(f"Your Intent has {number} matches so far, open until {day}", f"你的意向已有 {number} 个匹配，开放到 {day}")
         if "ongoing" in label:
-            return say(f"Your Intent is an ongoing offer with {number} matches so far", f"你的意向是持续有效的，已有 {number} 个匹配")
+            return say(f"Your Intent is ongoing with {number} matches so far", f"你的意向是持续有效的，已有 {number} 个匹配")
         return say("One of your Intents has news", "你的一条意向有动态")
     text = {
         "open_conversations": (count + " conversations wait on the other side", count + " 段对话在等对方回复"),

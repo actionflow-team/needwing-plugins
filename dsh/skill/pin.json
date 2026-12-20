@@ -1,8 +1,8 @@
 {
   "source": "plugins/needwing/skills/needwing",
   "plugin": "4.0.0",
-  "skill": "4.0.1",
-  "sha256": "1bc86fe9704a4ced3c0c60b3edd7d4835c22564d7ce9d510ea9155e5902df021",
+  "skill": "4.0.2",
+  "sha256": "f7c184760e2c2b5d4b710bcfc23030137d0ab24f1db593fec02f7193a6b05439",
   "files": [
     "SKILL.md",
     "client.py",
