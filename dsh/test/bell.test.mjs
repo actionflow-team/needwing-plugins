@@ -13,7 +13,9 @@ const page = (since, count = 1) => ({
 });
 
 async function setup(t) {
-  const { dir } = await scratch(t);
+  const journals = [];
+  // A delivery that just rang keeps writing its record: let every journal finish before the scratch directory goes.
+  const { dir } = await scratch(t, () => Promise.all(journals.map((journal) => journal.stop())));
   let now = 3_600_000;
   let flush = true;
   let ready = true;
@@ -44,6 +46,7 @@ async function setup(t) {
       const journal = new BellJournal(ctx, dir, copyFor(locale), destination, {
         valid: async () => valid, ready: () => ready, missing: () => { missing = true; }, coalesceMs: 0, now: () => now, ...options,
       });
+      journals.push(journal);
       t.after(() => journal.stop());
       return journal;
     },
