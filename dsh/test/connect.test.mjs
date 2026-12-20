@@ -2581,3 +2581,40 @@ test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and be
     });
   }
 });
+
+test("publish-mailbox preserves the entire sentence after U+3000/U+00A0 and refuses U+FEFF at the command boundary", async (t) => {
+  for (const [label, space] of [["U+3000", "\u3000"], ["U+00A0", "\u00A0"]]) {
+    for (const sentence of ["Say yes Tennis meetup", "Saturday tennis meetup"]) {
+      await t.test(`${label}: ${sentence}`, async (t) => {
+        const expectedDigest = createHash("sha256").update(sentence).digest("hex").slice(0, 16);
+        const expectedId = `desktop-intent-${selected}-${expectedDigest}`;
+        const { run, calls } = await slashFixture(t, (params) => {
+          if (params.name === "needwing_intent_edit") {
+            assert.equal(params.arguments.text, sentence);
+            assert.equal(params.arguments.request_id, expectedId);
+            return savedOffer({ intent_id: "intent-boundary", text: sentence });
+          }
+          return publishedOffer("intent-boundary", { text: sentence });
+        });
+        const said = await run(`publish-mailbox${space}${sentence}`);
+        assert.match(said.text, /^Saved privately/);
+        assert.ok(said.text.endsWith(`publish-mailbox yes ${sentence}`), said.text);
+        assert.deepEqual(publishesOf(calls()), [], "no publish call on draft with Unicode separator");
+        assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
+      });
+    }
+  }
+  for (const [label, raw] of [
+    ["U+FEFF before Say yes sentence", "publish-mailbox\uFEFFSay yes Tennis meetup"],
+    ["U+FEFF before plain sentence", "publish-mailbox\uFEFFSaturday tennis meetup"],
+    ["U+FEFF before command name", "\uFEFFpublish-mailbox yes Tennis meetup"],
+  ]) {
+    await t.test(label, async (t) => {
+      const { run, stages, calls } = await slashFixture(t, () => okResult);
+      const said = await run(raw);
+      assert.match(said.text, /one sentence in your own words/);
+      assert.deepEqual(stages(), [], "no writes on ambiguous U+FEFF boundary");
+      assert.deepEqual(publishesOf(calls()), [], "zero publish calls");
+    });
+  }
+});

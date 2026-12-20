@@ -729,11 +729,11 @@ export class NeedwingRuntime {
         return this.watch.command(args, grant, signal);
       case "publish-mailbox": {
         if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
-        // Preserve format characters (e.g. U+FEFF) and inner spacing for publish-mailbox only.
-        const rawTrimmed = input.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
-        const split = /[ \t\r\n]+/.exec(rawTrimmed);
-        const rawTail = split ? rawTrimmed.slice(split.index + split[0].length) : "";
-        return this.publishMailbox(session, rawTail, signal);
+        // Anchor the raw tail directly after the `publish-mailbox` token in the original input.
+        // Allow only real space separators (`\p{Zs}`) or tab/newlines there; format/control chars (e.g. U+FEFF) fail closed with no write.
+        const head = /^[\p{Zs}\t\r\n]*publish-mailbox(?:[\p{Zs}\t\r\n]+([\s\S]*))?$/u.exec(input);
+        if (!head) return this.copy("mailboxUsage");
+        return this.publishMailbox(session, head[1] ?? "", signal);
       }
       default: return this.copy("help");
     }
