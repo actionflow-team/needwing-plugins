@@ -132,7 +132,7 @@ function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined,
   if (cursor) url.searchParams.set("since_pos", String(cursor.since));
   else url.searchParams.set("from", "bookmark");
   if (options.mailbox) url.searchParams.set("provider_external_id", options.mailbox);
-  else if (cursor && grant.accountLevel !== "trial") url.searchParams.set("cursor", JSON.stringify(cursor.need));
+  else if (cursor) url.searchParams.set("cursor", JSON.stringify(cursor.need));
   url.searchParams.set("wait_ms", String(wait));
   url.searchParams.set("limit", String(Math.min(256, testNumber("NEEDWING_INBOX_LIMIT", 100, 1))));
   const headers: Record<string, string> = { authorization: `Bearer ${grant.accessToken}`, accept: "application/json" };

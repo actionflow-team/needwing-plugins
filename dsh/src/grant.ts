@@ -4,6 +4,10 @@ import { credentialKey, type CredentialRecord } from "@deepseek-ai/dsh-credentia
 /** Plugin-owned credentials record. Scope matches the plugin name. */
 export const GRANT_KEY = credentialKey("needwing", "grant");
 
+/**
+ * `trial` is only a connection stored before Needwing moved to registered accounts: the service has no trials and lists no tool for
+ * one, so the plugin sends nothing for it and points the person to the website (`trialEnded`).
+ */
 export type AccountLevel = "trial" | "limited" | "verified" | "owner";
 
 export interface GrantPayload {
@@ -18,7 +22,6 @@ export interface GrantPayload {
   accountLevel: AccountLevel;
   accountId?: string;
   accountPending?: boolean;
-  movePendingUntil?: number;
   enrollmentId?: string;
   disconnecting?: { id: string; pid: number; host: string; until: number };
   agentId?: string;
@@ -41,7 +44,9 @@ export function asGrant(record: CredentialRecord | undefined): GrantPayload | un
   if (typeof value.accessExpiresAt !== "number" || typeof value.origin !== "string") return undefined;
   if (value.state !== "signed-in" && value.state !== "refresh-uncertain" && value.state !== "reconnect-needed") return undefined;
   if (!isLevel(value.accountLevel)) return undefined;
-  return value as GrantPayload;
+  // A legacy trial's pending move to an account is not read any more: it is dropped here, as the next account read used to.
+  const { movePendingUntil: _move, ...grant } = value as Partial<GrantPayload> & { movePendingUntil?: number };
+  return grant as GrantPayload;
 }
 
 /** The grant as installed: the one-time "Wake it" label is dropped. */

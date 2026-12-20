@@ -95,14 +95,14 @@ export function guiAuth(
   now = Date.now(),
 ) {
   const operation = pending?.operation;
-  const active = operation?.kind === "device" || operation?.kind === "move" ? operation : undefined;
+  const active = operation;
   const terminal = notice === "expired" || notice === "denied" || notice === "accountMismatch" || notice === "cancelled"
     ? notice : undefined;
-  const usable = state === "trial" || state === "limited" || state === "verified" || state === "owner";
-  const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" ? state : undefined;
+  const usable = state === "limited" || state === "verified" || state === "owner";
+  // A stored trial connection (`trialEnded`) is fixed like a lost one: the person signs in again, with an account.
+  const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" || state === "trialEnded" ? state : undefined;
   const waiting = active ? active.expiresAt > now : state === "devicePending" && !operation;
-  const auth = waiting ? "pending" : state === "signedOut" || active || operation?.kind === "trial" ? "signed_out"
-    : problem || !usable ? "problem" : "connected";
+  const auth = waiting ? "pending" : state === "signedOut" || active ? "signed_out" : problem || !usable ? "problem" : "connected";
   const signIn = active && pending && active.expiresAt > now ? {
     session: pending.session, fromChat: pending.fromChat === true, url: activateLink(origin, active.userCode, active.completeUrl),
     code: active.userCode, expiresAt: active.expiresAt,

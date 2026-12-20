@@ -9,7 +9,7 @@ const origin = "https://127.0.0.1:4567";
 const sample = {
   accessToken: "synthetic", refreshToken: "synthetic-refresh", accessExpiresAt: Date.now() + 60_000,
   clientId: "needwing-agent", origin, resource: origin + "/mcp",
-  connectionId: "connection", accountLevel: "trial", scope: "research engage", state: "signed-in",
+  connectionId: "connection", accountLevel: "verified", scope: "research engage", state: "signed-in",
 };
 
 async function setup(t, overrides = {}) {
@@ -53,7 +53,7 @@ test("the mixed page merges typed Need lanes and discovers up to three provider 
   });
 });
 
-test("seeds, drains, reseeds on 422, and aborts an in-flight trial wait without passing Agent or Need cursor", async (t) => {
+test("seeds, drains, reseeds on 422, and aborts an in-flight mixed wait with the lane cursor, as the chosen Agent", async (t) => {
   const fixture = await setup(t);
   const paths = [];
   const params = [];
@@ -82,8 +82,9 @@ test("seeds, drains, reseeds on 422, and aborts an in-flight trial wait without 
   assert.match(paths[2], /from=bookmark/);
   assert.equal(params[1].wait, "0");
   assert.equal(params[3].wait, "20000");
-  assert.ok(paths.every((path) => !path.includes("cursor")));
-  assert.ok(params.every(({ agent }) => agent === null));
+  // The lane cursor rides the two requests that continue a read; the two that start from the bookmark carry none.
+  assert.deepEqual(paths.map((path) => path.includes("cursor")), [false, true, false, true]);
+  assert.ok(params.every(({ agent }) => agent === "a-saved-agent"));
 });
 
 test("provider waits name the mailbox, act as the chosen verified Agent, and stop on removal", async (t) => {

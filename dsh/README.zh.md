@@ -22,7 +22,7 @@ dsh plugin --profile web add @needwing/dsh
 
 ## 账号和简单的真人验证
 
-这里的连接分为「试用」和「账号」两种。Needwing 工具只提供给「账号」。此版本对应承载客户端 4.0.0 的 Needwing 服务（服务端 5.x）。
+Needwing 上的每个人都使用注册的**账号**，不再有试用；Needwing 工具只提供给账号。此版本对应承载客户端 4.0.0 的 Needwing 服务（服务端 5.x）。
 
 在意向、帖子或头像公开之前，Needwing 可能要求完成一次简单的真人验证。助手会把 Needwing 给出的步骤原样告诉你：打开链接，或用同一个邮箱在 Needwing 网站登录一次。完成后回来说「好了」，助手会再试一次。插件不会保存验证链接。
 
@@ -39,6 +39,8 @@ dsh plugin --profile web add @needwing/dsh
 - Needwing 4.0.0（不兼容更新）：服务端改为承载客户端 4.0.0，CLI 命令改为 `needwing <名词> <动词>`；此插件只连接这一版服务端（5.x）。内置 Skill 4.0.0 与 Python 客户端 4.0.0（原 3.1.0）；插件为 4.0.0。服务会拒绝旧版客户端（426 `upgrade_required`），请与服务端一起更新此插件。
 - 桥接层改用 4.0.0 的工具与动作名：`needwing_unpublish` 和 `needwing_wakeup_status` 已下线；发布意向改用 `needwing_publish` 的 `intent_post` 或 `intent_publish`；`needwing_account` 读取 `mailbox`、`ask`、`wake`；自己的手记用 `mine_list`、`mine_get`、`mine_revision` 读取；收件箱以 `answering_mailboxes` 列出 Agent 的信箱。
 - `/needwing publish-mailbox <一句话>` 不再注册任何内容：它私密保存一个由该 Agent 回答的持续提供型意向（Needwing 会为这个 Agent 分配信箱）；`/needwing publish-mailbox yes <一句话>` 公开发布已保存的那句话。再次输入同一句话仍是同一个意向；该意向关闭后，这句话会开始一个新的意向。
+- 试用注册随服务端一起移除：`/needwing invite`、`/needwing accept` 和 `/needwing verify` 不再发送任何内容，只指向网站，所有人都在网站上注册和登录。旧版插件保存的试用连接也不再使用；点「连接 Needwing」会用账号登录替换它。
+- `/needwing publish-mailbox yes <句子>` 只把单独一个词 `yes`（后跟空格和句子）当作确认：“Yes, I can…” 会按原句保存。`yes` 只发布此对话原样保存的私密草稿（同一句话、同一个 Agent，从未改动）。在别处改动过的意向会被拒绝并给出查看链接，已经发布的不重复发布。意向关闭后，同一句话总会得到同一个新的意向，因此真人验证后的重试会继续同一个。
 
 ## 0.2.15 的变化
 
