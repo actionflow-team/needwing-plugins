@@ -14,7 +14,7 @@ import { checkServiceVersion, serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
 import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
-import { accountPublish, accountPublish5, accountSetup, trialSetup } from "./support/setup-listings.mjs";
+import { accountPublish, accountPublish5, accountSetup, accountSetupLegacyCode, trialSetup } from "./support/setup-listings.mjs";
 
 const origin = "https://127.0.0.1:4567";
 const session = "session-tests";
@@ -2221,6 +2221,89 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
     assert.match(confirmedClean.text, /^Posted:/);
     assert.deepEqual(publishesOf(calls()), [published("intent-clean").arguments]);
   });
+  await t.test("U+FEFF after yes or inside the sentence never authorizes immediate publication", async (t) => {
+    for (const [label, input, expectedText] of [
+      ["between yes and sentence", "publish-mailbox yes\uFEFFTennis meetup", "yesTennis meetup"],
+      ["inside sentence after yes ", "publish-mailbox yes Tennis\uFEFFmeetup", "Tennismeetup"],
+    ]) {
+      await t.test(label, async (t) => {
+        const expectedDigest = createHash("sha256").update(expectedText).digest("hex").slice(0, 16);
+        const expectedId = `desktop-intent-${selected}-${expectedDigest}`;
+        const { run, calls } = await slashFixture(t, (params) => {
+          if (params.name === "needwing_intent_edit") {
+            assert.equal(params.arguments.text, expectedText);
+            assert.equal(params.arguments.request_id, expectedId);
+            return savedOffer({ intent_id: "intent-bom", text: expectedText });
+          }
+          return publishedOffer("intent-bom", { text: expectedText });
+        });
+        const said = await run(input);
+        assert.match(said.text, /^Saved privately/);
+        assert.ok(said.text.endsWith(`publish-mailbox yes ${expectedText}`), said.text);
+        assert.deepEqual(publishesOf(calls()), [], "U+FEFF must make zero publish calls");
+      });
+    }
+  });
+  await t.test("format character between spaces preserves inner spacing and uses one stateful request ID", async (t) => {
+    const withFormat = "Tennis \u200B meetup";
+    const canonical = "Tennis  meetup";
+    const canonicalDigest = createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+    const canonicalId = `desktop-intent-${selected}-${canonicalDigest}`;
+    const makeService = () => {
+      const rows = new Map();
+      const publishedIds = [];
+      return {
+        rows,
+        publishedIds,
+        edit(id, patch) {
+          rows.set(id, { ...rows.get(id), ...patch });
+        },
+        respond(params) {
+          if (params.name === "needwing_intent_edit") {
+            const { request_id: id, text } = params.arguments;
+            if (!rows.has(id)) {
+              rows.set(id, {
+                intent_id: `intent-${rows.size + 1}`, text, text_revision: 1, lifecycle_epoch: "1", ongoing: true,
+                answering_agent_id: selected, handler_agent_id: selected, state: "open", audience: "only_me",
+                posted: false, qualification_hold: false,
+              });
+              return { content: [{ type: "text", text: "saved" }], structuredContent: { created: true, intent: rows.get(id) } };
+            }
+            return { content: [{ type: "text", text: "saved" }], structuredContent: { created: false, intent: rows.get(id) } };
+          }
+          if (params.name === "needwing_publish") {
+            publishedIds.push(params.arguments.intent_id);
+            const row = [...rows.values()].find((r) => r.intent_id === params.arguments.intent_id);
+            return publishedOffer(row.intent_id, { text: row.text });
+          }
+          return okResult;
+        },
+      };
+    };
+
+    const service = makeService();
+    const { run, calls } = await slashFixture(t, service.respond);
+    const draft = await run("publish-mailbox " + withFormat);
+    assert.match(draft.text, /^Saved privately/);
+    const confirmCommand = draft.text.slice(draft.text.indexOf("/needwing ") + "/needwing ".length);
+    assert.equal(confirmCommand, `publish-mailbox yes ${canonical}`);
+    const posted = await run(confirmCommand);
+    assert.match(posted.text, /^Posted:/);
+    assert.equal(service.rows.size, 1, "one Intent row created");
+    assert.deepEqual([...service.rows.keys()], [canonicalId], "one distinct request ID");
+    assert.deepEqual(savesOf(calls()), [canonicalId, canonicalId], "confirmation replays original request ID");
+    assert.deepEqual(service.publishedIds, ["intent-1"], "only the original Intent ID is published");
+
+    const editedService = makeService();
+    const edited = await slashFixture(t, editedService.respond);
+    const editedDraft = await edited.run("publish-mailbox " + withFormat);
+    const editedConfirm = editedDraft.text.slice(editedDraft.text.indexOf("/needwing ") + "/needwing ".length);
+    editedService.edit(canonicalId, { text: "Different meetup", text_revision: 2, lifecycle_epoch: "2" });
+    const refused = await edited.run(editedConfirm);
+    assert.match(refused.text, changedWords);
+    assert.equal(editedService.rows.size, 1);
+    assert.deepEqual(editedService.publishedIds, [], "intervening edit prevents publication");
+  });
 });
 
 test("publish-mailbox refuses to write on an existing connection to an older 4.0.0 two-line service", async (t) => {
@@ -2288,6 +2371,9 @@ for (const [listing, listed, kept] of [
   ["pre-4.0.0", trialSetup, ["report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
   ["account", accountSetup,
     ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
+  // Historical listing from before 5.0.0 whose `code` description still named retired `verify: six-digit code`.
+  ["legacy-setup-code", accountSetupLegacyCode,
+    ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
 ]) {
   test(`narrowed needwing_setup strips sign-in, sign-up, verification and registration-code wording from the ${listing} listing`, async (t) => {
     const state = await fixture(t);
@@ -2306,7 +2392,7 @@ for (const [listing, listed, kept] of [
     assert.doesNotMatch(registered.description, /sign up or in/i);
     // Each fragment of the description names a retained action, in the listed order.
     assert.deepEqual([...registered.description.matchAll(/(?:^|\. )([a-z_]+): /g)].map((match) => match[1]), kept);
-    if (listing === "account") {
+    if (listing === "account" || listing === "legacy-setup-code") {
       // The listing changes in two places only: the registration code leaves `code`, and sign-in is no longer advertised.
       assert.deepEqual(properties, {
         ...listed.inputSchema.properties,

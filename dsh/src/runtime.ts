@@ -652,7 +652,12 @@ export class NeedwingRuntime {
   }
 
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
-    const [action = "", ...words] = input.trim().split(/\s+/);
+    // Split on ASCII space/tab/newlines only so format characters (e.g. U+FEFF) and inner spacing stay intact for publish-mailbox.
+    const trimmed = input.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    const split = /[ \t\r\n]+/.exec(trimmed);
+    const action = split ? trimmed.slice(0, split.index) : trimmed;
+    const rawTail = split ? trimmed.slice(split.index + split[0].length) : "";
+    const words = rawTail.trim() ? rawTail.trim().split(/\s+/) : [];
     const args = words.join(" ");
     // The trial sign-up is retired (`/needwing invite`, `accept` and `verify`): everyone registers and signs in on the website, so
     // these three send nothing at all, whatever they are given.
@@ -729,7 +734,7 @@ export class NeedwingRuntime {
         return this.watch.command(args, grant, signal);
       case "publish-mailbox":
         if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
-        return this.publishMailbox(session, args, signal);
+        return this.publishMailbox(session, rawTail, signal);
       default: return this.copy("help");
     }
   }
@@ -1333,9 +1338,10 @@ export class NeedwingRuntime {
         throw error;
       }
     };
-    const confirmed = CONFIRMED_INTENT.exec(args);
-    const rawLine = (confirmed ? confirmed[1] : args).trim();
-    const hasStrippedChars = CONTROL_OR_FORMAT.test(rawLine);
+    const hasStrippedChars = CONTROL_OR_FORMAT.test(args);
+    const rawWithoutEdgeSpaces = args.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    const confirmed = CONFIRMED_INTENT.exec(rawWithoutEdgeSpaces);
+    const rawLine = (confirmed ? confirmed[1]! : rawWithoutEdgeSpaces).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
     const line = normalizeIntentText(rawLine);
     if (!line || !INTENT_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
     const versionStatus = await checkServiceVersion(this.origin, signal);
@@ -1387,8 +1393,8 @@ function normalizeIntentText(value: string): string {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, "").normalize("NFC").trim();
 }
 
-/** Confirmation is the word `yes` on its own, then whitespace, then the sentence: "Yes, I can…" or "yes-…" is a sentence. */
-const CONFIRMED_INTENT = /^yes\s+(\S.*)$/i;
+/** Confirmation is the word `yes` on its own, then ASCII space/tab (never a format char like U+FEFF), then the sentence. */
+const CONFIRMED_INTENT = /^yes[ \t]+(\S[\s\S]*)$/i;
 /** A sentence says something (one letter or digit at least): "!" or "..." is no Intent. */
 const INTENT_WORDS = /[\p{L}\p{N}]/u;
 /** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no Intent either. */

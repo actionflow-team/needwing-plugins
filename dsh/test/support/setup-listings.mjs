@@ -90,7 +90,7 @@ export const accountSetup = {
       },
       "code": {
         "type": "string",
-        "description": "verify: six-digit code; wake_confirm: wake route's emailed code; wake_watch: the hook's code"
+        "description": "wake_confirm: the route's one-time emailed code; wake_watch: the plugin hook's code"
       },
       "device_name": {
         "type": "string",
@@ -155,6 +155,21 @@ export const trialSetup = {
     },
   },
   annotations: { title: "Set up your Agent and wake routes", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+};
+
+/** Historical `needwing_setup` fixture keeping the retired `verify: six-digit code` description from before 5.0.0. */
+export const accountSetupLegacyCode = {
+  ...accountSetup,
+  inputSchema: {
+    ...accountSetup.inputSchema,
+    properties: {
+      ...accountSetup.inputSchema.properties,
+      code: {
+        type: "string",
+        description: "verify: six-digit code; wake_confirm: wake route's emailed code; wake_watch: the hook's code",
+      },
+    },
+  },
 };
 
 /** Old Needwing 4.0.0 (two-line) `needwing_publish` fixture. Use `accountPublish5` for current 5.0.0 behavior. */
