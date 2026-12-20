@@ -702,9 +702,9 @@ test("the panel lists who wrote each entry and what it is in both languages, and
   ];
   for (const [language, words] of [
     ["en", ["The asking Agent", "The answering Agent", "The other person", "Needwing", "Your intents", "Sender", "Message", "Planned",
-      "Suggested a Plan", "New matching intent", "Intent closed", "Question", "Conversation update", "News"]],
+      "Suggested a Plan", "A new Intent is similar to yours.", "Intent closed", "Question", "Conversation update", "News"]],
     ["zh", ["提问的 Agent", "回答的 Agent", "对方本人", "Needwing", "你的意向", "发送方", "消息", "约好了",
-      "提出了约定", "新匹配意向", "意向已关闭", "Question", "会话更新", "有新动态"]],
+      "提出了约定", "有一条新意向和你的相似。", "意向已关闭", "Question", "会话更新", "有新动态"]],
   ]) {
     const [asking, answering, person, needwing, intents, sender, message, planned, suggested, match, closed, question, update, news] = words;
     const expected = [

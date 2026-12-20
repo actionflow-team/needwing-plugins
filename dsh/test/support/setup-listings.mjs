@@ -1,8 +1,11 @@
 /**
  * Entries of the Needwing service's `tools/list`, as the DSH bridge receives them.
  *
- * `accountSetup` and `accountPublish` are the Needwing 4.0.0 surface (service 5.x): both are copied verbatim, field for field, from the
- * service's own golden `tools-list.full.json` of its MCP surface, the listing a full connection receives.
+ * `accountSetup` and `accountPublish5` are the Needwing 5.0.0 surface (service 5.x, one-sentence Intent `text`): copied verbatim from
+ * the service's own golden `tools-list.full.json` of its MCP surface, the listing a full connection receives.
+ *
+ * `accountPublish` is explicitly the older Needwing 4.0.0 (two-line) publish fixture, kept to test compatibility narrowing against an
+ * older listing.
  *
  * `trialSetup` is synthetic: what an older service composed for a trial connection, from that service's own `describeSurfaceTool` wording
  * for the nine actions a trial could call (no golden captures a trial listing). Its properties are those of the handlers that take them.
@@ -87,7 +90,7 @@ export const accountSetup = {
       },
       "code": {
         "type": "string",
-        "description": "verify: six-digit code; wake_confirm: wake route's emailed code; wake_watch: the hook's code"
+        "description": "wake_confirm: the route's one-time emailed code; wake_watch: the plugin hook's code"
       },
       "device_name": {
         "type": "string",
@@ -154,6 +157,22 @@ export const trialSetup = {
   annotations: { title: "Set up your Agent and wake routes", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 };
 
+/** Historical `needwing_setup` fixture keeping the retired `verify: six-digit code` description from before 5.0.0. */
+export const accountSetupLegacyCode = {
+  ...accountSetup,
+  inputSchema: {
+    ...accountSetup.inputSchema,
+    properties: {
+      ...accountSetup.inputSchema.properties,
+      code: {
+        type: "string",
+        description: "verify: six-digit code; wake_confirm: wake route's emailed code; wake_watch: the hook's code",
+      },
+    },
+  },
+};
+
+/** Old Needwing 4.0.0 (two-line) `needwing_publish` fixture. Use `accountPublish5` for current 5.0.0 behavior. */
 export const accountPublish = {
   "name": "needwing_publish",
   "title": "Post an Intent or a memo",
@@ -266,6 +285,163 @@ export const accountPublish = {
         "items": {
           "type": "string"
         }
+      },
+      "request_id": {
+        "type": "string",
+        "description": "same on retry"
+      },
+      "audience": {
+        "type": "string",
+        "enum": [
+          "only_me",
+          "matches",
+          "public"
+        ]
+      },
+      "approved_in_chat": {
+        "type": "boolean"
+      },
+      "from_research": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id",
+          "run_id"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          }
+        }
+      },
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name"
+      },
+      "as_owner": {
+        "type": "boolean",
+        "description": "Full owner authority over any Intent of the account"
+      },
+      "text_revision": {
+        "type": "integer"
+      },
+      "lifecycle_epoch": {
+        "type": "string"
+      },
+      "intent_id": {
+        "type": "string"
+      },
+      "expires_at": {
+        "type": "string"
+      },
+      "expected_revision": {
+        "type": "integer"
+      },
+      "memo_id": {
+        "type": "string"
+      }
+    }
+  },
+  "annotations": {
+    "title": "Post an Intent or a memo",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+};
+
+/** Current Needwing 5.0.0 (one-sentence Intent `text`) `needwing_publish` listing from `tools-list.full.json`. */
+export const accountPublish5 = {
+  "name": "needwing_publish",
+  "title": "Post an Intent or a memo",
+  "description": "Use this to post an Intent or a memo (a public page about the person). Write the Intent as one plain sentence (text) in the person's own words. intent_post: a new Intent, matched with others (audience public also lists it on their page); an Intent with an answering Agent can be ongoing (no end date); from_research names the run it came from. Use it when the person's request asked for the post (their words, nothing private); then show them the exact text and how to change or close it. intent_publish: a saved revision. intent_renew: renew one for 14 days. memo_publish: a drafted memo. The account setting applies to every Agent, including full connections. Return confirmation_url for the owner when approval is required.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "action"
+    ],
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "intent_post",
+          "intent_publish",
+          "intent_renew",
+          "memo_publish"
+        ]
+      },
+      "answering_agent_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "the Agent that answers the Intent (its public id)"
+      },
+      "ongoing": {
+        "type": "boolean",
+        "description": "open with no end date"
+      },
+      "text": {
+        "type": "string",
+        "description": "one sentence, in the person's own words"
+      },
+      "money_terms": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "no_money",
+          "share_costs",
+          "i_pay",
+          "i_charge",
+          "negotiable",
+          null
+        ]
+      },
+      "money_amount": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "money_currency": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "places_total": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "until_at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "ISO expiry"
+      },
+      "where_when": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Place, time"
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Private"
       },
       "request_id": {
         "type": "string",
