@@ -49,13 +49,53 @@ export function boundedSignal(signal?: AbortSignal, timeout = 10_000): AbortSign
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 }
 
-export async function serviceSupported(origin: string, signal: AbortSignal): Promise<boolean> {
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const MIN_CLIENT_VERSION = [5, 0, 0, undefined] as const;
+
+function parseSemver(value: unknown): readonly [number, number, number, string | undefined] | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = SEMVER.exec(value);
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3]), match[4]];
+}
+
+function compareSemver(
+  a: readonly [number, number, number, string | undefined],
+  b: readonly [number, number, number, string | undefined],
+): number {
+  for (const i of [0, 1, 2] as const) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  if (a[3] === b[3]) return 0;
+  if (a[3] === undefined) return 1;
+  if (b[3] === undefined) return -1;
+  return a[3] < b[3] ? -1 : 1;
+}
+
+export type ServiceVersionStatus = "ok" | "service_old" | "plugin_old";
+
+export async function checkServiceVersion(origin: string, signal: AbortSignal): Promise<ServiceVersionStatus> {
   const response = await proxiedFetch(`${origin}/v4/connect/version`, { signal: boundedSignal(signal) });
   if (!response.ok) throw new NeedwingError("unavailable");
-  const result = await response.json() as { service?: unknown };
-  if (typeof result?.service !== "string" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(result.service)) {
-    throw new NeedwingError("unavailable");
+  const result = await response.json() as {
+    service?: unknown;
+    client?: { current?: unknown; minimum?: unknown };
+  };
+  const service = parseSemver(result?.service);
+  if (!service) throw new NeedwingError("unavailable");
+  if (service[0] < 5) return "service_old";
+  if (service[0] > 5) return "plugin_old";
+  // Both two-line (4.0.0) and one-text (5.0.0) services report service 5.0.0; client.current separates them.
+  const current = parseSemver(result.client?.current);
+  if (!current || compareSemver(current, MIN_CLIENT_VERSION) < 0) return "service_old";
+  if (result.client?.minimum !== undefined) {
+    const minimum = parseSemver(result.client.minimum);
+    if (!minimum) return "service_old";
+    if (compareSemver(minimum, MIN_CLIENT_VERSION) > 0) return "plugin_old";
   }
-  // The 5.x service carries the Needwing 5.0.0 client surface (the tools and routes this plugin speaks to).
-  return result.service.startsWith("5.");
+  return "ok";
+}
+
+export async function serviceSupported(origin: string, signal: AbortSignal): Promise<boolean> {
+  return await checkServiceVersion(origin, signal) === "ok";
 }

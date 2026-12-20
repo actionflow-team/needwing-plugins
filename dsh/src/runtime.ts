@@ -16,7 +16,7 @@ import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./
 import { GRANT_KEY, asGrant, connectionId, grantRecord, installedGrant, isAgentAccount, type GrantPayload } from "./grant.js";
 import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
-import { pluginVersion, serviceSupported } from "./http.js";
+import { checkServiceVersion, pluginVersion, serviceSupported } from "./http.js";
 import { WaiterLease } from "./lease.js";
 import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
@@ -1334,8 +1334,13 @@ export class NeedwingRuntime {
       }
     };
     const confirmed = CONFIRMED_INTENT.exec(args);
-    const line = (confirmed ? confirmed[1] : args).trim();
+    const rawLine = (confirmed ? confirmed[1] : args).trim();
+    const hasStrippedChars = CONTROL_OR_FORMAT.test(rawLine);
+    const line = normalizeIntentText(rawLine);
     if (!line || !INTENT_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
+    const versionStatus = await checkServiceVersion(this.origin, signal);
+    if (versionStatus === "service_old") throw new NeedwingError("mailboxUnsupportedService");
+    if (versionStatus === "plugin_old") throw new NeedwingError("unsupported");
     const draft = { action: "save", text: line, ongoing: true, answering_agent_id: agent };
     let found: IntentRow;
     for (let generation = 0; ; generation++) {
@@ -1352,7 +1357,8 @@ export class NeedwingRuntime {
     if (found.kind === "hidden") return this.copy("mailboxHidden", { url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "matching") return this.copy("mailboxMatchingOnly", { line, url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "public") return this.copy("mailboxAlreadyPosted", { line });
-    if (!confirmed) return this.copy("mailboxSaved", { line });
+    // Removed control/format characters change what was entered; require a fresh review of the cleaned sentence before posting.
+    if (!confirmed || hasStrippedChars) return this.copy("mailboxSaved", { line });
     const intentId = found.intent.intent_id;
     if (typeof intentId !== "string" || !INTENT_ID.test(intentId)) throw new NeedwingError("unavailable");
     const posted = await call("needwing_publish", {
@@ -1363,13 +1369,22 @@ export class NeedwingRuntime {
       audience: "public",
     });
     if (posted.isError) throw toolError(posted, this.copy, this.origin);
-    return this.copy("mailboxPosted", { line });
+    const outcome = publishedIntentOutcome(posted, intentId, agent, line);
+    if (outcome === "public") return this.copy("mailboxPosted", { line });
+    if (outcome === "pending") return this.copy("mailboxPostedPending", { line, url: this.intentPage(intentId) });
+    return this.copy("mailboxPublishUnsure", { url: this.intentPage(intentId) });
   }
 
   /** The person's page for one of their own Intents on the connected website; the website itself for an id that is not one. */
   private intentPage(id: unknown): string {
     return typeof id === "string" && INTENT_ID.test(id) ? `${this.origin}/intents/${id}` : this.origin;
   }
+}
+
+/** Control and format characters stripped by Needwing before storing an Intent sentence (`packages/contracts/src/v3/needs.ts`). */
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+function normalizeIntentText(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, "").normalize("NFC").trim();
 }
 
 /** Confirmation is the word `yes` on its own, then whitespace, then the sentence: "Yes, I can…" or "yes-…" is a sentence. */
@@ -1437,6 +1452,25 @@ function intentRow(result: CallToolResult, agent: string, line: string): IntentR
   }
   if (!posted || hold) return { kind: "hidden", intent };
   return { kind: audience === "public" ? "public" : "matching", intent };
+}
+
+type PublishOutcome = "public" | "pending" | "unknown";
+
+/**
+ * What the service's answer to `intent_publish` says about live visibility. Publication has no `created` flag, so this checks the
+ * returned Intent directly: claim `public` only when the expected Intent is open, `audience === "public"`, `posted === true`, and
+ * `qualification_hold === false`. A held or unposted public Intent is pending; anything else is indeterminate and links for review.
+ */
+function publishedIntentOutcome(result: CallToolResult, intentId: string, agent: string, line: string): PublishOutcome {
+  const intent = object(object(result.structuredContent).intent);
+  if (intent.intent_id !== intentId || intent.state !== "open" || intent.audience !== "public"
+    || typeof intent.posted !== "boolean" || typeof intent.qualification_hold !== "boolean"
+    || (intent.answering_agent_id !== undefined && intent.answering_agent_id !== agent)
+    || (typeof intent.text === "string" && intent.text !== line)) {
+    return "unknown";
+  }
+  if (!intent.posted || intent.qualification_hold) return "pending";
+  return "public";
 }
 
 /**
