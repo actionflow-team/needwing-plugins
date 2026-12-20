@@ -1315,10 +1315,11 @@ export class NeedwingRuntime {
    *
    * A `yes` publishes only what this command saved and the person read. The request id follows the Agent and the sentence, and Needwing
    * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed offer only while it
-   * is exactly as first saved (`offerRow`). An Intent edited elsewhere is refused with a link to review it; one posted elsewhere is
-   * reported as posted; a closed one leads to the sentence's next offer, whose id follows the closed one (`offerRequestId`), so a
-   * retry after a human check or a lost answer finds the same offer. The post names text revision 1 and lifecycle epoch 1, the values
-   * of an unchanged offer, and Needwing refuses them if the Intent changed in between.
+   * is exactly as first saved (`offerRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
+   * elsewhere is reported as it is, and never widened from here: listed on the public page, offered for matching only, or not shown
+   * right now. A closed one leads to the sentence's next offer, whose id follows the closed one (`offerRequestId`), so a retry after
+   * a human check or a lost answer finds the same offer. The post names text revision 1 and lifecycle epoch 1, the values of an
+   * unchanged offer, and Needwing refuses them if the Intent changed in between.
    */
   private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
@@ -1347,7 +1348,11 @@ export class NeedwingRuntime {
     // Every offer of the sentence, the first and each replacement, is closed.
     if (found.kind === "closed") return this.copy("mailboxRetired", { count: LAST_REPLACEMENT + 1 });
     if (found.kind === "changed") return this.copy("mailboxChanged", { url: this.intentPage(found.intent.intent_id) });
-    if (found.kind === "posted") return this.copy("mailboxAlreadyPosted", { line });
+    // From here on nothing is posted: the offer is not the private draft this chat saved, or its visibility is not known.
+    if (found.kind === "unknown") return this.copy("mailboxUnsure", { url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "hidden") return this.copy("mailboxHidden", { url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "matching") return this.copy("mailboxMatchingOnly", { line, url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "public") return this.copy("mailboxAlreadyPosted", { line });
     if (!confirmed) return this.copy("mailboxSaved", { line });
     const intentId = found.intent.intent_id;
     if (typeof intentId !== "string" || !INTENT_ID.test(intentId)) throw new NeedwingError("unavailable");
@@ -1390,30 +1395,48 @@ function offerRequestId(agent: string, line: string, generation: number): string
   return `desktop-offer-${agent}-${digest}${generation ? `-${generation}` : ""}`;
 }
 
-type OfferRow = { kind: "draft" | "posted" | "closed" | "changed"; intent: Record<string, unknown> };
+type OfferRow = {
+  kind: "draft" | "public" | "matching" | "hidden" | "unknown" | "closed" | "changed";
+  intent: Record<string, unknown>;
+};
 
 /**
  * What the service's answer to a save says about the row that carries this request id. Needwing keeps the creation request's hash
  * with the row and refuses a replay of the same id for any other request, so the row of this id was saved from this sentence by
  * this Agent; `text_revision` 1 then says its text is still that of the first save (every edit raises it).
  *
- * - `draft`: the offer exactly as first saved and never changed: open, this Agent answers, text revision 1, lifecycle epoch 1
- *   (a post, a place change or moderation raises the epoch), private. This, and only this, is what the person's `yes` publishes.
- * - `posted`: that unchanged offer, published outside this chat.
+ * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `matches` offered for matching
+ * only, `public` also listed on the person's public page), `posted` (shown by Needwing right now) and `qualification_hold` (hidden).
+ *
  * - `closed`: closed, so the sentence needs its next offer.
- * - `changed`: anything else (an edit, another answering Agent, a moderation step, an unknown state, or an answer without the
- *   creation flag): not what the person reviewed, so it is never posted on their `yes`.
+ * - `changed`: not the first save as this chat made it (another state, answering Agent, text revision, or no creation flag).
+ * - `unknown`: the answer does not say how visible the offer is (a field missing or not understood), or contradicts itself: a
+ *   private row is never posted, and one this chat has just saved is private. Nothing is posted on it; the person reviews it.
+ * - `draft`: private and never changed: open, this Agent answers, text revision 1, lifecycle epoch 1 (a post, a place change or
+ *   moderation raises it), `only_me`, not posted, not on hold. This, and only this, is what the person's `yes` publishes.
+ * - `public`: `public`, posted and not on hold: listed on the public page.
+ * - `matching`: `matches`, posted and not on hold: matching people can ask, the public page does not list it. Never widened here.
+ * - `hidden`: posted for an audience but not shown right now (on hold, or listing paused), or a private draft on hold.
  */
 function offerRow(result: CallToolResult, agent: string): OfferRow {
   const body = object(result.structuredContent);
   const intent = object(body.intent);
   if (intent.state === "closed") return { kind: "closed", intent };
-  if (intent.state !== "open" || intent.answering_agent_id !== agent || intent.ongoing !== true || intent.text_revision !== 1) {
+  if (intent.state !== "open" || intent.answering_agent_id !== agent || intent.ongoing !== true || intent.text_revision !== 1
+    || body.created !== true && body.created !== false) {
     return { kind: "changed", intent };
   }
-  if (intent.audience === "public" || intent.audience === "matches" || intent.posted === true) return { kind: "posted", intent };
-  if (intent.lifecycle_epoch !== "1" || body.created !== true && body.created !== false) return { kind: "changed", intent };
-  return { kind: "draft", intent };
+  const { audience, posted, qualification_hold: hold } = intent;
+  if ((audience !== "only_me" && audience !== "matches" && audience !== "public") || typeof posted !== "boolean" || typeof hold !== "boolean"
+    || audience === "only_me" && posted || body.created === true && audience !== "only_me") {
+    return { kind: "unknown", intent };
+  }
+  if (audience === "only_me") {
+    if (intent.lifecycle_epoch !== "1") return { kind: "changed", intent };
+    return { kind: hold ? "hidden" : "draft", intent };
+  }
+  if (!posted || hold) return { kind: "hidden", intent };
+  return { kind: audience === "public" ? "public" : "matching", intent };
 }
 
 /**
