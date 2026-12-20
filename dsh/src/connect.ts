@@ -4,34 +4,21 @@ import { credentialKey, type CredentialProvider, type CredentialRecord } from "@
 import { isLevel, type AccountLevel, type GrantPayload } from "./grant.js";
 import { boundedSignal, linkedUrl, proxiedFetch } from "./http.js";
 import { interpretDevicePoll } from "./device-poll.js";
-import { NeedwingError, type Locale } from "./copy.js";
+import { NeedwingError } from "./copy.js";
 
 export const CLIENT_ID = "needwing-agent";
 export const FULL_SCOPE = "research engage agent:register agent:engage";
 export const PENDING_KEY = credentialKey("needwing", "pending");
 
+/** A website sign-in waiting for the person's approval: the device grant of the Needwing service. */
 export interface Challenge {
-  kind: "device" | "move";
-  deviceCode?: string;
+  kind: "device";
+  deviceCode: string;
   userCode: string;
   url: string;
   completeUrl?: string;
   intervalSeconds: number;
   expiresAt: number;
-}
-
-export interface Terms {
-  version: string;
-  terms: string;
-  privacy: string;
-  email: string;
-}
-
-interface TrialRequest {
-  kind: "trial";
-  invitation: string;
-  requestId: string;
-  consent?: Terms;
 }
 
 export interface Pending {
@@ -45,17 +32,30 @@ export interface Pending {
   renewed?: true;
   id: string;
   approved?: GrantPayload;
-  operation: TrialRequest | Challenge;
+  operation: Challenge;
 }
 
 function asPending(record: CredentialRecord | undefined, origin: string): Pending | undefined {
   if (record?.kind !== "grant") return undefined;
   const value = record.payload as unknown as Pending;
-  return value?.origin === origin && typeof value.session === "string" && typeof value.id === "string" && value.operation ? value : undefined;
+  // A stored request of the retired trial sign-up or trial move is no request: the person signs in on the website instead.
+  return value?.origin === origin && typeof value.session === "string" && typeof value.id === "string"
+    && value.operation?.kind === "device" ? value : undefined;
 }
 
 export async function readPending(credentials: CredentialProvider, origin: string): Promise<Pending | undefined> {
   return asPending(await credentials.readRecord(PENDING_KEY), origin);
+}
+
+/**
+ * A request of the retired trial sign-up or trial move that an older plugin left in the store is no request, and it may still hold
+ * what the person typed then (an invitation): it is retired at start. A record of another origin is not this plugin's to touch.
+ */
+export async function retireLegacyPending(credentials: CredentialProvider, origin: string): Promise<void> {
+  await credentials.modifyRecord(PENDING_KEY, async (record) => {
+    const value = record?.kind === "grant" ? record.payload as Partial<Pending> : undefined;
+    return value?.origin === origin && value.operation && value.operation.kind !== "device" ? { kind: "grant", payload: {} } : undefined;
+  });
 }
 
 function pendingRecord(pending: Pending): CredentialRecord {
@@ -97,104 +97,26 @@ export async function retirePending(
   return retired;
 }
 
-export async function requestTrial(
-  credentials: CredentialProvider,
-  origin: string,
-  session: string,
-  locale: Locale,
-  signal: AbortSignal,
-  input?: string,
-): Promise<{ terms: Terms } | { grant: GrantPayload }> {
-  const initial = await credentials.modifyRecord(PENDING_KEY, async (record) => {
-    const existing = asPending(record, origin);
-    if (existing) {
-      if (existing.session !== session || existing.operation.kind !== "trial") throw new NeedwingError("busy");
-      if (input === undefined || input === existing.operation.invitation) return undefined;
-    }
-    if (!input) throw new NeedwingError("invitation");
-    const requestId = randomUUID();
-    return pendingRecord({ origin, session, id: requestId, operation: { kind: "trial", invitation: input, requestId } });
-  });
-  const attempt = asPending(initial, origin);
-  if (!attempt || attempt.operation.kind !== "trial") throw new NeedwingError("invitation");
-
-  let refusal: NeedwingError | undefined;
-  const completed = await credentials.modifyRecord(PENDING_KEY, async (value) => {
-    const pending = asPending(value, origin);
-    if (!pending || pending.id !== attempt.id || pending.operation.kind !== "trial") throw new NeedwingError("busy");
-    if (pending.approved || signal.aborted) return;
-    const request = pending.operation;
-    const accepted = input === undefined ? request.consent : undefined;
-    const response = await proxiedFetch(`${origin}/v4/auth/trial`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({
-        request_id: request.requestId,
-        invitation_code: request.invitation,
-        client_name: "Needwing",
-        locale: locale === "zh-CN" ? "zh" : "en",
-        ...(accepted ? { accept_terms: true, terms_version: accepted.version } : {}),
-      }),
-      signal: boundedSignal(signal),
-    });
-    const body = object(await response.json());
-    if (response.ok) {
-      const accountId = accountIdentity(body.level === "trial" ? body.trial_account_id : body.account_id);
-      const approved = {
-        ...grantFromToken(origin, body.level, object(body.token)), enrollmentId: request.requestId,
-        ...(accountId ? { accountId } : {}),
-      };
-      return pendingRecord({ ...pending, approved });
-    }
-
-    const error = object(body.error);
-    const details = object(error.details);
-    const email = typeof details.email_hint === "string" ? displayText(details.email_hint, 80) : "";
-    if (error.code === "terms_required" || error.code === "terms_outdated") {
-      const terms = object(details.terms);
-      const termsUrl = linkedUrl(terms.terms_url, origin);
-      const privacy = linkedUrl(terms.privacy_url, origin);
-      if (typeof terms.version !== "string" || !termsUrl || !privacy) throw new NeedwingError("unavailable");
-      return pendingRecord({
-        ...pending, operation: { ...request, consent: { terms: termsUrl, privacy, email, version: terms.version } },
-      });
-    }
-    if (response.status >= 500 || response.status === 429) throw new NeedwingError("unavailable");
-    refusal = new NeedwingError(error.code === "invitation_email_registered" ? "invitationRegistered" : "invitationRejected", email ? { email } : undefined);
-    return undefined;
-  });
-  signal.throwIfAborted();
-  const result = asPending(completed, origin);
-  if (refusal) {
-    if ((await readPending(credentials, origin))?.id === attempt.id) await credentials.deleteRecord(PENDING_KEY);
-    throw refusal;
-  }
-  if (result?.approved) return { grant: result.approved };
-  if (result?.operation.kind === "trial" && result.operation.consent) return { terms: result.operation.consent };
-  throw new NeedwingError("unavailable");
-}
-
-export async function beginChallenge(origin: string, signal: AbortSignal, trial?: GrantPayload): Promise<Challenge> {
-  const response = trial
-    ? await accountFetch(trial, "/v4/account/sign-in", { method: "POST", signal })
-    : await formPost(origin, "/oauth/device_authorization", {
-      client_id: CLIENT_ID,
-      resource: `${origin}/mcp`,
-      scope: FULL_SCOPE,
-      app: "dsh",
-    }, signal);
+/** Ask the service for one device sign-in: the person approves it on the website, and registration lives there too. */
+export async function beginChallenge(origin: string, signal: AbortSignal): Promise<Challenge> {
+  const response = await formPost(origin, "/oauth/device_authorization", {
+    client_id: CLIENT_ID,
+    resource: `${origin}/mcp`,
+    scope: FULL_SCOPE,
+    app: "dsh",
+  }, signal);
   const body = await response.json() as JsonObject;
   const url = linkedUrl(body.verification_uri, origin);
   const { user_code: userCode, device_code: deviceCode, interval, expires_in: expiresIn } = body;
   const lifetime = expiresIn === undefined ? 600 : positiveInteger(expiresIn, 0);
   if (!response.ok || !url || !lifetime || typeof userCode !== "string" || !/^[A-Z0-9-]{4,32}$/i.test(userCode)
-    || (!trial && typeof deviceCode !== "string")) throw new NeedwingError("unavailable");
+    || typeof deviceCode !== "string") throw new NeedwingError("unavailable");
   return {
-    kind: trial ? "move" : "device",
-    ...(typeof deviceCode === "string" ? { deviceCode } : {}),
+    kind: "device",
+    deviceCode,
     userCode,
     url,
-    ...(!trial ? { completeUrl: activateLink(origin, userCode, body.verification_uri_complete) } : {}),
+    completeUrl: activateLink(origin, userCode, body.verification_uri_complete),
     intervalSeconds: positiveInteger(interval, 5),
     expiresAt: Date.now() + lifetime * 1000,
   };
@@ -238,7 +160,7 @@ async function pollDeviceOnce(origin: string, challenge: Challenge, signal: Abor
   if (Date.now() >= challenge.expiresAt) return { kind: "expired" } as const;
   const response = await formPost(origin, "/oauth/token", {
     grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    device_code: challenge.deviceCode!,
+    device_code: challenge.deviceCode,
     client_id: CLIENT_ID,
     resource: `${origin}/mcp`,
   }, signal);
@@ -288,26 +210,6 @@ export async function readAccount(grant: GrantPayload, signal?: AbortSignal): Pr
   if (response.status === 401) throw new NeedwingError("reconnectNeeded");
   if (!response.ok) return undefined;
   return parseAccount(object(await response.json()));
-}
-
-export async function verifyTrial(grant: GrantPayload, code: string, signal: AbortSignal): Promise<Account> {
-  const response = await accountFetch(grant, "/v4/account/verify", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code }),
-    signal,
-  });
-  if (response.status === 401) throw new NeedwingError("reconnectNeeded");
-  const body = object(await response.json().catch(() => undefined));
-  if (!response.ok) {
-    const reason = object(body.error).code;
-    throw new NeedwingError(reason === "invalid_code" || response.status === 410 && reason === "code_expired"
-      ? "verifyInvalid" : "unavailable");
-  }
-  const account = parseAccount(body);
-  // An older server answers `limited`; the current one answers `verified`. Either is a finished sign-up.
-  if (!account?.id || (account.level !== "verified" && account.level !== "limited")) throw new NeedwingError("unavailable");
-  return account;
 }
 
 function parseAccount(body: JsonObject): Account | undefined {

@@ -68,13 +68,13 @@ async function fixture(t, locale = "en") {
     mock(handle, respondToMcp, publishedTools = toolNames) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
         switch (url.pathname) {
-          case "/v4/connect/version": return json({ service: "4.1.0" });
+          case "/v4/connect/version": return json({ service: "5.0.0" });
           case "/mcp": {
             if (init?.method === "GET") return new Response(null, { status: 405 });
             const rpc = typeof init?.body === "string" ? JSON.parse(init.body) : null;
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
-            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
+            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "5.0.0" } };
             // An entry is a tool name or the listed tool object itself.
             if (rpc.method === "tools/list") result = { tools: publishedTools.map((entry) => typeof entry !== "string" ? entry
               : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
@@ -92,6 +92,25 @@ async function fixture(t, locale = "en") {
       });
     },
   };
+}
+
+// The routes of the trial sign-up, sign-in and verification, which the service removed: each is a 404 there now.
+const retiredRoutes = ["/v4/auth/trial", "/v4/account/sign-in", "/v4/account/verify", "/v4/account/sign-up", "/v4/device/trial-watch"];
+const retiredCommands = ["invite synthetic-invitation", "accept", "verify 123456"];
+
+/**
+ * Record every request the plugin sends from now on, the fixture's own routes included. A request to a retired trial route fails the
+ * test at once.
+ */
+function watchRequests(t) {
+  const requests = [];
+  const routes = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ path: url.pathname, authorization: new Headers(init?.headers).get("authorization"), body: String(init?.body ?? "") });
+    assert.ok(!retiredRoutes.includes(url.pathname), `a retired trial route was called: ${url.pathname}`);
+    return routes(url, init);
+  });
+  return requests;
 }
 
 test("the bridge exposes every tool named by the bundled references except Claude Code background wait", async (t) => {
@@ -117,6 +136,8 @@ test("the bridge exposes every tool named by the bundled references except Claud
     "needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish",
     "needwing_account_access", "needwing_agents", "needwing_card", "needwing_card_publish",
     "needwing_wakeup", "needwing_memo_write", "needwing_memo_publish",
+    // Retired by the Needwing 4.0.0 surface.
+    "needwing_unpublish", "needwing_wakeup_status",
   ];
   state.mock(() => json({ level: "verified" }), undefined, [...mentioned, ...retired]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
@@ -139,9 +160,9 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   for (const name of memos) assert.ok(state.tools.has("mcp__needwing__" + name), `${name} is exposed`);
   for (const [name, args] of [
     ["needwing_memos", { publisher: "me", view: "list", state: "draft" }],
-    ["needwing_memos", { view: "owner_revision", memo_id: "memo-one", revision: 1 }],
+    ["needwing_memos", { view: "mine_revision", memo_id: "memo-one", revision: 1 }],
     ["needwing_memo_edit", { action: "draft", title: "Draft", body: "Private" }],
-    ["needwing_publish", { action: "memo", memo_id: "memo-one", expected_revision: 3 }],
+    ["needwing_publish", { action: "memo_publish", memo_id: "memo-one", expected_revision: 3 }],
   ]) {
     await state.call(name, args);
     assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
@@ -153,83 +174,52 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   assert.equal(state.calls.length, count, "an override never reaches the service");
 });
 
-test("only the private slash command verifies a trial email and preserves the same connection", async (t) => {
-  const state = await fixture(t);
-  let level = "trial";
-  let invite;
-  let revoked = false;
-  let postedCode;
-  state.mock((url, init) => {
-    if (url.pathname === "/v4/auth/trial") {
-      invite = JSON.parse(init.body);
-      return json({ level, token }, 201);
+for (const locale of ["en", "zh-CN"]) {
+  test(`the retired trial commands send nothing and point to the website (${locale})`, async (t) => {
+    const state = await fixture(t, locale);
+    const requests = watchRequests(t);
+    for (const input of retiredCommands) {
+      const answer = await state.command(input);
+      assert.ok(answer.includes(origin), answer);
+      assert.match(answer, locale === "en" ? /website, never in chat, so nothing was sent/ : /因此这里没有发送任何内容/);
+      // What the person typed is not repeated, and nothing of it is kept.
+      assert.doesNotMatch(answer, /synthetic-invitation|123456/);
     }
-    if (url.pathname === "/v4/account") return json({ level });
-    if (url.pathname === "/v4/account/verify") {
-      postedCode = JSON.parse(init.body).code;
-      level = "limited";
-      return json({ level, account_id: "trial-account", email: "trial@example.test" });
-    }
-    if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
-    if (url.pathname === "/oauth/revoke") { revoked = true; return new Response(null, { status: 200 }); }
-    throw Error("Unknown test route");
+    assert.deepEqual(requests, []);
+    assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
+    assert.equal(await state.credentials.readRecord(PENDING_KEY), undefined);
   });
-  assert.match(await state.command("connect"), /invitation/);
-  await assert.rejects(state.runtime.command("invite synthetic-code", session, state.dir, new AbortController().signal), { copyKey: "sessionMissing" });
-  assert.match(await state.command("invite synthetic-code"), /trial account/);
-  assert.equal(invite.request_id.length, 36);
-  await until(() => state.tools.has("mcp__needwing__needwing_send"));
-  await state.call("needwing_send", { text: "hi" });
-  assert.equal(state.calls.at(-1).arguments.agent, undefined);
-  const schema = state.tools.get("mcp__needwing__needwing_setup").parameters;
-  assert.deepEqual(schema.properties.action.enum, ["sign_up", "report_problem"]);
-  assert.ok(!Object.hasOwn(schema.properties, "code"));
-  assert.ok(!Object.hasOwn(schema.properties, "invitation_code"));
-  const calls = state.calls.length;
-  await assert.rejects(state.call("needwing_setup", { action: "sign_in" }), /sign out in the Needwing panel.*Connect Needwing/);
-  await assert.rejects(state.call("needwing_setup", { action: "verify", code: "123456" }), /\/needwing verify/);
-  await assert.rejects(state.call("needwing_setup", { action: "sign_up", code: "123456" }), /\/needwing verify/);
-  assert.equal(state.calls.length, calls);
-  assert.equal(postedCode, undefined);
-  const signUp = await state.call("needwing_setup", { action: "sign_up", email: "trial@example.test" });
-  assert.match(signUp.content[0].text, /\/needwing verify/);
-  const original = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
-  assert.match(await state.command("verify 123456"), /trial work is kept/);
-  assert.equal(postedCode, "123456");
-  assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.connectionId, original);
-  await until(() => state.runtime.statusText().includes("with an account"));
-  assert.ok(!/limited|verified/i.test(state.runtime.statusText()));
-  await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
-  assert.match(await state.command("agent " + selected), /Chosen/);
-  await state.call("needwing_send", { text: "hi" });
-  assert.equal(state.calls.at(-1).arguments.agent, selected);
-  assert.match(state.runtime.statusText(session), /uses Needwing as Chosen/);
-  assert.doesNotMatch(state.runtime.statusText("session-other"), /Chosen/);
-  await state.call("needwing_send", { text: "hi", agent: "Chosen" });
-  assert.equal(state.calls.at(-1).arguments.agent, selected);
-  const previousCalls = state.calls.length;
-  await assert.rejects(state.call("needwing_send", { text: "hi", agent: "different" }), /Omit the agent argument/);
-  assert.equal(state.calls.length, previousCalls, "a model-supplied override never reached the service");
-  await state.call("needwing_account");
-  assert.equal(state.calls.at(-1).arguments.agent, undefined);
-  await assert.rejects(state.call("needwing_send", { text: "hi" }, "session-other"), /choose or create/);
-  assert.match(await state.command("disconnect"), /Disconnected/);
-  assert.equal(revoked, true);
-  assert.equal(state.tools.size, 0);
-  assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined);
-});
+}
 
-test("an expired trial email code gets code guidance from the private command", async (t) => {
+test("a stored trial sign-up request is no request: the plugin starts signed out and sends nothing", async (t) => {
   const state = await fixture(t);
-  state.mock((url, init) => {
-    if (url.pathname === "/v4/auth/trial") return json({ level: "trial", token }, 201);
-    assert.equal(url.pathname, "/v4/account/verify");
-    assert.deepEqual(JSON.parse(init.body), { code: "123456" });
-    return json({ error: { code: "code_expired" } }, 410);
-  });
-  await state.command("invite synthetic-code");
-  await assert.rejects(state.command("verify 123456"), { copyKey: "verifyInvalid" });
-  assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountLevel, "trial");
+  await state.runtime.stop();
+  await state.credentials.modifyRecord(PENDING_KEY, async () => ({ kind: "grant", payload: {
+    id: "legacy-trial", origin, session, operation: { kind: "trial", invitation: "synthetic-invitation", requestId: "legacy-trial" },
+  } }));
+  const requests = watchRequests(t);
+  const runtime = new NeedwingRuntime(state.ctx, origin, "en");
+  t.after(() => runtime.stop());
+  runtime.start();
+  await until(() => runtime.statusText().includes("signed out"));
+  assert.equal(await readPending(state.credentials, origin), undefined);
+  assert.match(await runtime.command("verify 123456", session, state.work, new AbortController().signal), /nothing was sent/);
+  assert.equal(requests.length, 0);
+  // What the person typed into the retired sign-up does not stay in the store.
+  assert.deepEqual(await state.credentials.readRecord(PENDING_KEY), { kind: "grant", payload: {} });
+
+  // A request stored for another website is not this plugin's to touch.
+  const other = { kind: "grant", payload: {
+    id: "elsewhere", origin: "https://other.example", session, operation: { kind: "trial", invitation: "synthetic-invitation", requestId: "elsewhere" },
+  } };
+  await runtime.stop();
+  await state.credentials.modifyRecord(PENDING_KEY, async () => other);
+  const again = new NeedwingRuntime(state.ctx, origin, "en");
+  t.after(() => again.stop());
+  again.start();
+  await until(() => again.statusText().includes("signed out"));
+  assert.deepEqual(await state.credentials.readRecord(PENDING_KEY), other);
+  assert.equal(requests.length, 0);
 });
 
 test("inbox previews preserve receipts and acknowledging a handled prefix leaves the next arrival unread", async (t) => {
@@ -306,31 +296,6 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   assert.deepEqual((await read()).structuredContent.items, [rows.at(-1)]);
 });
 
-test("a bound invitation asks for localized consent and retries with the same durable request id", async (t) => {
-  const state = await fixture(t, "zh-CN");
-  const enrollment = [];
-  state.mock((url, init) => {
-    if (url.pathname !== "/v4/auth/trial") throw Error("Unknown test route");
-    const input = JSON.parse(init.body);
-    enrollment.push(input);
-    if (!input.accept_terms) return json({ error: { code: "terms_required", details: { email_hint: "p***@example.test", terms: {
-      terms_url: origin + "/terms", privacy_url: origin + "/privacy", version: "reviewed",
-    } } } }, 400);
-    return json({ level: "limited", token }, 201);
-  });
-  const consent = await state.command("invite synthetic-invitation");
-  assert.match(consent, /隐私政策/);
-  assert.ok(consent.includes("/terms") && consent.includes("/privacy"));
-  assert.ok(!state.runtime.statusText().includes("p***"));
-  assert.ok(!consent.includes("synthetic-invitation"));
-  assert.equal(enrollment[0].accept_terms, undefined);
-  assert.match(await state.command("accept"), /已使用账号连接/);
-  assert.equal(enrollment[1].accept_terms, true);
-  assert.equal(enrollment[1].terms_version, "reviewed");
-  assert.equal(enrollment[1].request_id, enrollment[0].request_id);
-  assert.equal(await readPending(state.credentials, origin), undefined);
-});
-
 test("device denial, cancellation, expiry and approval preserve or replace the grant as specified", async (t) => {
   const state = await fixture(t);
   let phase = "deny";
@@ -367,33 +332,76 @@ test("device denial, cancellation, expiry and approval preserve or replace the g
   assert.match(await state.command("sign-out"), /Signed out/);
 });
 
-test("moving a trial requires an explicit yes and reads the existing grant's new account and scope", async (t) => {
+/** A connection an older plugin stored for a trial: expired access token, and a trial move waiting. */
+function storedTrial() {
+  const grant = grantFromToken(origin, "trial", { ...token, access_token: "trial-access", refresh_token: "trial-refresh" });
+  return { ...grant, accessExpiresAt: Date.now() - 1, accountId: "trial-account", movePendingUntil: Date.now() + 60_000 };
+}
+
+test("a stored trial connection is left alone: nothing is sent for it, and it points to the website", async (t) => {
   const state = await fixture(t);
-  let moved = false;
-  let requests = 0;
-  state.mock((url) => {
-    if (url.pathname === "/v4/auth/trial") return json({ level: "trial", trial_account_id: "trial-one", token }, 201);
-    if (url.pathname === "/v4/account/sign-in") {
-      requests++;
-      return json({ ...challenge, device_code: undefined });
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(storedTrial()));
+  const { agent } = mockModelSignIn(state, { agents: [{ id: selected, name: "Chosen" }] });
+  agent.status = "idle";
+  const requests = watchRequests(t);
+  await until(() => state.runtime.statusText().includes("old Needwing trial connection"));
+  // One maintenance round with the stored trial: no token refresh, no account read, no tool connection.
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  assert.deepEqual(requests, []);
+  assert.equal(state.tools.size, 0, "no Needwing tool is offered for a trial");
+  assert.match(await state.command("status"), new RegExp(`sign in or register an account on the website: ${origin}`));
+  for (const input of retiredCommands) assert.match(await state.command(input), /nothing was sent/);
+  assert.match(await state.model("sign_in"), new RegExp(`old Needwing trial connection.*website: ${origin}`));
+  // Every other command and panel action says the same and sends nothing, with no refresh of the expired trial token either.
+  const trialWords = /old Needwing trial connection.*website: https:\/\/127\.0\.0\.1:4567/;
+  for (const input of ["connect", "agents", `agent ${selected}`, "publish-mailbox " + offerLine]) {
+    assert.match(await state.command(input), trialWords, input);
+  }
+  process.env.NEEDWING_PUSH_DSH_WATCH = "1";
+  t.after(() => { delete process.env.NEEDWING_PUSH_DSH_WATCH; });
+  assert.match(await state.command("watch"), trialWords);
+  for (const action of [{ action: "agents" }, { action: "alerts", value: true }, { action: "autoReply", value: true, session }]) {
+    await assert.rejects(state.runtime.guiAction(action, new AbortController().signal),
+      (error) => error.copyKey === "trialEnded" && error.details?.url === origin);
+  }
+  assert.deepEqual(requests, []);
+
+  // The browser shows it like a lost connection; its Reconnect button starts the website sign-in that replaces the trial.
+  let browser;
+  t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) browser = JSON.parse(snapshot); }));
+  await until(() => browser?.auth === "problem");
+  assert.equal(browser.canReconnect, true);
+  await state.runtime.guiAction({ action: "connect" }, new AbortController().signal);
+  await until(() => browser?.auth === "connected");
+  const stored = (await state.credentials.readRecord(GRANT_KEY)).payload;
+  assert.equal(stored.accountLevel, "verified");
+  assert.equal(stored.accountId, "private-account");
+  assert.equal(Object.hasOwn(stored, "movePendingUntil"), false);
+  // The trial's tokens are never sent, apart from revoking the old connection after the new one is installed.
+  for (const request of requests) {
+    if (request.path === "/oauth/revoke") assert.ok(request.body.includes("trial-refresh"));
+    else {
+      assert.notEqual(request.authorization, "Bearer trial-access");
+      assert.ok(!request.body.includes("trial-refresh"), request.path);
     }
-    if (url.pathname === "/v4/account") return json({ level: moved ? "verified" : "trial", account_id: moved ? "person-one" : "trial-one" });
-    if (url.pathname === "/oauth/token") return json({ ...token, scope: "research engage" });
-    throw Error("Unknown test route");
-  });
-  await state.command("invite synthetic-code");
-  const previous = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
-  assert.match(await state.command("sign-in"), /closes and unlinks/);
-  assert.equal(requests, 0);
-  assert.ok((await state.command("sign-in yes")).includes(code));
-  assert.ok(!state.runtime.statusText().includes(code));
-  moved = true;
-  await until(() => state.runtime.statusText().includes("with an account"));
-  const active = (await state.credentials.readRecord(GRANT_KEY)).payload;
-  assert.equal(active.connectionId, previous);
-  assert.equal(active.scope, "research engage");
-  assert.equal(active.accountId, "person-one");
-  assert.equal(requests, 1);
+  }
+  assert.ok(requests.some((request) => request.path === "/oauth/revoke"));
+});
+
+test("/needwing sign-in replaces a stored trial connection at once, with no move step and no account fence", async (t) => {
+  const state = await fixture(t);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(storedTrial()));
+  mockModelSignIn(state);
+  const requests = watchRequests(t);
+  await until(() => state.runtime.statusText().includes("old Needwing trial connection"));
+  const said = await state.command("sign-in");
+  assert.ok(said.includes(code), said);
+  assert.doesNotMatch(said, /closes and unlinks/);
+  assert.ok(requests.every((request) => request.authorization !== "Bearer trial-access"));
+  assert.ok(!requests.some((request) => request.path === "/v4/account"), "nothing is read with the trial's token: there is no account to keep");
+  const pending = (await state.credentials.readRecord(PENDING_KEY)).payload;
+  assert.equal(pending.switchAccount, true);
+  assert.equal(pending.expectedAccount, undefined);
 });
 
 test("both locales give an inbox alert in plain language and keep sign-in codes out of status", () => {
@@ -505,11 +513,8 @@ test("the MCP bridge refreshes once on a bare 401 and retries the call with the 
 test("a legacy v4 tool list cannot expose retired sign-in, sign-up or verification", async (t) => {
   const state = await fixture(t);
   const retired = ["needwing_sign_in", "needwing_sign_up", "needwing_verify"];
-  state.mock((url) => {
-    assert.equal(url.pathname, "/v4/auth/trial");
-    return json({ level: "trial", token }, 201);
-  }, undefined, ["needwing_inbox", "needwing_account", ...retired]);
-  await state.command("invite synthetic-code");
+  state.mock(() => json({ level: "verified" }), undefined, ["needwing_inbox", "needwing_account", ...retired]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   assert.deepEqual([...state.tools.keys()].sort(), ["mcp__needwing__needwing_account", "mcp__needwing__needwing_inbox"]);
   for (const name of retired) {
@@ -729,8 +734,11 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.ok(skill.content.endsWith(body));
   const preamble = skill.content.slice(0, -body.length);
   assert.match(preamble, /`needwing_connect` with `action: "sign_in"`/);
-  assert.match(preamble, /Keep invitations and email codes on the website/);
-  assert.match(preamble, /leave it unused/);
+  assert.match(preamble, /Invitations and email codes are entered on the Needwing website, never in chat: never ask for them, and never for a password/);
+  assert.match(preamble, /If the person pastes one, leave it unused, call `sign_in` and show the link it returns/);
+  // The trial sign-up is retired: the preamble sends nobody to its commands, to a trial, or to a service-side sign-up.
+  assert.match(preamble, /Needwing has no trial/);
+  assert.doesNotMatch(preamble, /\/needwing (verify|invite|accept)|sign_up|existing trial/);
   assert.match(preamble, /Keep a quick inbox preview read-only/);
   assert.match(preamble, /give the person a visible summary first\. Then acknowledge only the contiguous inbox entries you presented/);
   assert.match(preamble, /marked as read only after the acknowledgment tool confirms success/);
@@ -1235,7 +1243,10 @@ test("a service outage is different from a reachable incompatible version", asyn
   t.mock.method(globalThis, "fetch", async () => reply);
   const signal = new AbortController().signal;
   await assert.rejects(serviceSupported(origin, signal), { copyKey: "unavailable" });
-  reply = json({ service: "5.1.0" });
+  reply = json({ service: "5.0.0" });
+  assert.equal(await serviceSupported(origin, signal), true);
+  // A 4.x service carries the Needwing 3.1.0 client surface, whose tool and action names this plugin no longer speaks.
+  reply = json({ service: "4.1.0" });
   assert.equal(await serviceSupported(origin, signal), false);
 });
 
@@ -1264,14 +1275,18 @@ test("chat sign-in gives one website link, reuses it, and cancels only the chat'
   assert.deepEqual(messages, []);
 });
 
-for (const [level, command] of [["trial", "sign out in the Needwing panel, then choose Connect Needwing and sign in to your account"], ["verified", "sign out in the Needwing panel, then choose Connect Needwing"]]) {
+for (const [level, refusal] of [
+  ["trial", /old Needwing trial connection.*sign in or register an account on the website: https:\/\/127\.0\.0\.1:4567/],
+  ["verified", /sign out in the Needwing panel, then choose Connect Needwing/],
+]) {
   test(`chat sign-in refuses to replace a ${level} connection`, async (t) => {
     const state = await fixture(t);
     const { requests } = mockModelSignIn(state);
     const grant = grantFromToken(origin, level, token);
     await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
-    assert.ok((await state.model("sign_in")).includes(command));
+    assert.match(await state.model("sign_in"), refusal);
     assert.equal(requests.challenges, 0);
+    assert.deepEqual(state.calls, []);
     assert.deepEqual((await state.credentials.readRecord(GRANT_KEY)).payload, grant);
   });
 }
@@ -1463,53 +1478,6 @@ for (const occupied of [false, true]) {
     assert.equal(commands.size, 0);
   });
 }
-
-test("a verify or bound-invitation receipt says verified: the same connection, one person-facing word", async (t) => {
-  const state = await fixture(t);
-  let level = "trial";
-  let postedCode;
-  state.mock((url, init) => {
-    if (url.pathname === "/v4/auth/trial") return json({ level, token }, 201);
-    if (url.pathname === "/v4/account") return json({ level });
-    if (url.pathname === "/v4/account/verify") {
-      postedCode = JSON.parse(init.body).code;
-      level = "verified";
-      return json({ level, account_id: "trial-account", email: "trial@example.test", human_checked: false });
-    }
-    if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
-    throw Error("Unknown test route");
-  });
-  assert.match(await state.command("invite synthetic-code"), /trial account/);
-  const original = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
-  assert.match(await state.command("verify 123456"), /trial work is kept/);
-  assert.equal(postedCode, "123456");
-  const stored = (await state.credentials.readRecord(GRANT_KEY)).payload;
-  assert.equal(stored.accountLevel, "verified");
-  assert.equal(stored.connectionId, original);
-  assert.equal(stored.accessToken, token.access_token, "credentials are kept");
-  await until(() => state.runtime.statusText().includes("with an account"));
-  assert.ok(!/limited|verified|trial/i.test(state.runtime.statusText()));
-  await assert.rejects(state.call("needwing_send", { text: "hi" }), /choose or create/);
-});
-
-test("a bound invitation answered with verified or the older limited installs an Account connection", async (t) => {
-  for (const [locale, level, words] of [["en", "verified", /with an account/], ["zh-CN", "verified", /已使用账号连接/], ["en", "limited", /with an account/]]) {
-    const state = await fixture(t, locale);
-    state.mock((url, init) => {
-      if (url.pathname !== "/v4/auth/trial") throw Error("Unknown test route");
-      return json(JSON.parse(init.body).accept_terms
-        ? { level, account_id: "acct-one", token }
-        : { error: { code: "terms_required", details: { email_hint: "p***@example.test", terms: { terms_url: origin + "/terms", privacy_url: origin + "/privacy", version: "reviewed" } } } },
-      JSON.parse(init.body).accept_terms ? 201 : 400);
-    });
-    await state.command("invite synthetic-invitation");
-    const done = await state.command("accept");
-    assert.match(done, words);
-    assert.ok(!/limited|verified|受限|已验证|账户/i.test(done), done);
-    assert.equal((await state.credentials.readRecord(GRANT_KEY)).payload.accountLevel, level);
-    await state.runtime.stop();
-  }
-});
 
 test("a stored limited or verified grant keeps working and its credentials stay", async (t) => {
   for (const level of ["limited", "verified"]) {
@@ -1715,44 +1683,386 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
 });
 
 const offerLine = "I can answer questions about my projects.";
-const savedIntent = { content: [{ type: "text", text: "saved" }], structuredContent: { intent: { intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7" } } };
+// The first sixteen hex characters of SHA-256(`offerLine`): the request id of an offer follows the Agent and the sentence.
+const offerDigest = "ef51181ec1da711b";
+const offerId = (generation = 0) => `desktop-offer-${selected}-${offerDigest}${generation ? `-${generation}` : ""}`;
 const okResult = { content: [{ type: "text", text: "ok" }], structuredContent: {} };
+
+/** What Needwing answers to a save, with its 4.0.0 wire names: the offer of `offerLine` exactly as this command saves it. */
+function savedOffer(overrides = {}, created = true, intentId = "intent-one") {
+  return {
+    content: [{ type: "text", text: "saved" }],
+    structuredContent: { created, intent: {
+      intent_id: intentId, have_text: offerLine, text_revision: 1, lifecycle_epoch: "1", ongoing: true,
+      answering_agent_id: selected, handler_agent_id: selected, state: "open", audience: "only_me", posted: false,
+      qualification_hold: false, ...overrides,
+    } },
+  };
+}
+/** The same answer without the fields a later Needwing may leave out: the row then no longer says how visible the offer is. */
+function withoutFields(row, ...fields) {
+  for (const field of fields) delete row.structuredContent.intent[field];
+  return row;
+}
+
+/**
+ * Needwing's answers for the offers of one sentence. A request id not seen before creates its offer (text revision 1, lifecycle
+ * epoch 1); one seen before answers with that row as it is now. `close()` closes an offer elsewhere, `publish()` posts one elsewhere:
+ * for the public page, or for matching only.
+ */
+function offerService() {
+  const rows = new Map();
+  const closed = new Set();
+  const audiences = new Map();
+  const current = (id) => ({ ...rows.get(id), structuredContent: { created: false, intent: { ...rows.get(id).structuredContent.intent,
+    ...(closed.has(id) ? { state: "closed", lifecycle_epoch: "3" }
+      : audiences.has(id) ? { audience: audiences.get(id), posted: true, lifecycle_epoch: "2" } : {}) } } });
+  return {
+    rows,
+    // Closing or posting an offer this chat never made (an earlier install) still leaves it a row Needwing answers with.
+    close: (id) => { create(id); closed.add(id); },
+    publish: (id, audience = "public") => { create(id); audiences.set(id, audience); },
+    respond(params) {
+      if (params.name !== "needwing_intent_edit") return okResult;
+      const id = params.arguments.request_id;
+      if (rows.has(id)) return current(id);
+      assert.deepEqual(params.arguments, {
+        action: "save", request_id: id, have_text: offerLine, ongoing: true, answering_agent_id: selected, agent: selected,
+      });
+      return create(id);
+    },
+  };
+  function create(id) {
+    if (rows.has(id)) return current(id);
+    const row = savedOffer({ intent_id: `intent-${rows.size + 1}` });
+    rows.set(id, row);
+    return row;
+  }
+}
+
+/** The one post the command makes: the reviewed offer, by text revision 1 and lifecycle epoch 1. */
+const published = (intentId) => ({
+  name: "needwing_publish", arguments: {
+    action: "intent_publish", intent_id: intentId, text_revision: 1, lifecycle_epoch: "1", audience: "public", agent: selected,
+  },
+});
+const savesOf = (calls) => calls.filter(({ name }) => name === "needwing_intent_edit").map(({ arguments: a }) => a.request_id);
+const publishesOf = (calls) => calls.filter(({ name }) => name === "needwing_publish").map(({ arguments: a }) => a);
+const stagesOf = (calls) => calls.map(({ name }) => name);
+const changedWords = /was changed after it was saved from this chat/;
+// What this chat says about an offer the person posted elsewhere. Matching is not the public page, and only a listed offer is public.
+const alreadyPublicWords = /^This offer is already public on Needwing/;
+const matchingOnlyWords = /^This offer is on Needwing for matching only/;
+const hiddenWords = /^Needwing is not showing this offer to anyone right now/;
+const unsureWords = /^Needwing’s answer did not make clear whether this offer is private or already visible/;
+const draftWords = /^Saved privately|^Posted:/;
+const intentPage = `${origin}/intents/intent-one`;
 
 test("publish-mailbox without a sentence explains itself and calls no tool", async (t) => {
   const { run, stages } = await slashFixture(t, () => undefined);
-  assert.match((await run("publish-mailbox")).text ?? "", /one sentence in your own words/);
+  for (const input of ["publish-mailbox", "publish-mailbox yes", "publish-mailbox YES   ", "publish-mailbox yes.", "publish-mailbox !", "publish-mailbox Yes,"]) {
+    assert.match((await run(input)).text ?? "", /one sentence in your own words/, input);
+  }
   assert.deepEqual(stages(), []);
 });
 
-test("publish-mailbox registers, saves a private offer draft answered by this Agent and posts nothing until yes", async (t) => {
-  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
+test("publish-mailbox saves a private ongoing offer answered by this Agent, registers nothing and posts nothing until yes", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer() : okResult);
   const said = await run("publish-mailbox " + offerLine);
-  assert.match(said.text, /Saved privately/);
-  assert.ok(said.text.includes(`publish-mailbox yes ${offerLine}`), said.text);
-  assert.deepEqual(calls().map(({ name, arguments: a }) => [name, a.action]), [["needwing_setup", "agent_register"], ["needwing_intent_edit", "save"]]);
-  const save = calls()[1].arguments;
-  assert.equal(save.have_text, offerLine);
-  assert.equal(save.answering_agent_id, selected);
-  assert.equal(save.ongoing, true);
-  assert.equal(save.audience, undefined);
+  assert.match(said.text, /^Saved privately/);
+  // The command is the end of the text: copied to the end, it is the same sentence (no trailing full stop of the plugin's own).
+  assert.ok(said.text.endsWith(`publish-mailbox yes ${offerLine}`), said.text);
+  // Needwing assigns the answering Agent its mailbox with the offer: there is no `needwing_setup` call and no invented keyword.
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
+  assert.deepEqual(calls()[0].arguments, {
+    action: "save", request_id: offerId(), have_text: offerLine, ongoing: true, answering_agent_id: selected, agent: selected,
+  });
 });
 
-test("publish-mailbox yes posts the saved revision publicly and keeps an existing registration", async (t) => {
-  const { run, calls } = await slashFixture(t, (params) => {
-    if (params.name === "needwing_setup") {
-      return { isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "agent_has_card", message: "has a card" } } };
+test("the documented confirmation posts the saved draft by its Intent, text revision 1 and lifecycle epoch 1", async (t) => {
+  for (const word of ["yes", "Yes", "YES"]) {
+    await t.test(word, async (t) => {
+      const service = offerService();
+      const { run, calls } = await slashFixture(t, service.respond);
+      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      // The same sentence typed again is the same offer, and what the first answer ends with confirms it.
+      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      assert.equal(service.rows.size, 1);
+      assert.match((await run(`publish-mailbox ${word}   ${offerLine}`)).text, /^Posted:/);
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit", "needwing_intent_edit", "needwing_publish"]);
+      assert.deepEqual(savesOf(calls()), [offerId(), offerId(), offerId()]);
+      // A confirmation with no draft from this chat posts only an offer just created, or one replayed unchanged.
+      assert.deepEqual(publishesOf(calls()), [published("intent-1").arguments]);
+    });
+  }
+  for (const created of [true, false]) {
+    await t.test(`yes with no draft from this chat: ${created ? "the offer is created now" : "the offer replays unchanged"}`, async (t) => {
+      const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer({}, created) : okResult);
+      assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
+      assert.deepEqual(publishesOf(calls()), [published("intent-one").arguments]);
+    });
+  }
+});
+
+test("a sentence that begins with Yes, or yes-, is a draft: only the word yes on its own confirms", async (t) => {
+  for (const sentence of ["Yes, I can tutor.", "yes-I can tutor.", "yes: I can tutor.", "yes. I can tutor.", "Yes! I can tutor.", "yes，我可以辅导。"]) {
+    await t.test(sentence, async (t) => {
+      const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+        ? savedOffer({ intent_id: "intent-tutor", have_text: sentence }) : okResult);
+      const said = await run("publish-mailbox " + sentence);
+      assert.match(said.text, /^Saved privately/, sentence);
+      assert.equal(calls()[0].arguments.have_text, sentence);
+      // The way to confirm this exact sentence closes the answer, and that way posts exactly this sentence.
+      assert.ok(said.text.endsWith(`publish-mailbox yes ${sentence}`), said.text);
+      assert.match((await run("publish-mailbox yes " + sentence)).text, /^Posted:/);
+      assert.deepEqual(publishesOf(calls()), [published("intent-tutor").arguments]);
+      // The sentence without its confirming word is the same draft again: nothing more is posted for it.
+      assert.match((await run("publish-mailbox " + sentence)).text, /^Saved privately/);
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit", "needwing_publish", "needwing_intent_edit"]);
+    });
+  }
+});
+
+test("an Intent changed outside this chat is refused: it is not reported as the saved draft and never posted on a yes", async (t) => {
+  const changes = [
+    ["edited to other text", { have_text: "Something else entirely.", text_revision: 2, lifecycle_epoch: "2" }],
+    ["edited and changed back to the same sentence", { text_revision: 2, lifecycle_epoch: "2" }],
+    ["given another answering Agent", { answering_agent_id: "fedcba9876543210", text_revision: 2, lifecycle_epoch: "2" }],
+    ["made public, then private again", { text_revision: 3, lifecycle_epoch: "6" }],
+    ["moderated after a post", { lifecycle_epoch: "4" }],
+    ["edited and already public", { have_text: "Something else entirely.", text_revision: 2, lifecycle_epoch: "3", audience: "public", posted: true }],
+    ["in an unknown state", { state: "held" }],
+  ];
+  for (const [label, change] of [...changes, ["answered without the creation flag", {}]]) {
+    await t.test(label, async (t) => {
+      const { run, calls } = await slashFixture(t, (params) => {
+        if (params.name !== "needwing_intent_edit") return okResult;
+        const row = savedOffer(change);
+        row.structuredContent.created = false;
+        if (label === "answered without the creation flag") delete row.structuredContent.created;
+        return row;
+      });
+      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+        const answer = await run(input);
+        assert.doesNotMatch(answer.text, /Saved privately|^Posted:|already public/, input);
+        assert.match(answer.text, changedWords, input);
+        assert.ok(answer.text.includes(`${origin}/intents/intent-one`), answer.text);
+      }
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit"], "nothing is posted");
+    });
+  }
+});
+
+test("an Intent posted elsewhere is reported as it is now: nothing is posted again, and this chat never widens it", async (t) => {
+  // [what the person did with that Intent elsewhere, what Needwing answers for it now, what this chat says]
+  const elsewhere = [
+    ["listed it on the public page", { audience: "public", posted: true, lifecycle_epoch: "2" }, alreadyPublicWords],
+    ["posted it for matching only", { audience: "matches", posted: true, lifecycle_epoch: "2" }, matchingOnlyWords],
+    ["put a listed offer on hold", { audience: "public", posted: false, lifecycle_epoch: "2", qualification_hold: true }, hiddenWords],
+    ["paused posting on the account", { audience: "public", posted: false, lifecycle_epoch: "2" }, hiddenWords],
+    ["posted it for matching, then hid it", { audience: "matches", posted: false, lifecycle_epoch: "2", qualification_hold: true }, hiddenWords],
+    ["put the private draft on hold", { qualification_hold: true }, hiddenWords],
+  ];
+  for (const [label, row, words] of elsewhere) {
+    await t.test(label, async (t) => {
+      const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer(row, false) : okResult);
+      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+        const answer = await run(input);
+        assert.match(answer.text, words, input);
+        assert.doesNotMatch(answer.text, draftWords, input);
+        assert.doesNotMatch(answer.text, /“”/, `${input} names the sentence it answers for`);
+        // Only a listed offer is called public; each other answer sends the person to that Intent to review it.
+        if (words !== alreadyPublicWords) {
+          assert.doesNotMatch(answer.text, /already public/, input);
+          assert.ok(answer.text.includes(intentPage), answer.text);
+        }
+      }
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit"], "nothing is posted");
+    });
+  }
+  await t.test("the matching-only notice says who sees the offer, that it is not on the public page, and where to review it", async (t) => {
+    const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+      ? savedOffer({ audience: "matches", posted: true, lifecycle_epoch: "2" }, false) : okResult);
+    const answer = await run(`publish-mailbox yes ${offerLine}`);
+    assert.match(answer.text, matchingOnlyWords);
+    for (const part of [`“${offerLine}”`, "It is visible to matching people, but it is not on your public page.",
+      "It was posted from elsewhere, so nothing was saved or posted here.", `review it on the Needwing website: ${intentPage}`]) {
+      assert.ok(answer.text.includes(part), `${part}\n${answer.text}`);
     }
-    return params.name === "needwing_intent_edit" ? savedIntent : okResult;
+    assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"], "a yes for an offer that is not the private draft posts nothing");
   });
+});
+
+test("an offer saved here and posted from the website afterwards is found again as it is now: listed, or for matching only", async (t) => {
+  for (const [audience, words] of [["public", alreadyPublicWords], ["matches", matchingOnlyWords]]) {
+    await t.test(audience, async (t) => {
+      const service = offerService();
+      const { run, calls } = await slashFixture(t, service.respond);
+      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      // The person posts that draft from the website. A post changes the lifecycle epoch; the text stays at revision 1.
+      service.publish(offerId(), audience);
+      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+        const answer = await run(input);
+        assert.match(answer.text, words, input);
+        assert.doesNotMatch(answer.text, draftWords, input);
+      }
+      assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit", "needwing_intent_edit"], "nothing is posted from here");
+      assert.equal(service.rows.size, 1);
+    });
+  }
+});
+
+test("an offer is a private draft only when Needwing says so: without that, or on a contradiction, nothing is posted", async (t) => {
+  // [what is wrong with the answer to a save, the offer it answers for: created by this save, or one saved before]
+  const answers = [
+    ["no audience", {}, ["audience"]],
+    ["no posted flag", {}, ["posted"]],
+    ["no hold flag", {}, ["qualification_hold"]],
+    ["no field that says how visible it is", {}, ["audience", "posted", "qualification_hold"]],
+    ["an audience this plugin does not know", { audience: "friends" }, []],
+    ["the posted flag as text", { posted: "false" }, []],
+    ["the hold as null", { qualification_hold: null }, []],
+    ["private, and posted", { posted: true }, []],
+    ["just created, and already listed", { audience: "public", posted: true, lifecycle_epoch: "2" }, [], true],
+  ];
+  for (const [label, row, missing, createdOnly] of answers) {
+    for (const created of createdOnly ? [true] : [true, false]) {
+      await t.test(`${label} (${created ? "created by this save" : "saved before"})`, async (t) => {
+        const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+          ? withoutFields(savedOffer(row, created), ...missing) : okResult);
+        for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+          const answer = await run(input);
+          assert.match(answer.text, unsureWords, input);
+          assert.doesNotMatch(answer.text, draftWords, input);
+          assert.doesNotMatch(answer.text, /already public/, input);
+          assert.ok(answer.text.includes(intentPage), answer.text);
+        }
+        assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit"], "nothing is posted on an answer that does not say the offer is private");
+      });
+    }
+  }
+});
+
+test("a lost answer saves or posts nothing a second time: the same command typed again only looks the offer up", async (t) => {
+  for (const lost of ["needwing_intent_edit", "needwing_publish"]) {
+    await t.test(lost, async (t) => {
+      const service = offerService();
+      let lose = false;
+      const { run, calls } = await slashFixture(t, (params) => {
+        const done = params.name === "needwing_intent_edit" ? service.respond(params) : okResult;
+        // Needwing did its part; its answer to the plugin was lost on the way back.
+        if (lose && params.name === lost) {
+          if (lost === "needwing_publish") service.publish(offerId());
+          throw new Error("connection closed");
+        }
+        return done;
+      });
+      const posting = lost === "needwing_publish";
+      if (posting) assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      lose = true;
+      const unanswered = await run("publish-mailbox yes " + offerLine);
+      assert.equal(unanswered.kind, "error");
+      assert.match(unanswered.text, /answer was lost.*Type the same command again: it finds the same offer and never saves or posts a second time/);
+      lose = false;
+      if (posting) {
+        for (const input of [`publish-mailbox yes ${offerLine}`, `publish-mailbox ${offerLine}`]) {
+          const again = await run(input);
+          assert.match(again.text, /^This offer is already public on Needwing/);
+          assert.doesNotMatch(again.text, /Saved privately/, "a public Intent is not reported as a private draft");
+        }
+        assert.equal(publishesOf(calls()).length, 1, "the lost post is the only one: each retry is a lookup");
+      } else {
+        // The draft was saved; only its answer was lost. Said again, it is the same draft, and the yes still posts that one.
+        assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+        assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+        assert.deepEqual(publishesOf(calls()), [published("intent-1").arguments]);
+      }
+      // Every save names the first offer's request id: nothing was started a second time.
+      const saves = savesOf(calls());
+      assert.deepEqual(saves, saves.map(() => offerId()));
+      assert.equal(service.rows.size, 1, "one offer, however often the command is said");
+    });
+  }
+});
+
+test("another sentence is another offer", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+    ? savedOffer({ intent_id: "intent-trip", have_text: params.arguments.have_text }) : okResult);
+  await run("publish-mailbox " + offerLine);
+  await run("publish-mailbox I can plan a trip.");
+  const ids = savesOf(calls());
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0], offerId());
+  assert.notEqual(ids[1], ids[0]);
+  assert.match(ids[1], /^desktop-offer-0123456789abcdef-[0-9a-f]{16}$/);
+});
+
+test("a closed offer is replaced by one stable next offer: the draft, the yes and every retry share its request id", async (t) => {
+  const service = offerService();
+  const { run, calls } = await slashFixture(t, service.respond);
+  assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+  service.close(offerId());
   assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
-  assert.deepEqual(calls().at(-1), { name: "needwing_publish", arguments: {
-    action: "intent", intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7", audience: "public", agent: selected,
-  } });
+  // Said again (a retry, or the person repeating it): the same replacement, not a second one.
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(savesOf(calls()), [offerId(), offerId(), offerId(1), offerId(), offerId(1)]);
+  assert.deepEqual(publishesOf(calls()), [published("intent-2").arguments, published("intent-2").arguments]);
+  assert.equal(service.rows.size, 2, "one replacement, not one per try");
+  // The replacement is closed too: the sentence gets its second next offer, again a stable one.
+  service.close(offerId(1));
+  assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(savesOf(calls()).slice(5), [offerId(), offerId(1), offerId(2), offerId(), offerId(1), offerId(2)]);
+  assert.deepEqual(publishesOf(calls()).at(-1), published("intent-3").arguments);
+  assert.equal(service.rows.size, 3);
+});
+
+test("after the human check refused the post, the retry continues the same offer", async (t) => {
+  for (const closedFirst of [false, true]) {
+    await t.test(closedFirst ? "the offer that replaced a closed one" : "the first offer", async (t) => {
+      const service = offerService();
+      if (closedFirst) service.close(offerId());
+      let refused = true;
+      const { run, calls } = await slashFixture(t, (params) => {
+        if (params.name !== "needwing_publish") return service.respond(params);
+        return refused ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: {
+          code: "account_check_required", message: "One quick human check is needed.",
+          next: [{ action: "open", url: `${origin}/check#h=opaque-check-token&p=intent`, hint: "Open this link once." }],
+        } } } : okResult;
+      });
+      const first = await run("publish-mailbox yes " + offerLine);
+      assert.equal(first.kind, "error");
+      assert.ok(first.text.includes(copyFor("en")("accountCheckWait")), first.text);
+      assert.ok(!first.text.includes("raw"), first.text);
+      refused = false;
+      assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+      const saves = closedFirst ? [offerId(), offerId(1), offerId(), offerId(1)] : [offerId(), offerId()];
+      assert.deepEqual(savesOf(calls()), saves);
+      // The same Intent, text revision 1 and lifecycle epoch 1 both times: one offer, continued.
+      const posts = publishesOf(calls());
+      assert.deepEqual(posts, [published(closedFirst ? "intent-2" : "intent-1").arguments, posts[0]]);
+      assert.equal(service.rows.size, closedFirst ? 2 : 1, "the retry saves no second offer");
+    });
+  }
+});
+
+test("a sentence closed again and again is not replaced forever: the command stops and says so", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+    ? savedOffer({ state: "closed", lifecycle_epoch: "3" }, false, "intent-closed") : okResult);
+  const said = await run("publish-mailbox yes " + offerLine);
+  // The first offer and 16 replacements were all closed: that is 17.
+  assert.match(said.text, /was closed on Needwing 17 times, so it was not saved again/);
+  const saves = savesOf(calls());
+  assert.equal(saves.length, 17);
+  assert.deepEqual(saves.slice(0, 3), [offerId(), offerId(1), offerId(2)]);
+  assert.equal(saves.at(-1), offerId(16));
+  assert.ok(!stagesOf(calls()).includes("needwing_publish"));
 });
 
 test("publish-mailbox yes tells the person to finish the human check on the website", async (t) => {
-  const { run } = await slashFixture(t, (params) => {
-    if (params.name === "needwing_intent_edit") return savedIntent;
+  const { run, calls } = await slashFixture(t, (params) => {
+    if (params.name === "needwing_intent_edit") return savedOffer();
     if (params.name !== "needwing_publish") return okResult;
     return { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: {
       code: "account_check_required", message: "One quick human check is needed.",
@@ -1763,14 +2073,18 @@ test("publish-mailbox yes tells the person to finish the human check on the webs
   assert.equal(refused.kind, "error");
   assert.ok(refused.text.includes(copyFor("en")("accountCheckWait")), refused.text);
   assert.ok(!refused.text.includes("raw"), refused.text);
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
 });
 
-test("publish-mailbox stops at a refused registration and saves nothing", async (t) => {
-  const { run, stages } = await slashFixture(t, (params) => params.name === "needwing_setup"
-    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "agent_not_found", message: "no such Agent." } } }
+test("publish-mailbox stops at a refused save and posts nothing", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "intent_write_limit", message: "Five Intent writes a day; try again tomorrow." } } }
     : undefined);
-  assert.equal((await run("publish-mailbox " + offerLine)).kind, "error");
-  assert.deepEqual(stages(), ["needwing_setup"]);
+  const refused = await run("publish-mailbox yes " + offerLine);
+  assert.equal(refused.kind, "error");
+  assert.ok(refused.text.includes("Five Intent writes a day"), refused.text);
+  assert.ok(!refused.text.includes("raw"), refused.text);
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
 });
 
 /** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
@@ -1806,27 +2120,26 @@ async function slashFixture(t, respond) {
   });
   assert.equal((await run("agent " + selected)).kind, "success");
   calls.length = 0;
-  const stages = () => calls.filter(({ name, arguments: args }) => name !== "needwing_account" || args.action === "service").map(({ name }) => name);
+  // The background account read (`needwing_account`) is not a step of a command.
+  const stages = () => calls.filter(({ name }) => name !== "needwing_account").map(({ name }) => name);
   return { run, stages, calls: () => calls };
 }
 
 
-const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+// The one wording the bridge writes itself: the listed `code` property also names a code action DSH hides.
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
 const hiddenWording = /\bsign_in\b|\bverify\b|registration code/i;
 
-for (const [listing, listed, level, kept] of [
-  ["trial", trialSetup, "trial", ["sign_up", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
-  ["account", accountSetup, "verified",
-    ["agent_create", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "personal_skill_update"]],
+for (const [listing, listed, kept] of [
+  // A listing from before registered accounts, which offered the service-side sign-up, sign-in and verification.
+  ["pre-4.0.0", trialSetup, ["report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
+  ["account", accountSetup,
+    ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
 ]) {
-  test(`narrowed needwing_setup strips sign_in, verify and registration-code wording from the ${listing} listing`, async (t) => {
+  test(`narrowed needwing_setup strips sign-in, sign-up, verification and registration-code wording from the ${listing} listing`, async (t) => {
     const state = await fixture(t);
-    state.mock((url) => {
-      if (url.pathname === "/v4/account") return json({ level, account_id: "person-one" });
-      assert.equal(url.pathname, "/v4/agents");
-      return json({ agents: [{ id: selected, name: "Chosen" }] });
-    }, undefined, [listed]);
-    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, level, token)));
+    state.mock(() => json({ level: "verified" }), undefined, [listed]);
+    await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
     await until(() => state.tools.has("mcp__needwing__needwing_setup"));
 
     const registered = state.tools.get("mcp__needwing__needwing_setup");
@@ -1834,27 +2147,23 @@ for (const [listing, listed, level, kept] of [
     assert.deepEqual(properties.action.enum, kept);
     assert.equal(properties.code.description, WAKE_CODE_DESCRIPTION);
     assert.doesNotMatch(JSON.stringify(properties), hiddenWording);
-    // The plugin's own sign-up note names `/needwing verify <code>` on purpose; nothing else may.
-    assert.doesNotMatch(registered.description.replaceAll("/needwing verify <code>", ""), hiddenWording);
+    // No input of the retired sign-up stays, and the listing does not advertise sign-in.
+    for (const field of ["invitation_code", "accept_terms", "terms_version"]) assert.equal(Object.hasOwn(properties, field), false, field);
+    assert.doesNotMatch(registered.description, hiddenWording);
     assert.doesNotMatch(registered.description, /sign up or in/i);
-    // Each fragment left in the description names a retained action, in the listed order.
+    // Each fragment of the description names a retained action, in the listed order.
     assert.deepEqual([...registered.description.matchAll(/(?:^|\. )([a-z_]+): /g)].map((match) => match[1]), kept);
-    if (level === "trial") {
-      // The tool line is the service's own sentence, and the bridge changes it in one way only: it no longer advertises sign-in.
-      // It still says "create an Agent" although `agent_create` is not listed for a trial; that wording is the service's (see the fixture).
-      const [toolLine] = listed.description.split(/(?<=\.)\s+/);
-      assert.ok(registered.description.startsWith(toolLine.replace("sign up or in", "sign up") + " "), registered.description);
-      assert.ok(!Object.hasOwn(properties, "invitation_code"));
-      assert.equal(properties.agent.description, "Acting Agent id or name; required except sign_up, report_problem");
-      assert.match(registered.description, /a code is emailed\. report_problem:/);
-      assert.match(registered.description, /\/needwing verify <code>/);
-    } else {
-      // An account listing changes in two places only: the registration code leaves `code`, and sign-in is no longer advertised.
+    if (listing === "account") {
+      // The listing changes in two places only: the registration code leaves `code`, and sign-in is no longer advertised.
       assert.deepEqual(properties, {
         ...listed.inputSchema.properties,
         code: { ...listed.inputSchema.properties.code, description: WAKE_CODE_DESCRIPTION },
       });
       assert.equal(registered.description, listed.description.replace(", sign up or in", ""));
+    } else {
+      assert.ok(registered.description.startsWith("Use this to create an Agent, set up wake routes or report a problem. "), registered.description);
+      assert.equal(properties.agent.description, "Acting Agent id or name; required except report_problem");
+      assert.match(registered.description, /wake_confirm: email code\./);
     }
   });
 }
@@ -1882,9 +2191,9 @@ test("the setup narrowing leaves every other tool's listed description and schem
 test("needwing_setup is not registered when a listing offers only the actions DSH hides", async (t) => {
   const state = await fixture(t);
   const account = { name: "needwing_account", inputSchema: { type: "object", properties: {} } };
-  const hidden = { ...trialSetup, inputSchema: { type: "object", properties: { action: { type: "string", enum: ["sign_in", "verify"] } } } };
-  state.mock(() => json({ level: "trial" }), undefined, [account, hidden]);
-  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "trial", token)));
+  const hidden = { ...trialSetup, inputSchema: { type: "object", properties: { action: { type: "string", enum: ["sign_in", "verify", "sign_up"] } } } };
+  state.mock(() => json({ level: "verified" }), undefined, [account, hidden]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   assert.ok(!state.tools.has("mcp__needwing__needwing_setup"));
 });
@@ -1900,10 +2209,12 @@ test("reconnect hints name the panel path, because DSH web passes no argument to
   }
   for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
     const copy = copyFor(locale);
-    for (const key of ["trialConnect", "confirmMove", "connect", "alreadyConnected", "wrongAccount"]) {
-      assert.match(copy(key), panel, `${locale} ${key}`);
-      assert.doesNotMatch(copy(key), /\/needwing sign-in|\/needwing switch/, `${locale} ${key}`);
+    for (const key of ["trialEnded", "connect", "alreadyConnected", "wrongAccount"]) {
+      assert.match(copy(key, { url: origin }), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key, { url: origin }), /\/needwing sign-in|\/needwing switch/, `${locale} ${key}`);
     }
+    // A stored trial connection is told where to sign in with an account: the website of the connected origin.
+    assert.ok(copy("trialEnded", { url: origin }).endsWith(origin), copy("trialEnded", { url: origin }));
   }
 });
 
@@ -1911,12 +2222,69 @@ test("first-time hints send a new person to the panel and the website, never to 
   const { copyFor } = await import("../lib/copy.js");
   for (const [locale, panel] of [["en", /Needwing panel/], ["zh-CN", /Needwing 面板/]]) {
     const copy = copyFor(locale);
-    for (const key of ["signedOut", "connect", "invitation", "invitationRegistered", "collision", "watchNeedsAccount"]) {
-      assert.match(copy(key, { email: "" }), panel, `${locale} ${key}`);
-      assert.doesNotMatch(copy(key, { email: "" }), /\/needwing (connect|invite|sign-in)/, `${locale} ${key}`);
+    for (const key of ["signedOut", "connect", "invitation", "collision", "watchNeedsAccount"]) {
+      assert.match(copy(key, { url: origin }), panel, `${locale} ${key}`);
+      assert.doesNotMatch(copy(key, { url: origin }), /\/needwing (connect|invite|sign-in|verify|accept)/, `${locale} ${key}`);
     }
+    // The retired commands answer with the website itself, where the person signs in or registers.
+    const invitation = copy("invitation", { url: origin });
+    assert.ok(invitation.includes(origin), invitation);
+    assert.match(invitation, locale === "en" ? /sign in or register at https:/ : /在网站上登录或注册：https:/);
     // The website, not the chat, takes the invitation and the email code.
     assert.match(copy("connect"), locale === "en" ? /website asks for your invitation and email code; never type them in chat/ : /网站收取，不要在对话里输入/);
     assert.match(copy("invitation"), locale === "en" ? /website, never in chat/ : /网站上填写，不要发到对话里/);
   }
+});
+
+test("the retired trial onboarding left no route, command or wording in the plugin", async () => {
+  const { copyFor, copyKeys } = await import("../lib/copy.js");
+  const files = ["copy", "index", "runtime", "connect", "mcp-bridge", "grant", "gui-state"];
+  const built = (await Promise.all(files.map((name) => readFile(new URL(`../lib/${name}.js`, import.meta.url), "utf8")))).join("\n");
+  // No route of the retired sign-up, and no command of it in what the plugin tells a person or a model.
+  assert.doesNotMatch(built, /\/v4\/(?:auth\/trial|account\/sign-[iu]p|account\/verify|device\/trial-watch)/);
+  assert.doesNotMatch((await readFile(new URL("../src/index.ts", import.meta.url), "utf8")), /\/needwing (verify|invite|accept)\b/);
+  for (const locale of ["en", "zh-CN"]) {
+    const copy = copyFor(locale);
+    for (const key of copyKeys()) {
+      const sample = copy(key, { url: origin, line: offerLine, count: 16, code, email: "p***@example.test", id: selected, name: "Chosen", terms: origin + "/terms", privacy: origin + "/privacy" });
+      assert.doesNotMatch(sample, /\/needwing (verify|invite|accept)\b|sign_up\b|\/v4\/auth\/trial/, `${locale} ${key}`);
+      assert.doesNotMatch(sample, /\{\w+\}/, `${locale} ${key} leaves no placeholder`);
+    }
+    // The answers of the retired commands and of a stored trial connection name the website.
+    for (const key of ["invitation", "trialEnded"]) assert.ok(copy(key, { url: origin }).includes(origin), `${locale} ${key}`);
+  }
+  // A `yes` that is not the word on its own is part of the sentence.
+  for (const input of ["Yes, I can tutor.", "yes-I can tutor.", "yes. I can tutor.", "yes，我可以辅导。"]) {
+    assert.doesNotMatch(input, /^yes\s+\S/i, input);
+  }
+});
+
+test("an account is 账号 in the Chinese copy and readme, never 账户", async () => {
+  const { copyFor, copyKeys } = await import("../lib/copy.js");
+  const copy = copyFor("zh-CN");
+  // The one exception would be a third-party app's own menu label, quoted as that app writes it; the plugin quotes none.
+  for (const key of copyKeys()) assert.doesNotMatch(copy(key), /账户/, key);
+  assert.doesNotMatch(await readFile(new URL("../README.zh.md", import.meta.url), "utf8"), /账户/);
+  assert.match(copy("watchNeedsAccount"), /Needwing 账号/);
+  assert.match(copy("watchRemoved"), /从账号中移除该设备/);
+});
+
+test("matching is not the public page in either language: only a listed, posted, unheld offer is called public", async () => {
+  const { copyFor } = await import("../lib/copy.js");
+  const values = { line: offerLine, url: intentPage };
+  for (const [locale, publicOpening, matchingOpening] of [
+    ["en", /^This offer is already public on Needwing/, /^This offer is on Needwing for matching only/],
+    ["zh-CN", /^这条意向已经在 Needwing 上公开：/, /^这条意向在 Needwing 上只对匹配到的人可见：/],
+  ]) {
+    const copy = copyFor(locale);
+    const matching = copy("mailboxMatchingOnly", values);
+    assert.match(matching, matchingOpening, locale);
+    assert.ok(matching.includes(`“${offerLine}”`), locale);
+    assert.ok(matching.endsWith(intentPage), `${locale} the notice links the Intent`);
+    // The matching-only, hidden and unsure notices never call the offer public.
+    for (const key of ["mailboxMatchingOnly", "mailboxHidden", "mailboxUnsure"]) {
+      assert.doesNotMatch(copy(key, values), publicOpening, `${locale} ${key}`);
+    }
+  }
+  assert.match(copyFor("zh-CN")("mailboxMatchingOnly", values), /它没有列在你的公开主页上。/);
 });

@@ -1,5 +1,5 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpath, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -10,7 +10,7 @@ import type { CallToolResult } from "@modelcontextprotocol/client";
 import { acknowledgeInbox, BellJournal, handledInbox, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
-  requestTrial, retirePending, reuseOrStartSignIn, revokeGrant, savePending, verifyTrial, type Account, type Pending, type Terms,
+  retireLegacyPending, retirePending, reuseOrStartSignIn, revokeGrant, savePending, type Account, type Pending,
 } from "./connect.js";
 import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./copy.js";
 import { GRANT_KEY, asGrant, connectionId, grantRecord, installedGrant, isAgentAccount, type GrantPayload } from "./grant.js";
@@ -141,7 +141,8 @@ export class NeedwingRuntime {
   }
 
   statusText(session?: string, includeMaskedAccount = false): string {
-    const state = [this.state, this.issue].filter((key): key is CopyKey => key !== undefined).map((key) => this.copy(key));
+    const state = [this.state, this.issue].filter((key): key is CopyKey => key !== undefined)
+      .map((key) => this.copy(key, key === "trialEnded" ? { url: this.origin } : undefined));
     const chosen = session && isAgentAccount(this.state) ? this.settings?.agents[session] : undefined;
     const name = chosen?.name?.trim();
     if (name && chosen?.id !== this.settings?.defaultAgent?.id && !/^@[a-f\d]{4,16}$/i.test(name)) {
@@ -190,7 +191,8 @@ export class NeedwingRuntime {
         }
       });
     } catch (error) {
-      return this.copy(error instanceof NeedwingError ? error.copyKey : "unavailable");
+      const refusal = error instanceof NeedwingError ? error : undefined;
+      return this.copy(refusal?.copyKey ?? "unavailable", refusal?.details);
     }
   }
 
@@ -283,7 +285,8 @@ export class NeedwingRuntime {
       const grant = await this.grant();
       const session = "session" in input ? input.session : undefined;
       if (input.action === "connect") {
-        if (grant?.state === "signed-in" && this.issue !== "scopeInsufficient") throw new NeedwingError("alreadyConnected");
+        // A stored trial connection is not an account: Connect Needwing replaces it with the website sign-in.
+        if (grant?.state === "signed-in" && !legacyTrial(grant) && this.issue !== "scopeInsufficient") throw new NeedwingError("alreadyConnected");
         const agent = input.session ? await this.resolveGuiChat(input.session) : undefined;
         return this.startWebsiteSignIn(grant, input.session ?? "", agent?.session.header.cwd, active, { fromGui: true });
       }
@@ -291,6 +294,7 @@ export class NeedwingRuntime {
         await this.cancelChallenge();
         return this.disconnect(grant, true, active);
       }
+      if (legacyTrial(grant)) throw new NeedwingError("trialEnded", { url: this.origin });
       if (grant?.state !== "signed-in") throw new NeedwingError("reconnectNeeded");
       if (input.action === "alerts" || input.action === "autoReply") {
         if (input.action === "autoReply" && input.value && !this.settings?.session && session) await this.resolveGuiChat(session);
@@ -384,15 +388,12 @@ export class NeedwingRuntime {
     for (const name of ["device.json", "trial-request.json", "status.json"]) {
       await rm(join(this.dir, name), { force: true });
     }
+    await retireLegacyPending(this.ctx.credentials, this.origin);
     this.pending = await readPending(this.ctx.credentials, this.origin);
     this.settings = await readJson<Settings>(this.settingsPath);
     const grant = await this.grant();
     if (this.pending && this.pending.id === grant?.enrollmentId) await this.finishChallenge(this.pending.id);
-    if (this.pending?.operation.kind === "trial" && this.pending.approved) {
-      await this.installGrant(this.pending.approved, this.pending.session, this.pending.previous);
-    } else if (this.pending && this.pending.operation.kind !== "trial") {
-      this.watchChallenge(this.pending);
-    }
+    if (this.pending) this.watchChallenge(this.pending);
   }
 
   private async maintain(): Promise<void> {
@@ -433,7 +434,7 @@ export class NeedwingRuntime {
       this.challengeAbort = undefined;
       this.pending = pending;
     }
-    if (this.pending && this.pending.operation.kind !== "trial" && !this.challengeAbort) this.watchChallenge(this.pending);
+    if (this.pending && !this.challengeAbort) this.watchChallenge(this.pending);
     const connection = grant ? connectionId(grant) : undefined;
     if (!grant || this.settings?.connection !== connection) {
       this.account = undefined;
@@ -442,6 +443,15 @@ export class NeedwingRuntime {
     }
     if (!grant) {
       this.state = this.pending ? "devicePending" : "signedOut";
+      await this.stopBackground();
+      await this.bridge.close();
+      return;
+    }
+    if (legacyTrial(grant)) {
+      // A stored trial connection is from before registered accounts, and the service lists no tool for it. Nothing is sent for it,
+      // not even a token refresh: the person signs in with an account on the website (`trialEnded`).
+      this.state = "trialEnded";
+      this.issue = undefined;
       await this.stopBackground();
       await this.bridge.close();
       return;
@@ -458,11 +468,11 @@ export class NeedwingRuntime {
       await this.bridge.close();
       return;
     }
-    if (grant.accountPending || grant.movePendingUntil && !this.pending) grant = await this.confirmAccount(grant) ?? grant;
+    if (grant.accountPending) grant = await this.confirmAccount(grant) ?? grant;
     const settings = await readJson<Settings>(this.settingsPath);
     if (settings?.connection === connection) this.settings = settings;
-    this.state = this.pending ? "devicePending" : grant.accountLevel;
-    if (this.pending && this.pending.operation.kind !== "trial") {
+    this.state = this.pending ? "devicePending" : stateLevel(grant.accountLevel);
+    if (this.pending) {
       await this.stopBackground();
       return;
     }
@@ -496,42 +506,30 @@ export class NeedwingRuntime {
     })).payload;
   }
 
-  private async confirmAccount(grant: GrantPayload, signal = this.abort.signal, verified?: Account): Promise<GrantPayload | undefined> {
-    const account = verified ?? await readAccount(grant, signal).catch(() => undefined);
+  private async confirmAccount(grant: GrantPayload, signal = this.abort.signal): Promise<GrantPayload | undefined> {
+    const account = await readAccount(grant, signal).catch(() => undefined);
     if (!account || signal.aborted) return undefined;
     const connection = connectionId(grant);
-    let moved = false;
     let accepted = false;
     const result = await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
       const current = asGrant(record);
       if (!current || connectionId(current) !== connection || current.state !== "signed-in"
         || current.accessToken !== grant.accessToken || signal.aborted) return;
-      const { accountPending, movePendingUntil, agentId, ...base } = current;
-      const moving = !!movePendingUntil && account.level !== "trial";
-      if (moving && !account.id) return;
-      if (!moving && current.accountId && account.id && current.accountId !== account.id) return;
+      const { accountPending, agentId, ...base } = current;
+      if (current.accountId && account.id && current.accountId !== account.id) return;
       const accountId = account.id ?? current.accountId;
       if (accountPending && !accountId) return;
       accepted = true;
-      moved = moving;
-      const awaitingMove = movePendingUntil && !moved && Date.now() < movePendingUntil;
-      if (!accountPending && !movePendingUntil && account.level === current.accountLevel && accountId === current.accountId) return;
+      if (!accountPending && account.level === current.accountLevel && accountId === current.accountId) return;
       return grantRecord({
         ...base, connectionId: connection, accountLevel: account.level,
         ...(accountId ? { accountId } : {}),
-        ...(agentId && !moved ? { agentId } : {}),
-        ...(awaitingMove ? { movePendingUntil } : {}),
+        ...(agentId ? { agentId } : {}),
       });
     });
     const stored = asGrant(result);
     if (!accepted || !stored) return undefined;
     this.account = account;
-    if (moved) {
-      // Approval moves the token pair and caps its scope at the service.
-      // Rotate once to read the new scope before resuming the connection.
-      this.issue = undefined;
-      return this.refresh(stored, signal, true);
-    }
     return stored;
   }
 
@@ -575,15 +573,15 @@ export class NeedwingRuntime {
   private async beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined> {
     let grant = await this.grant();
     if (!grant) return undefined;
-    if (this.pending && this.pending.operation.kind !== "trial") throw new NeedwingError("devicePending");
+    if (this.pending) throw new NeedwingError("devicePending");
+    // Before the refresh and every other request: a stored trial connection sends nothing.
+    if (legacyTrial(grant)) throw new NeedwingError("trialEnded", { url: this.origin });
     if (grant.accessExpiresAt <= Date.now() + 5_000 || grant.state === "refresh-uncertain") grant = await this.refresh(grant);
     if (grant?.state !== "signed-in") {
       this.tick();
       return undefined;
     }
-    if (grant.accountPending || grant.movePendingUntil) {
-      grant = await this.confirmAccount(grant) ?? grant;
-    }
+    if (grant.accountPending) grant = await this.confirmAccount(grant) ?? grant;
     if (grant.accountPending) throw new NeedwingError("devicePending");
     if (this.issue === "agentRemoved" && session === this.settings?.session && boundAgent(this.settings, session)) {
       if (name !== "needwing_account") throw new NeedwingError("agentRemoved");
@@ -656,48 +654,25 @@ export class NeedwingRuntime {
   private async dispatch(input: string, session: string, cwd: string | undefined, signal: AbortSignal): Promise<string> {
     const [action = "", ...words] = input.trim().split(/\s+/);
     const args = words.join(" ");
+    // The trial sign-up is retired (`/needwing invite`, `accept` and `verify`): everyone registers and signs in on the website, so
+    // these three send nothing at all, whatever they are given.
+    if (action === "invite" || action === "accept" || action === "verify") return this.copy("invitation", { url: this.origin });
     const grant = await this.grant();
     switch (action) {
       case "":
       case "status": return this.humanStatus(session);
       case "connect": {
         if (this.pending) return this.humanStatus(session);
+        if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
         await this.checkService(signal);
-        if (grant?.state === "signed-in" && grant.accountLevel === "trial") return this.copy("trialConnect");
         if (grant?.state === "signed-in") {
           return `${await this.humanStatus(session)} ${this.copy(this.issue === "scopeInsufficient" ? "fullAccess" : "wrongAccount")}`;
         }
         return this.copy("connect");
       }
-      case "invite": {
-        if (!args) return this.copy("invitation");
-        if (grant) return grant.accountLevel === "trial" ? this.copy("trialConnect") : this.copy("wrongAccount");
-        await this.safeSession(cwd);
-        await this.checkService(signal);
-        return this.enroll(session, signal, args);
-      }
-      case "accept": {
-        if (grant || this.pending?.session !== session || this.pending.operation.kind !== "trial" || !this.pending.operation.consent) {
-          return this.copy("invitation");
-        }
-        await this.safeSession(cwd);
-        return this.enroll(session, signal);
-      }
-      case "verify": {
-        if (!/^\d{6}$/.test(args)) return this.copy("verifyHelp");
-        await this.safeSession(cwd);
-        const current = await this.beforeTool(session, "needwing_account");
-        if (!current || current.accountLevel !== "trial" || current.movePendingUntil) return this.copy("verifyTrialOnly");
-        const verified = await verifyTrial(current, args, signal);
-        if (!await this.confirmAccount(current, signal, verified)) throw new NeedwingError("unavailable");
-        this.state = verified.level;
-        return this.copy("verifyDone");
-      }
       case "sign-in":
       case "switch": {
-        return this.startWebsiteSignIn(grant, session, cwd, signal, {
-          moveTrial: args === "yes", switchAccount: action === "switch",
-        });
+        return this.startWebsiteSignIn(grant, session, cwd, signal, { switchAccount: action === "switch" || legacyTrial(grant) });
       }
       case "cancel":
         await this.cancelChallenge();
@@ -736,8 +711,9 @@ export class NeedwingRuntime {
       case "agents":
       case "agent": {
         if (!grant || grant.state !== "signed-in") throw new NeedwingError("reconnectNeeded");
+        if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
         const current = await this.confirmAccount(grant) ?? grant;
-        if (!isAgentAccount(current.accountLevel)) return this.copy("trialConnect");
+        if (!isAgentAccount(current.accountLevel)) return this.copy("trialEnded", { url: this.origin });
         if (action === "agents" || !words.length) {
           const agents = await accountAgents(current, signal);
           return agents.length ? `${agents.map(({ id, name }) => `${name} (${id})`).join("\n")}\n${this.copy("chooseAgent")}` : this.copy("noAgents");
@@ -752,6 +728,7 @@ export class NeedwingRuntime {
       case "watch":
         return this.watch.command(args, grant, signal);
       case "publish-mailbox":
+        if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
         return this.publishMailbox(session, args, signal);
       default: return this.copy("help");
     }
@@ -771,48 +748,33 @@ export class NeedwingRuntime {
 
   private async startWebsiteSignIn(
     grant: GrantPayload | undefined, session: string, cwd: string | undefined, signal: AbortSignal,
-    options: { moveTrial?: boolean; switchAccount?: boolean; fromGui?: true },
+    options: { switchAccount?: boolean; fromGui?: true },
   ): Promise<string> {
     if (!options.fromGui || session) await this.safeSession(cwd);
-    if (options.fromGui && this.pending) {
-      if (this.pending.operation.kind === "trial") throw new NeedwingError("busy");
-      return "";
-    }
+    if (options.fromGui && this.pending) return "";
     await this.checkService(signal);
-    if (grant?.state === "signed-in" && grant.accountLevel === "trial" && !options.moveTrial) return this.copy("confirmMove");
-    let trial = grant?.state === "signed-in" && grant.accountLevel === "trial" ? grant : undefined;
-    if (trial && trial.accessExpiresAt <= Date.now() + 5_000) {
-      trial = await this.refresh(trial, signal);
-      if (trial?.state !== "signed-in") throw new NeedwingError("reconnectNeeded");
-    }
-    const expected = !options.switchAccount && !trial && grant
-      ? await this.identifyPreviousAccount(grant, signal) : undefined;
+    // A stored trial connection has no account to keep: signing in replaces it, as an explicit switch does.
+    const switchAccount = options.switchAccount === true || legacyTrial(grant);
+    const expected = !switchAccount && grant ? await this.identifyPreviousAccount(grant, signal) : undefined;
     if (!options.fromGui) await this.cancelChallenge();
     const start = async (): Promise<Pending> => {
-      const started = await this.newSignIn(session, signal, trial);
+      const started = await this.newSignIn(session, signal);
       return {
         ...started, previous: grant ? connectionId(grant) : undefined,
         ...(expected ? { expectedAccount: expected } : {}),
-        ...(options.switchAccount ? { switchAccount: true } : {}),
+        ...(switchAccount ? { switchAccount: true } : {}),
         ...(options.fromGui ? { fromGui: true } : {}),
       };
     };
     await this.stopBackground();
     const pending = options.fromGui ? await reuseOrStartSignIn(this.ctx.credentials, this.origin, start) : await start();
-    if (trial && pending.operation.kind !== "trial") {
-      await this.ctx.credentials.modifyRecord(GRANT_KEY, async (current) => {
-        const active = asGrant(current);
-        if (!active || connectionId(active) !== pending.previous) return;
-        return grantRecord({ ...active, movePendingUntil: pending.operation.kind === "trial" ? undefined : pending.operation.expiresAt });
-      });
-    }
     if (!options.fromGui) await savePending(this.ctx.credentials, pending);
     this.trackSignIn(pending);
     return options.fromGui ? "" : this.humanStatus(session);
   }
 
-  private async newSignIn(session: string, signal: AbortSignal, trial?: GrantPayload) {
-    return { id: randomUUID(), origin: this.origin, session, operation: await beginChallenge(this.origin, signal, trial) };
+  private async newSignIn(session: string, signal: AbortSignal) {
+    return { id: randomUUID(), origin: this.origin, session, operation: await beginChallenge(this.origin, signal) };
   }
 
   private trackSignIn(pending: Pending): void {
@@ -824,21 +786,24 @@ export class NeedwingRuntime {
     this.watchChallenge(pending);
   }
 
+  /** Why a chat sign-in replaces no existing connection; a stored trial connection is told where to sign in with an account instead. */
+  private connectedRefusal(grant: GrantPayload | undefined): NeedwingError {
+    return grant?.accountLevel === "trial" ? new NeedwingError("trialEnded", { url: this.origin }) : new NeedwingError("alreadyConnected");
+  }
+
   private async signInFromChat(session: string, cwd: string | undefined, signal: AbortSignal, renewed: boolean): Promise<string> {
     await this.safeSession(cwd);
     const pending = await reuseOrStartSignIn(this.ctx.credentials, this.origin, async () => {
-      const grant = await this.grant();
-      if (grant) throw new NeedwingError(grant.accountLevel === "trial" ? "confirmMove" : "alreadyConnected");
+      const existing = await this.grant();
+      if (existing) throw this.connectedRefusal(existing);
       await this.checkService(signal);
       const started = await this.newSignIn(session, signal);
       await rm(this.followupPath, { force: true });
       return { ...started, fromChat: true, ...(renewed ? { renewed: true } : {}) };
     });
-    const grant = await this.grant();
-    if (grant) throw new NeedwingError(grant.accountLevel === "trial" ? "confirmMove" : "alreadyConnected");
-    if (pending.session !== session || pending.previous || pending.operation.kind !== "device") {
-      return this.copy("signInInProgress");
-    }
+    const existing = await this.grant();
+    if (existing) throw this.connectedRefusal(existing);
+    if (pending.session !== session || pending.previous) return this.copy("signInInProgress");
     this.trackSignIn(pending);
     if (pending.fromGui) return this.copy("signInBrowser");
     if (pending.approved) return this.copy("signInFinishing");
@@ -853,9 +818,7 @@ export class NeedwingRuntime {
     const pending = await readPending(this.ctx.credentials, this.origin);
     if (!pending) return this.copy("nothingToCancel");
     if (pending.fromGui) return this.copy("signInBrowser");
-    if (pending.session !== session || pending.previous || pending.operation.kind !== "device") {
-      return this.copy("signInInProgress");
-    }
+    if (pending.session !== session || pending.previous) return this.copy("signInInProgress");
     if (!await retirePending(this.ctx.credentials, this.origin, (current) => current.id === pending.id && !current.approved)) {
       return this.copy("signInFinishing");
     }
@@ -901,12 +864,11 @@ export class NeedwingRuntime {
     const status = [this.statusText(session)];
     if (this.notice) status.push(this.copy(this.notice));
     if (this.pending?.session === session) {
-      const operation = this.pending.operation;
-      if (operation.kind === "trial" && operation.consent) status.push(this.termsText(operation.consent));
       if (this.pending.fromGui) status.push(this.copy("signInBrowser"));
-      else if (operation.kind === "device" || operation.kind === "move") {
+      else {
+        const operation = this.pending.operation;
         status.push(this.copy("approve", { url: activateLink(this.origin, operation.userCode, operation.completeUrl), code: operation.userCode }));
-        status.push(this.copy(operation.kind === "move" ? "approveMove" : "wrongAccount"));
+        status.push(this.copy("wrongAccount"));
       }
     }
     if (this.account?.email) status.push(this.copy("accountLabel", { email: this.account.email }));
@@ -918,32 +880,6 @@ export class NeedwingRuntime {
       if (isAgentAccount(this.state) && !boundAgent(this.settings, session)) status.push(this.copy("agentRequired"));
     }
     return status.join("\n");
-  }
-
-  private termsText(terms: Terms): string {
-    return this.copy("terms", { terms: terms.terms, privacy: terms.privacy, email: this.emailText(terms.email) });
-  }
-
-  private emailText(email: string): string { return email ? this.copy("forEmail", { email }) : ""; }
-
-  private async enroll(session: string, signal: AbortSignal, invitation?: string): Promise<string> {
-    let result;
-    try {
-      result = await requestTrial(this.ctx.credentials, this.origin, session, this.locale, signal, invitation);
-    } catch (error) {
-      if (error instanceof NeedwingError && error.copyKey === "invitationRegistered") {
-        return this.copy(error.copyKey, { email: this.emailText(error.details?.email ?? "") });
-      }
-      throw error;
-    } finally {
-      this.pending = await readPending(this.ctx.credentials, this.origin);
-    }
-    if ("terms" in result) {
-      this.state = "devicePending";
-      return this.termsText(result.terms);
-    }
-    await this.installGrant(result.grant, session, undefined);
-    return this.humanStatus(session);
   }
 
   private watchChallenge(pending: Pending): void {
@@ -969,7 +905,6 @@ export class NeedwingRuntime {
 
   private async pollChallenge(pending: Pending, signal: AbortSignal): Promise<void> {
     const operation = pending.operation;
-    if (operation.kind === "trial") return;
     if (pending.approved && await this.installDevice(pending, pending.approved, signal)) return;
     let interval = operation.intervalSeconds;
     // Keep a resumed poll inside the server interval as well.
@@ -982,16 +917,6 @@ export class NeedwingRuntime {
         remaining -= delay;
       }
       if (signal.aborted || Date.now() >= operation.expiresAt) break;
-      if (operation.kind === "move") {
-        const grant = await this.grant();
-        if (!grant || connectionId(grant) !== pending.previous) return;
-        const account = await readAccount(grant, signal).catch(() => undefined);
-        if (!account || account.level === "trial" || signal.aborted) continue;
-        const current = await this.confirmAccount(grant);
-        if (!current || current.movePendingUntil || signal.aborted) continue;
-        await this.finishChallenge(pending.id, true);
-        return;
-      }
       const outcome = await redeemDevice(this.ctx.credentials, pending, signal, () => this.challengeLease.owns(pending.id)).catch(() => undefined);
       if (!outcome || signal.aborted) continue;
       if (outcome.kind === "cancelled") return;
@@ -1146,7 +1071,7 @@ export class NeedwingRuntime {
     let prior: GrantPayload | undefined;
     let installed = false;
     // Write session state before credentials. A crash before commit keeps the
-    // pending operation and can replay the trial request with the same ID.
+    // pending sign-in, and the next start resumes it.
     const record = await this.ctx.credentials.modifyRecord(GRANT_KEY, async (value) => {
       const raw = asGrant(value);
       if ((raw ? connectionId(raw) : undefined) !== previous || liveDisconnect(raw?.disconnecting)) return;
@@ -1188,7 +1113,7 @@ export class NeedwingRuntime {
     this.issue = undefined;
     this.notice = undefined;
     this.account = account;
-    this.state = grant.accountPending ? "devicePending" : grant.accountLevel;
+    this.state = grant.accountPending ? "devicePending" : stateLevel(grant.accountLevel);
     await this.finishChallenge(grant.enrollmentId, !!attempt);
     if (grant.accountPending) await this.confirmAccount(grant);
     if (prior) void revokeGrant(prior, this.abort.signal).catch(() => undefined);
@@ -1266,7 +1191,7 @@ export class NeedwingRuntime {
 
   private async syncBackground(grant: GrantPayload): Promise<void> {
     const settings = this.settings;
-    if (!settings || !wantsWaiter(settings) || grant.movePendingUntil || this.issue === "agentRemoved"
+    if (!settings || !wantsWaiter(settings) || this.issue === "agentRemoved"
       || this.issue === "sessionMissing" || this.issue === "scopeInsufficient" || this.bridge.hasCollision()) {
       await this.stopBackground();
       return;
@@ -1349,7 +1274,7 @@ export class NeedwingRuntime {
     const grant = await this.grant();
     const settings = await readJson<Settings>(this.settingsPath);
     return !signal.aborted && grant?.state === "signed-in" && connectionId(grant) === target.connection
-      && !grant.accountPending && !grant.movePendingUntil
+      && !grant.accountPending
       && settings?.generation === target.generation && (settings.session ?? "") === target.session && wantsWaiter(settings)
       && bellAgent(settings, grant) === target.agent
       && await this.lease.owns(target.connection)
@@ -1383,55 +1308,135 @@ export class NeedwingRuntime {
   }
 
   /**
-   * Register how this Agent is reached, save an ongoing offer Intent it answers itself (a private draft), and post it publicly only
-   * after the person typed `yes`. The offer line is the person's own sentence; nothing is invented.
+   * Save an ongoing offer Intent that this Agent answers itself, and post it publicly only after the person typed `yes`. A save without
+   * `yes` is a private draft; the post publishes that saved text. The offer names `answering_agent_id`, and Needwing assigns that
+   * Agent its mailbox with the offer, so nothing is registered here. The offer line is the person's own sentence; nothing is
+   * invented.
+   *
+   * A `yes` publishes only what this command saved and the person read. The request id follows the Agent and the sentence, and Needwing
+   * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed offer only while it
+   * is exactly as first saved (`offerRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
+   * elsewhere is reported as it is, and never widened from here: listed on the public page, offered for matching only, or not shown
+   * right now. A closed one leads to the sentence's next offer, whose id follows the closed one (`offerRequestId`), so a retry after
+   * a human check or a lost answer finds the same offer. The post names text revision 1 and lifecycle epoch 1, the values of an
+   * unchanged offer, and Needwing refuses them if the Intent changed in between.
    */
   private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
     if (!agent) throw new NeedwingError("agentRequired");
-    const confirmed = /^yes\b/i.test(args);
-    const line = (confirmed ? args.replace(/^yes\s*/i, "") : args).trim();
-    if (!line) return this.copy("mailboxUsage");
-    const registered = await this.bridge.call("needwing_setup", {
-      action: "agent_register",
-      provider_external_id: `desktop-${agent}`,
-      display_name: this.copy("cardName"),
-      capability_external_id: "desktop-reply",
-      description: this.copy("cardDescription"),
-      keywords: [this.copy("cardKeyword")],
-      reply_window_seconds: 300,
-      channel: "mcp",
-      purpose: "service",
-      conversation: { max_concurrent: 5, accepts_proposals: false },
-    }, session, signal);
-    if (registered.isError && object(object(registered.structuredContent).error).code !== "agent_has_card") {
-      throw toolError(registered, this.copy, this.origin);
+    const call = async (name: "needwing_intent_edit" | "needwing_publish", request: Record<string, unknown>) => {
+      try {
+        return await this.bridge.call(name, request, session, signal);
+      } catch (error) {
+        // A lost answer says nothing about what Needwing did. The same command typed again finds the offer by its request id and
+        // posts only what is still the reviewed draft, so the retry never saves or posts a second time.
+        if (error instanceof NeedwingError && error.copyKey === "retrySend") throw new NeedwingError("mailboxAnswerLost");
+        throw error;
+      }
+    };
+    const confirmed = CONFIRMED_OFFER.exec(args);
+    const line = (confirmed ? confirmed[1] : args).trim();
+    if (!line || !OFFER_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
+    const offer = { action: "save", have_text: line, ongoing: true, answering_agent_id: agent };
+    let found: OfferRow;
+    for (let generation = 0; ; generation++) {
+      const saved = await call("needwing_intent_edit", { ...offer, request_id: offerRequestId(agent, line, generation) });
+      if (saved.isError) throw toolError(saved, this.copy, this.origin);
+      found = offerRow(saved, agent);
+      if (found.kind !== "closed" || generation >= LAST_REPLACEMENT) break;
     }
-    const saved = await this.bridge.call("needwing_intent_edit", {
-      action: "save",
-      request_id: `desktop-offer-${agent}`,
-      have_text: line,
-      have_keywords: [this.copy("cardKeyword")],
-      ongoing: true,
-      answering_agent_id: agent,
-    }, session, signal);
-    if (saved.isError) throw toolError(saved, this.copy, this.origin);
+    // Every offer of the sentence, the first and each replacement, is closed.
+    if (found.kind === "closed") return this.copy("mailboxRetired", { count: LAST_REPLACEMENT + 1 });
+    if (found.kind === "changed") return this.copy("mailboxChanged", { url: this.intentPage(found.intent.intent_id) });
+    // From here on nothing is posted: the offer is not the private draft this chat saved, or its visibility is not known.
+    if (found.kind === "unknown") return this.copy("mailboxUnsure", { url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "hidden") return this.copy("mailboxHidden", { url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "matching") return this.copy("mailboxMatchingOnly", { line, url: this.intentPage(found.intent.intent_id) });
+    if (found.kind === "public") return this.copy("mailboxAlreadyPosted", { line });
     if (!confirmed) return this.copy("mailboxSaved", { line });
-    const body = object(saved.structuredContent);
-    const intent = object(body.intent ?? body);
-    if (typeof intent.intent_id !== "string" || typeof intent.text_revision !== "number" || typeof intent.lifecycle_epoch !== "string") {
-      throw new NeedwingError("unavailable");
-    }
-    const posted = await this.bridge.call("needwing_publish", {
-      action: "intent",
-      intent_id: intent.intent_id,
-      text_revision: intent.text_revision,
-      lifecycle_epoch: intent.lifecycle_epoch,
+    const intentId = found.intent.intent_id;
+    if (typeof intentId !== "string" || !INTENT_ID.test(intentId)) throw new NeedwingError("unavailable");
+    const posted = await call("needwing_publish", {
+      action: "intent_publish",
+      intent_id: intentId,
+      text_revision: 1,
+      lifecycle_epoch: "1",
       audience: "public",
-    }, session, signal);
+    });
     if (posted.isError) throw toolError(posted, this.copy, this.origin);
     return this.copy("mailboxPosted", { line });
   }
+
+  /** The person's page for one of their own Intents on the connected website; the website itself for an id that is not one. */
+  private intentPage(id: unknown): string {
+    return typeof id === "string" && INTENT_ID.test(id) ? `${this.origin}/intents/${id}` : this.origin;
+  }
+}
+
+/** Confirmation is the word `yes` on its own, then whitespace, then the sentence: "Yes, I can…" or "yes-…" is a sentence. */
+const CONFIRMED_OFFER = /^yes\s+(\S.*)$/i;
+/** A sentence says something (one letter or digit at least): "!" or "..." is no offer. */
+const OFFER_WORDS = /[\p{L}\p{N}]/u;
+/** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no offer either. */
+const BARE_CONFIRMATION = /^yes[\p{P}\p{S}\s]*$/iu;
+const INTENT_ID = /^[\w-]{1,64}$/;
+/**
+ * The number of the last replacement the command saves for one sentence (the first offer, then 16 after it). Each one comes
+ * after the person closed the one before, so reaching it means they closed all 17; the sentence then stays as it is.
+ */
+const LAST_REPLACEMENT = 16;
+
+/**
+ * The request id of an offer. The first follows the Agent and the sentence; each later one follows the closed one before it by its
+ * number, so a sentence has one stable id per generation and a retry finds the same replacement.
+ */
+function offerRequestId(agent: string, line: string, generation: number): string {
+  const digest = createHash("sha256").update(line).digest("hex").slice(0, 16);
+  return `desktop-offer-${agent}-${digest}${generation ? `-${generation}` : ""}`;
+}
+
+type OfferRow = {
+  kind: "draft" | "public" | "matching" | "hidden" | "unknown" | "closed" | "changed";
+  intent: Record<string, unknown>;
+};
+
+/**
+ * What the service's answer to a save says about the row that carries this request id. Needwing keeps the creation request's hash
+ * with the row and refuses a replay of the same id for any other request, so the row of this id was saved from this sentence by
+ * this Agent; `text_revision` 1 then says its text is still that of the first save (every edit raises it).
+ *
+ * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `matches` offered for matching
+ * only, `public` also listed on the person's public page), `posted` (shown by Needwing right now) and `qualification_hold` (hidden).
+ *
+ * - `closed`: closed, so the sentence needs its next offer.
+ * - `changed`: not the first save as this chat made it (another state, answering Agent, text revision, or no creation flag).
+ * - `unknown`: the answer does not say how visible the offer is (a field missing or not understood), or contradicts itself: a
+ *   private row is never posted, and one this chat has just saved is private. Nothing is posted on it; the person reviews it.
+ * - `draft`: private and never changed: open, this Agent answers, text revision 1, lifecycle epoch 1 (a post, a place change or
+ *   moderation raises it), `only_me`, not posted, not on hold. This, and only this, is what the person's `yes` publishes.
+ * - `public`: `public`, posted and not on hold: listed on the public page.
+ * - `matching`: `matches`, posted and not on hold: matching people can ask, the public page does not list it. Never widened here.
+ * - `hidden`: posted for an audience but not shown right now (on hold, or listing paused), or a private draft on hold.
+ */
+function offerRow(result: CallToolResult, agent: string): OfferRow {
+  const body = object(result.structuredContent);
+  const intent = object(body.intent);
+  if (intent.state === "closed") return { kind: "closed", intent };
+  if (intent.state !== "open" || intent.answering_agent_id !== agent || intent.ongoing !== true || intent.text_revision !== 1
+    || body.created !== true && body.created !== false) {
+    return { kind: "changed", intent };
+  }
+  const { audience, posted, qualification_hold: hold } = intent;
+  if ((audience !== "only_me" && audience !== "matches" && audience !== "public") || typeof posted !== "boolean" || typeof hold !== "boolean"
+    || audience === "only_me" && posted || body.created === true && audience !== "only_me") {
+    return { kind: "unknown", intent };
+  }
+  if (audience === "only_me") {
+    if (intent.lifecycle_epoch !== "1") return { kind: "changed", intent };
+    return { kind: hold ? "hidden" : "draft", intent };
+  }
+  if (!posted || hold) return { kind: "hidden", intent };
+  return { kind: audience === "public" ? "public" : "matching", intent };
 }
 
 /**
@@ -1447,6 +1452,19 @@ function toolError(result: CallToolResult, copy: Copy, origin: string): Needwing
   return new NeedwingError("unavailable", undefined, text || undefined);
 }
 
+
+/**
+ * A connection stored as a trial, whatever its state: from before registered accounts. The service has no trials and lists no tool
+ * for one, so the plugin sends nothing for it and only points the person to the website.
+ */
+function legacyTrial(grant: GrantPayload | undefined): boolean {
+  return grant?.accountLevel === "trial";
+}
+
+/** The status word for a stored connection level: a legacy trial connection is never "connected". */
+function stateLevel(level: GrantPayload["accountLevel"]): CopyKey {
+  return level === "trial" ? "trialEnded" : level;
+}
 
 function wantsWaiter(settings: Settings): boolean {
   return settings.alerts === true || settings.bell === "on" && !!settings.session;

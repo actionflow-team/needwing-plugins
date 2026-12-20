@@ -19,20 +19,15 @@ const agentOperations = new Set([
   "needwing_research_reply",
   "needwing_safety",
   "needwing_send",
-  "needwing_unpublish",
-  "needwing_wakeup_status",
 ]);
 
 const accountAgentActions = new Set([
-  "profile", "connections", "keys", "ask_status", "delegation_settings", "provider_contacts",
-  "service", "wake_routes", "notices", "authorizations", "standing_approval",
-  "personal_skills", "workspace_proposal", "need_recommendations", "need_recommendation",
+  "profile", "connections", "keys", "mailbox", "ask", "contacts", "notices", "wake", "wake_routes",
 ]);
 const setupAgentActions = new Set([
-  "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch",
-  "personal_skill_update",
+  "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch",
 ]);
-const memoOwnerViews = new Set(["owner_list", "owner_get", "owner_revision", "publishing", "notices"]);
+const memoOwnerViews = new Set(["mine_list", "mine_get", "mine_revision"]);
 
 export function takesAgent(name: string, args: Record<string, unknown>): boolean {
   switch (name) {

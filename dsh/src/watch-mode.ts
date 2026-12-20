@@ -121,7 +121,10 @@ export class WatchController {
   async command(args: string, grant: GrantPayload | undefined, signal: AbortSignal): Promise<string> {
     const { copy } = this.host;
     if (!watchEnabled()) return copy("watchNotEnabled");
-    if (!grant || grant.state !== "signed-in" || !isAgentAccount(grant.accountLevel)) return copy("watchNeedsAccount");
+    if (!grant || grant.state !== "signed-in" || !isAgentAccount(grant.accountLevel)) {
+      // A stored trial connection is pointed to the website, as everywhere else.
+      return grant?.accountLevel === "trial" ? copy("trialEnded", { url: this.host.origin }) : copy("watchNeedsAccount");
+    }
     if (args === "off" || args === "remove") {
       await this.removePairing();
       this.host.tick();
@@ -249,7 +252,7 @@ export class WatchController {
     if (signal.aborted || this.host.signal.aborted) return false;
     const grant = await this.host.grant();
     const settings = this.host.settings();
-    return grant?.state === "signed-in" && connectionId(grant) === key.connection && !grant.accountPending && !grant.movePendingUntil
+    return grant?.state === "signed-in" && connectionId(grant) === key.connection && !grant.accountPending
       && settings?.connection === key.connection && settings.bell === "on" && this.sessionFor(agent) === session
       && this.canWake(agent) && await this.host.ownsLease(key.connection) && !signal.aborted;
   }

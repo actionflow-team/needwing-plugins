@@ -19,7 +19,8 @@ function registeredToolNames(tools: ToolLister): string[] {
   return list.map(({ name }) => name);
 }
 
-// Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
+// Public tool names used by the bundled Needwing Skill. Ignore retired server operations. `needwing_wait` stays out on
+// purpose: DSH reads the inbox with its own waiter and watch, and the Skill tells the model on this host to call none.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
   "needwing_discover",
@@ -42,10 +43,8 @@ const SUPPORTED_TOOLS = new Set([
   "needwing_publish",
   "needwing_profile",
   "needwing_close",
-  "needwing_unpublish",
   "needwing_safety",
   "needwing_access",
-  "needwing_wakeup_status",
 ]);
 
 
@@ -171,11 +170,6 @@ export class McpBridge {
     const name = tool.name;
     if (!SUPPORTED_TOOLS.has(name)) throw new NeedwingError("unavailable");
     const { copy } = this.options;
-    if (name === "needwing_setup") {
-      if (args.action === "sign_in") throw new NeedwingError("confirmMove");
-      if (args.action === "verify" || (args.action === "sign_up" && Object.hasOwn(args, "code"))) throw new NeedwingError("verifyHelp");
-      if (Object.hasOwn(args, "invitation_code")) throw new NeedwingError("invitation");
-    }
     const grant = await this.options.beforeTool(session, name);
     if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
 
@@ -208,10 +202,6 @@ export class McpBridge {
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
     if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
-    if (name === "needwing_setup" && args.action === "sign_up") {
-      if (!result.isError) return { content: [{ type: "text", text: copy("signUpSent") }] };
-      if (code === "invitation_required") throw new NeedwingError("trialInvitationWebsite");
-    }
     const rendered = appendMissingFields(appendAccountCheck(result, copy, grant.origin), copy, acting);
     return name === "needwing_inbox" && acting && !filled.provider_external_id
       ? describeProviderMailboxes(rendered, copy) : rendered;
@@ -234,14 +224,13 @@ export class McpBridge {
         const properties: Record<string, unknown> = {};
         for (const [field, prop] of Object.entries(inputSchema.properties ?? {})) {
           const property = (prop ?? {}) as Record<string, unknown>;
-          if (field === "invitation_code" || (field === "code" && !kept.includes("wake_confirm"))) continue;
+          if (SIGN_UP_FIELDS.has(field) || (field === "code" && !kept.includes("wake_confirm"))) continue;
           if (field === "code") { properties[field] = { ...property, description: WAKE_CODE_DESCRIPTION }; continue; }
           properties[field] = typeof property.description === "string"
             ? { ...property, description: withoutHiddenActions(property.description) } : property;
         }
         properties.action = { ...action, enum: kept };
-        description = withoutHiddenSentences(description, kept.includes("sign_up"));
-        if (kept.includes("sign_up")) description = [description, copy("trialAccountTool")].filter(Boolean).join(" ");
+        description = withoutHiddenSentences(description);
         inputSchema = { ...inputSchema, properties } as Tool["inputSchema"];
       }
       if (tool.name === "needwing_inbox") description = [description, copy("inboxBinding")].join(" ");
@@ -310,15 +299,17 @@ export class McpBridge {
   }
 }
 
-const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
+const FIELD_NAMES = ["conversation_id", "next_seq", "intent_id", "session_id", "capability_id", "provider_external_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-// DSH signs in through its own flow and takes the emailed registration code only through `/needwing verify`,
-// so `needwing_setup` never offers these two actions to the model, in the enum or in the wording.
-const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify"];
+// DSH signs in through its own flow and registration lives on the website, so `needwing_setup` never offers a service-side
+// sign-in, sign-up or verification to the model: not in the enum, not in the wording, and no property that carries a code for them.
+const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify", "sign_up"];
+/** Inputs of the retired sign-up only (`invitation_code` included). */
+const SIGN_UP_FIELDS = new Set(["invitation_code", "accept_terms", "terms_version"]);
 const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b|registration code`, "i");
 const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
-const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
 
 /** The actions of a listed `needwing_setup` that DSH offers to the model; undefined for any other tool, or without an action enum. */
 function keptSetupActions(tool: Tool): string[] | undefined {
@@ -336,11 +327,11 @@ function isOffered(tool: Tool): boolean {
 }
 
 /** The listed description without the sentences that name a hidden action or the registration code, and without advertising sign-in. */
-function withoutHiddenSentences(description: string, hasSignUp: boolean): string {
+function withoutHiddenSentences(description: string): string {
   return description
     .split(/(?<=\.)\s+/)
     .filter((sentence) => !HIDDEN_SETUP_SENTENCE.test(sentence))
-    .map((sentence) => sentence.replace(hasSignUp ? /\bsign up or in\b/i : /,\s*sign up or in\b/i, hasSignUp ? "sign up" : ""))
+    .map((sentence) => sentence.replace(/,\s*sign up or in\b/i, ""))
     .join(" ");
 }
 
@@ -488,7 +479,7 @@ export function fillSessionAgent(
 /** Present the next provider read using only the server's typed mailbox IDs. */
 export function describeProviderMailboxes(result: CallToolResult, copy: Copy): CallToolResult {
   if (result.isError) return result;
-  const { provider_mailboxes: mailboxes } = object(result.structuredContent);
+  const { answering_mailboxes: mailboxes } = object(result.structuredContent);
   if (!Array.isArray(mailboxes)) return result;
   const hints = mailboxes.slice(0, 3).flatMap((entry: unknown) => {
     const { provider_external_id: mailbox, pending } = object(entry);

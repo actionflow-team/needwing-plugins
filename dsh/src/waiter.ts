@@ -132,7 +132,7 @@ function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined,
   if (cursor) url.searchParams.set("since_pos", String(cursor.since));
   else url.searchParams.set("from", "bookmark");
   if (options.mailbox) url.searchParams.set("provider_external_id", options.mailbox);
-  else if (cursor && grant.accountLevel !== "trial") url.searchParams.set("cursor", JSON.stringify(cursor.need));
+  else if (cursor) url.searchParams.set("cursor", JSON.stringify(cursor.need));
   url.searchParams.set("wait_ms", String(wait));
   url.searchParams.set("limit", String(Math.min(256, testNumber("NEEDWING_INBOX_LIMIT", 100, 1))));
   const headers: Record<string, string> = { authorization: `Bearer ${grant.accessToken}`, accept: "application/json" };
@@ -148,7 +148,7 @@ export function parsePage(body: Record<string, unknown>, prior?: Cursor, mixed =
   const since = typeof body.next_pos === "number" && Number.isSafeInteger(body.next_pos) && body.next_pos >= 0
     ? body.next_pos : prior?.since ?? 0;
   const count = (Array.isArray(body.items) ? body.items.length : 0) + (Array.isArray(need.items) ? need.items.length : 0);
-  const providers = mixed && Array.isArray(body.provider_mailboxes) ? body.provider_mailboxes : [];
+  const providers = mixed && Array.isArray(body.answering_mailboxes) ? body.answering_mailboxes : [];
   const mailboxes = [...new Set(providers.flatMap((row) => {
     const id = object(row).provider_external_id;
     return typeof id === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(id) ? [id] : [];

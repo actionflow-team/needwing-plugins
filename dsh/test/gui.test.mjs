@@ -45,7 +45,8 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   const journal = new BellJournal(ctx, dir, () => "", target, options);
   const page = parsePage({
     items: [
-      { pos: 3, kind: "message", side: "provider", sender_name: "Sam", topic: "Question",
+      // The service names the side `opener` or `answerer`; a system entry has `system`.
+      { pos: 3, kind: "message", side: "answerer", sender_name: "Sam", topic: "Question",
         received_at: "2026-01-01T15:30:00Z", content: { text: "PRIVATE MESSAGE" } },
       { pos: 4, kind: "system", content: { sender_name: "PRIVATE MESSAGE" } },
     ],
@@ -57,6 +58,9 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   assert.equal(page.rows[0].topic, "Question");
   assert.equal(page.rows[0].time, Date.parse("2026-01-01T15:30:00Z"));
   assert.equal(inboxRows({ items: [{ pos: "5" }, { pos: -10 }] }).length, 0);
+  assert.deepEqual(inboxRows({ items: [
+    { pos: 1, kind: "message", side: "opener" }, { pos: 2, kind: "message", side: "answerer" }, { pos: 3, kind: "system", side: "system" },
+  ] }).map((row) => row.side), ["initiator", "provider", undefined]);
   await journal.record(page);
   await journal.record(page, "provider");
   await journal.record(page); // A replay of a waiter page is idempotent.
@@ -514,5 +518,42 @@ test("the connected dialog says automatic replies are on, with the cap and where
       assert.equal(text.includes(on), autoReply, `${language} autoReply=${autoReply}`);
       if (!autoReply) assert.doesNotMatch(text, off);
     }
+  }
+});
+
+test("a stored trial connection reads as a lost one in the panel, and its answer is never the fallback text", async () => {
+  // Both string tables carry the same keys, so no answer of the plugin shows a missing one in either language.
+  const source = await readFile(new URL("../client/client.js", import.meta.url), "utf8");
+  const entries = (language) => {
+    const open = `      ${language}: {\n`;
+    const start = source.indexOf(open) + open.length;
+    const body = source.slice(start, source.indexOf("\n      },", start));
+    const found = new Map();
+    const entry = /\s*([A-Za-z0-9_]+):\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*,?/y;
+    for (let offset = 0; body.slice(offset).trim();) {
+      entry.lastIndex = offset;
+      const match = entry.exec(body);
+      assert.ok(match, `${language}: unread entry near ${body.slice(offset, offset + 60)}`);
+      found.set(match[1], match[2]);
+      offset = entry.lastIndex;
+    }
+    return found;
+  };
+  const en = entries("en"), zh = entries("zh");
+  assert.deepEqual([...zh.keys()].sort(), [...en.keys()].sort());
+  assert.match(en.get("trialEnded"), /old trial connection.*Reconnect Needwing.*sign in or register an account on the website/);
+  assert.match(zh.get("trialEnded"), /旧版的试用连接.*重新连接 Needwing.*登录或注册账号/);
+  assert.doesNotMatch(zh.get("trialEnded"), /账户/);
+  // An account is 账号 in the Chinese panel too, never 账户.
+  for (const [key, text] of zh) assert.doesNotMatch(text, /账户/, key);
+
+  // The panel shows a lost connection with its Reconnect button; that starts the website sign-in which replaces the trial.
+  for (const [language, lost, reconnect] of [["en", "Connection lost", "Reconnect"], ["zh", "连接已断开", "重新连接"]]) {
+    const client = await shippedClient({ language, fetch: () => Promise.resolve(Response.json({})) });
+    client.publish({ auth: "problem", problem: "trialEnded", canReconnect: true });
+    const text = JSON.stringify(client.mount("sidebar.right.pane.tab", { sessionId: "chat" }).tree)
+      + JSON.stringify(client.mount("shell.overlay", {}).tree);
+    assert.ok(text.includes(lost), `${language}: the trial connection is shown as lost`);
+    assert.ok(text.includes(reconnect), `${language}: the way back is Reconnect`);
   }
 });

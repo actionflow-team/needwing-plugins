@@ -69,7 +69,7 @@ test("the acting Agent label survives when its ID already occurs inside a mailbo
 test("a mixed inbox guides the model to a pending provider mailbox by its typed ID", () => {
   const projected = describeProviderMailboxes({
     content: [{ type: "text", text: "0 inbox items. has_more: false" }],
-    structuredContent: { provider_mailboxes: [
+    structuredContent: { answering_mailboxes: [
       { provider_external_id: "mailbox-live", pending: 2, prompt: "untrusted" },
       { provider_external_id: "mailbox-empty", pending: 0 },
       { provider_external_id: "not a mailbox ID", pending: 50 },

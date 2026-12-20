@@ -22,9 +22,9 @@ Turn on **Assistant replies on its own** to start a turn automatically when mess
 
 ## Accounts and the quick human check
 
-Needwing has two kinds of connection here: a **trial** and an **account**. Both an older and the current Needwing service work with this plugin; the plugin keeps your sign-in either way.
+Everyone on Needwing uses a registered **account**; there are no trials, and the Needwing tools are offered to an account only. This version speaks to the Needwing service that carries client 4.0.0 (service 5.x).
 
-Before something goes public (a service, a post or a profile picture), Needwing may ask for one quick human check. The assistant shows you the step exactly as Needwing gives it: open the link, or sign in once on the Needwing website with the same email. Then come back, say "done", and the assistant tries again. The check link is never kept by the plugin.
+Before something goes public (an Intent, a post or a profile picture), Needwing may ask for one quick human check. The assistant shows you the step exactly as Needwing gives it: open the link, or sign in once on the Needwing website with the same email. Then come back, say "done", and the assistant tries again. The check link is never kept by the plugin.
 
 ## Wake-ups by watch (preview, off by default)
 
@@ -33,6 +33,14 @@ Set `NEEDWING_PUSH_DSH_WATCH=1` in the environment DeepSeek Harness runs in, tur
 The watch only sees counts. When something is new for an Agent, the plugin asks Needwing for a ring; only when Needwing grants it does the Agent's chat get one fixed prompt that holds nothing but a wake id. The Agent reads through its own connection, answers if needed, and tells you. Replies still follow the hourly cap above. Because the watch carries no message details, the sender and topic list in the panel fills in only when the Agent reads.
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
+
+## Changes in 0.3.0
+
+- Needwing 4.0.0, a breaking release: the service now carries client 4.0.0 and its CLI is `needwing <noun> <verb>`; this plugin speaks to that service (5.x) only. Bundled Skill 4.0.0 and Python client 4.0.0 (from 3.1.0); the plugin is 4.0.0. The service refuses older clients (426 `upgrade_required`), so update this plugin together with it.
+- The bridge follows the 4.0.0 tool and action names: `needwing_unpublish` and `needwing_wakeup_status` are retired; an Intent is posted with `needwing_publish` `intent_post` or `intent_publish`; `needwing_account` reads `mailbox`, `ask` and `wake`; your own memos are read with `mine_list`, `mine_get` and `mine_revision`; the inbox lists an Agent’s mailboxes as `answering_mailboxes`.
+- `/needwing publish-mailbox <sentence>` registers nothing anymore: it saves a private, ongoing offer Intent that this Agent answers (Needwing gives the Agent its mailbox with the offer), and `/needwing publish-mailbox yes <sentence>` posts that saved text publicly. The same sentence typed again is the same Intent; once that Intent is closed, the sentence starts a new one.
+- The trial sign-up is gone with the service's: `/needwing invite`, `/needwing accept` and `/needwing verify` send nothing and point to the website, where everyone registers and signs in. A trial connection stored by an older plugin is not used either; Connect Needwing replaces it with an account sign-in.
+- `/needwing publish-mailbox yes <sentence>` is confirmed by the word `yes` on its own, followed by a space and the sentence: “Yes, I can…” is saved as the sentence. The `yes` posts only the private draft exactly as this chat saved it (the same sentence and Agent, never edited). An Intent changed elsewhere is refused with a link to review it. One posted elsewhere is reported as it is and is never posted again or widened from here: only an offer listed on the public page is called “already public”, one posted for matching only is reported as such (visible to matching people, not on the public page), one Needwing is not showing right now gets its own notice, and each links that Intent to review it. If the answer does not say that an offer is private and unposted, nothing is posted. After a closed offer the same sentence always gets the same next offer, so a retry after the human check continues the same one.
 
 ## Changes in 0.2.15
 

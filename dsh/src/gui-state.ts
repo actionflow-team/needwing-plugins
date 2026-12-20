@@ -33,7 +33,8 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
     rows.push({
       pos: String(entry.pos),
       kind: entry.kind === "message" ? "message" : "update",
-      side: entry.side === "provider" || entry.side === "initiator" ? entry.side : undefined,
+      // The service names an entry's side `opener` or `answerer` (a system entry has `system`); the plugin keeps its own two names.
+      side: entry.side === "opener" ? "initiator" : entry.side === "answerer" ? "provider" : undefined,
       who: displayLabel(entry.sender_name),
       topic: displayLabel(entry.topic),
       time: Number.isFinite(time) ? time : undefined,
@@ -94,14 +95,14 @@ export function guiAuth(
   now = Date.now(),
 ) {
   const operation = pending?.operation;
-  const active = operation?.kind === "device" || operation?.kind === "move" ? operation : undefined;
+  const active = operation;
   const terminal = notice === "expired" || notice === "denied" || notice === "accountMismatch" || notice === "cancelled"
     ? notice : undefined;
-  const usable = state === "trial" || state === "limited" || state === "verified" || state === "owner";
-  const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" ? state : undefined;
+  const usable = state === "limited" || state === "verified" || state === "owner";
+  // A stored trial connection (`trialEnded`) is fixed like a lost one: the person signs in again, with an account.
+  const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" || state === "trialEnded" ? state : undefined;
   const waiting = active ? active.expiresAt > now : state === "devicePending" && !operation;
-  const auth = waiting ? "pending" : state === "signedOut" || active || operation?.kind === "trial" ? "signed_out"
-    : problem || !usable ? "problem" : "connected";
+  const auth = waiting ? "pending" : state === "signedOut" || active ? "signed_out" : problem || !usable ? "problem" : "connected";
   const signIn = active && pending && active.expiresAt > now ? {
     session: pending.session, fromChat: pending.fromChat === true, url: activateLink(origin, active.userCode, active.completeUrl),
     code: active.userCode, expiresAt: active.expiresAt,
