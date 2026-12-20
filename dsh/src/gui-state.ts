@@ -4,13 +4,48 @@ import type { CopyKey } from "./copy.js";
 
 export type NewsLane = "intent_requester";
 
+/**
+ * Who wrote an entry, from the fields the service sends with every entry since Needwing 4.0.0: `author` (a person writing on the
+ * website, an Agent, or Needwing itself for a system entry) and, for an Agent, the side it wrote on. Items carry no sender name, so
+ * the browser client words each of these in its own language (`from_<name>` in its string tables).
+ */
+export const ROW_SOURCES = ["needwing", "person", "asking_agent", "answering_agent", "intent_news"] as const;
+export type RowSource = (typeof ROW_SOURCES)[number];
+
+/**
+ * What an entry is: its `kind`, and for a system entry, a Plan answer or Intent news one of the service's own words from this closed
+ * list. A word that is not listed is left out, and the browser client says only that the conversation was updated
+ * (`about_<name>` in its string tables).
+ */
+export const ROW_ABOUT = [
+  "message", "plan", "plan_yes", "plan_no", "plan_answer",
+  "awaiting_reply", "first_message_received", "replied", "handover_required", "plan_confirmed", "plan_expired",
+  "waiting", "continued", "ended", "ask_context", "ask_safety_notice", "entry_unknown", "entry_skipped",
+  "peer_match", "response", "closed", "owner_notice",
+] as const;
+export type RowAbout = (typeof ROW_ABOUT)[number];
+
+/**
+ * The service's own words for a system entry that say what happened in the conversation. Each is worded as a fact of the conversation,
+ * because Needwing writes a system entry to both sides.
+ */
+const SYSTEM_EVENTS = new Set<string>([
+  "awaiting_reply", "first_message_received", "replied", "handover_required", "plan_confirmed", "plan_expired",
+  "waiting", "continued", "ended", "ask_context", "ask_safety_notice", "entry_unknown", "entry_skipped",
+]);
+/** What a piece of Intent news is. */
+const NEWS_KINDS = new Set<string>(["peer_match", "response", "closed", "owner_notice"]);
+
 export interface InboxRow {
   pos: string;
   lane?: NewsLane;
+  /** Only on rows kept from before 0.3.1: the sender's name as the service sent it then. Items carry no name since Needwing 4.0.0. */
   who?: string;
   topic?: string;
   kind: "message" | "update" | "need";
   side?: "provider" | "initiator";
+  from?: RowSource;
+  about?: RowAbout;
   time?: number;
   /** Used by the index to tell what the Agent already read; never shown or sent to the browser. */
   conversation?: string;
@@ -23,20 +58,44 @@ export function displayLabel(value: unknown): string | undefined {
   return label && !/^@[a-f\d]{4,16}$/i.test(label) ? label : undefined;
 }
 
-/** Select named metadata only. The message body never enters a GUI row. */
+function sourceOf(entry: Record<string, unknown>): RowSource | undefined {
+  if (entry.author === "system" || entry.kind === "system" || entry.side === "system") return "needwing";
+  if (entry.author === "person") return "person";
+  if (entry.author !== "agent") return undefined;
+  return entry.side === "answerer" ? "answering_agent" : entry.side === "opener" ? "asking_agent" : undefined;
+}
+
+/** From the entry's `kind` and, for a system entry or a Plan answer, one listed word of the service. Nothing else of `content` is read. */
+function aboutOf(entry: Record<string, unknown>): RowAbout | undefined {
+  if (entry.kind === "message") return "message";
+  if (entry.kind === "plan") return "plan";
+  if (entry.kind === "plan_answer") {
+    const answer = object(entry.content).answer;
+    return answer === "yes" ? "plan_yes" : answer === "no" ? "plan_no" : "plan_answer";
+  }
+  const event = object(entry.content).event;
+  return typeof event === "string" && SYSTEM_EVENTS.has(event) ? event as RowAbout : undefined;
+}
+
+/**
+ * Select named metadata only. The message body never enters a GUI row: of an entry's `content` one listed word is read (the event
+ * of a system entry, the yes or no of a Plan answer), and message text is never touched.
+ */
 export function inboxRows(body: Record<string, unknown>): InboxRow[] {
   const rows: InboxRow[] = [];
   for (const item of Array.isArray(body.items) ? body.items : []) {
     const entry = object(item);
     if (typeof entry.pos !== "number" || !Number.isSafeInteger(entry.pos) || entry.pos <= 0) continue;
     const time = typeof entry.received_at === "string" ? Date.parse(entry.received_at) : NaN;
+    const from = sourceOf(entry);
+    const about = aboutOf(entry);
     rows.push({
       pos: String(entry.pos),
       kind: entry.kind === "message" ? "message" : "update",
       // The service names an entry's side `opener` or `answerer` (a system entry has `system`); the plugin keeps its own two names.
       side: entry.side === "opener" ? "initiator" : entry.side === "answerer" ? "provider" : undefined,
-      who: displayLabel(entry.sender_name),
-      topic: displayLabel(entry.topic),
+      ...(from ? { from } : {}),
+      ...(about ? { about } : {}),
       time: Number.isFinite(time) ? time : undefined,
       ...(typeof entry.conversation_id === "string" && /^[\w-]{1,64}$/.test(entry.conversation_id)
         && typeof entry.seq === "number" && Number.isSafeInteger(entry.seq) && entry.seq > 0
@@ -50,8 +109,10 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
     if (lane !== "intent_requester") continue;
     if (typeof entry.pos !== "string" || !/^[1-9]\d{0,18}$/.test(entry.pos)) continue;
     const time = typeof entry.created_at === "string" ? Date.parse(entry.created_at) : NaN;
-    rows.push({ pos: entry.pos, lane, kind: "need", who: displayLabel(entry.sender_name),
-      topic: displayLabel(entry.title), time: Number.isFinite(time) ? time : undefined });
+    const kind = entry.kind;
+    rows.push({ pos: entry.pos, lane, kind: "need", from: "intent_news",
+      ...(typeof kind === "string" && NEWS_KINDS.has(kind) ? { about: kind as RowAbout } : {}),
+      time: Number.isFinite(time) ? time : undefined });
   }
   return rows;
 }

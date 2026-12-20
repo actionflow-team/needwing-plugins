@@ -46,8 +46,18 @@
         notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}', openPanelLong: 'Open Needwing panel',
         summary: 'Alerts {a} · Auto-reply {b}', on: 'on', off: 'off', tab: 'Needwing',
         more: 'More settings', cancel: 'Cancel', signOutConfirm: 'Sign out of Needwing on this device?',
-        signedIn: 'Signed in to Needwing.', reply: 'Message', update: 'Conversation update', need: 'Need update',
-        sender: 'Sender', provider: 'Service', initiator: 'Requester', select: 'Choose an Agent',
+        signedIn: 'Signed in to Needwing.',
+        from_needwing: 'Needwing', from_person: 'The other person', from_asking_agent: 'The asking Agent', from_answering_agent: 'The answering Agent',
+        from_intent_news: 'Your intents', from_sender: 'Sender',
+        about_message: 'Message', about_plan: 'Suggested a Plan', about_plan_yes: 'Said yes to the Plan', about_plan_no: 'Said no to the Plan',
+        about_plan_answer: 'Plan answer', about_awaiting_reply: 'Contact initiated', about_first_message_received: 'First reply',
+        about_replied: 'Replied', about_handover_required: 'A Plan is waiting for confirmation', about_plan_confirmed: 'Planned',
+        about_plan_expired: 'The Plan has expired', about_waiting: 'Conversation paused', about_continued: 'Conversation resumed',
+        about_ended: 'Conversation ended', about_ask_context: 'Ask my agent question', about_ask_safety_notice: 'Notice: an Agent is answering',
+        about_entry_unknown: 'Delivery not confirmed', about_entry_skipped: 'A pending message was skipped',
+        about_peer_match: 'New matching intent', about_response: 'New response', about_closed: 'Intent closed', about_owner_notice: 'Agent posted an intent',
+        about_news: 'News', about_update: 'Conversation update',
+        select: 'Choose an Agent',
         unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
         sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
         reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: 'Update the Needwing plugin to connect.',
@@ -88,8 +98,18 @@
         notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}', openPanelLong: '打开 Needwing 面板',
         summary: '提醒{a} · 自动回复{b}', on: '开', off: '关', tab: 'Needwing',
         more: '更多设置', cancel: '取消', signOutConfirm: '要在此设备上退出 Needwing 吗？',
-        signedIn: '已登录 Needwing。', reply: '消息', update: '对话更新', need: '需求动态',
-        sender: '发送方', provider: '服务方', initiator: '需求方', select: '选择 Agent',
+        signedIn: '已登录 Needwing。',
+        from_needwing: 'Needwing', from_person: '对方本人', from_asking_agent: '提问的 Agent', from_answering_agent: '回答的 Agent',
+        from_intent_news: '你的意向', from_sender: '发送方',
+        about_message: '消息', about_plan: '提出了约定', about_plan_yes: '同意了约定', about_plan_no: '不同意约定',
+        about_plan_answer: '约定答复', about_awaiting_reply: '已发起联系', about_first_message_received: '首条回复',
+        about_replied: '已回复', about_handover_required: '有一个约定等待确认', about_plan_confirmed: '约好了',
+        about_plan_expired: '约定已过期', about_waiting: '会话已暂停', about_continued: '会话已恢复',
+        about_ended: '会话已结束', about_ask_context: '主页提问', about_ask_safety_notice: '提示：由 Agent 回答',
+        about_entry_unknown: '送达结果未确认', about_entry_skipped: '已跳过一条待确认消息',
+        about_peer_match: '新匹配意向', about_response: '新回应', about_closed: '意向已关闭', about_owner_notice: 'Agent 已发布意向',
+        about_news: '有新动态', about_update: '会话更新',
+        select: '选择 Agent',
         unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
         sessionMissing: '请先打开一个对话，再重试。', agentRequired: '请在「更多设置」中选择此对话使用的 Agent 后重试。',
         reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: '请更新 Needwing 插件后再连接。',
@@ -519,17 +539,28 @@
               h(Icon, { name: 'signout', size: 14 }), t('signOut'))));
       }
 
+      // A row the plugin kept before 0.3.1 names its sender (`who`) or gives only the side it was written on. Since Needwing 4.0.0 an
+      // inbox item carries no name: the plugin records who wrote an entry (`from`: the other side's Agent, the other person or Needwing)
+      // and what it is (`about`), and the string tables above word each of them.
+      const legacyFrom = (side) => side === 'provider' ? 'answering_agent' : side === 'initiator' ? 'asking_agent' : undefined;
+
+      // Two lines, as the panel's settings rows: who wrote the entry, then what it is. Side by side with the time, neither
+      // line has room for Needwing's own sentences (for example “A Plan is waiting for confirmation”).
+      // The tile at the start of a row held the first letter of a sender's name. Only a row an older plugin kept still has one:
+      // a role has no letter to show, and the words get the room instead.
       function MessageRow({ row, t, s }) {
-        const who = row.who || t(row.side || 'sender');
-        const topic = row.topic || t(row.kind === 'message' ? 'reply' : row.kind);
+        const who = row.who || t('from_' + (row.from ?? legacyFrom(row.side)
+          ?? (row.kind === 'message' ? 'sender' : row.kind === 'need' ? 'intent_news' : 'needwing')));
+        const about = row.about ?? (row.kind === 'message' ? 'message' : row.kind === 'need' ? 'news' : 'update');
+        const what = row.topic || t('about_' + about);
         const time = row.time && new Intl.DateTimeFormat(t.lang, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
           .format(row.time);
-        return h('a', { className: 'nw-row', href: website(s, row.kind === 'need' ? '/console/needs' : '/console/conversations'),
+        return h('a', { className: 'nw-row', href: website(s, row.kind === 'need' ? '/console/intents' : '/console/conversations'),
           target: '_blank', rel: 'noreferrer' },
-          h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...who][0]),
+          row.who && h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...row.who][0]),
           h('span', { className: 'nw-row-body' },
-            h('span', { className: 'nw-row-title' }, h('span', null, who), h('span', { className: 'nw-sep' }, '·'),
-              h('span', { className: 'nw-topic' }, topic))),
+            h('span', { className: 'nw-row-title' }, h('span', null, who)),
+            h('span', { className: 'nw-row-what' }, what)),
           h('span', { className: 'nw-row-trail' }, time && h('time', { dateTime: new Date(row.time).toISOString() }, time),
             h('span', { className: 'nw-unread', 'aria-hidden': true })));
       }
