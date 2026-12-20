@@ -1308,18 +1308,17 @@ export class NeedwingRuntime {
   }
 
   /**
-   * Save an ongoing offer Intent that this Agent answers itself, and post it publicly only after the person typed `yes`. A save without
-   * `yes` is a private draft; the post publishes that saved text. The offer names `answering_agent_id`, and Needwing assigns that
-   * Agent its mailbox with the offer, so nothing is registered here. The offer line is the person's own sentence; nothing is
-   * invented.
+   * Save an ongoing one-sentence Intent that this Agent answers itself, and post it publicly only after the person typed `yes`. A save
+   * without `yes` is a private draft; the post publishes that saved text. The Intent names `answering_agent_id`, and Needwing assigns
+   * that Agent its mailbox with the Intent, so nothing is registered here. The sentence is the person's own words; nothing is invented.
    *
    * A `yes` publishes only what this command saved and the person read. The request id follows the Agent and the sentence, and Needwing
-   * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed offer only while it
-   * is exactly as first saved (`offerRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
-   * elsewhere is reported as it is, and never widened from here: listed on the public page, offered for matching only, or not shown
-   * right now. A closed one leads to the sentence's next offer, whose id follows the closed one (`offerRequestId`), so a retry after
-   * a human check or a lost answer finds the same offer. The post names text revision 1 and lifecycle epoch 1, the values of an
-   * unchanged offer, and Needwing refuses them if the Intent changed in between.
+   * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed Intent only while it
+   * is exactly as first saved (`intentRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
+   * elsewhere is reported as it is, and never widened from here: listed on the public page, posted for similar Intents only, or not
+   * shown right now. A closed one leads to the sentence's next Intent, whose id follows the closed one (`intentRequestId`), so a retry
+   * after a human check or a lost answer finds the same Intent. The post names text revision 1 and lifecycle epoch 1, the values of an
+   * unchanged Intent, and Needwing refuses them if the Intent changed in between.
    */
   private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
@@ -1328,27 +1327,27 @@ export class NeedwingRuntime {
       try {
         return await this.bridge.call(name, request, session, signal);
       } catch (error) {
-        // A lost answer says nothing about what Needwing did. The same command typed again finds the offer by its request id and
+        // A lost answer says nothing about what Needwing did. The same command typed again finds the Intent by its request id and
         // posts only what is still the reviewed draft, so the retry never saves or posts a second time.
         if (error instanceof NeedwingError && error.copyKey === "retrySend") throw new NeedwingError("mailboxAnswerLost");
         throw error;
       }
     };
-    const confirmed = CONFIRMED_OFFER.exec(args);
+    const confirmed = CONFIRMED_INTENT.exec(args);
     const line = (confirmed ? confirmed[1] : args).trim();
-    if (!line || !OFFER_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
-    const offer = { action: "save", have_text: line, ongoing: true, answering_agent_id: agent };
-    let found: OfferRow;
+    if (!line || !INTENT_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
+    const draft = { action: "save", text: line, ongoing: true, answering_agent_id: agent };
+    let found: IntentRow;
     for (let generation = 0; ; generation++) {
-      const saved = await call("needwing_intent_edit", { ...offer, request_id: offerRequestId(agent, line, generation) });
+      const saved = await call("needwing_intent_edit", { ...draft, request_id: intentRequestId(agent, line, generation) });
       if (saved.isError) throw toolError(saved, this.copy, this.origin);
-      found = offerRow(saved, agent);
+      found = intentRow(saved, agent, line);
       if (found.kind !== "closed" || generation >= LAST_REPLACEMENT) break;
     }
-    // Every offer of the sentence, the first and each replacement, is closed.
+    // Every Intent of the sentence, the first and each replacement, is closed.
     if (found.kind === "closed") return this.copy("mailboxRetired", { count: LAST_REPLACEMENT + 1 });
     if (found.kind === "changed") return this.copy("mailboxChanged", { url: this.intentPage(found.intent.intent_id) });
-    // From here on nothing is posted: the offer is not the private draft this chat saved, or its visibility is not known.
+    // From here on nothing is posted: the Intent is not the private draft this chat saved, or its visibility is not known.
     if (found.kind === "unknown") return this.copy("mailboxUnsure", { url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "hidden") return this.copy("mailboxHidden", { url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "matching") return this.copy("mailboxMatchingOnly", { line, url: this.intentPage(found.intent.intent_id) });
@@ -1374,28 +1373,28 @@ export class NeedwingRuntime {
 }
 
 /** Confirmation is the word `yes` on its own, then whitespace, then the sentence: "Yes, I can…" or "yes-…" is a sentence. */
-const CONFIRMED_OFFER = /^yes\s+(\S.*)$/i;
-/** A sentence says something (one letter or digit at least): "!" or "..." is no offer. */
-const OFFER_WORDS = /[\p{L}\p{N}]/u;
-/** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no offer either. */
+const CONFIRMED_INTENT = /^yes\s+(\S.*)$/i;
+/** A sentence says something (one letter or digit at least): "!" or "..." is no Intent. */
+const INTENT_WORDS = /[\p{L}\p{N}]/u;
+/** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no Intent either. */
 const BARE_CONFIRMATION = /^yes[\p{P}\p{S}\s]*$/iu;
 const INTENT_ID = /^[\w-]{1,64}$/;
 /**
- * The number of the last replacement the command saves for one sentence (the first offer, then 16 after it). Each one comes
+ * The number of the last replacement the command saves for one sentence (the first Intent, then 16 after it). Each one comes
  * after the person closed the one before, so reaching it means they closed all 17; the sentence then stays as it is.
  */
 const LAST_REPLACEMENT = 16;
 
 /**
- * The request id of an offer. The first follows the Agent and the sentence; each later one follows the closed one before it by its
+ * The request id of an Intent. The first follows the Agent and the sentence; each later one follows the closed one before it by its
  * number, so a sentence has one stable id per generation and a retry finds the same replacement.
  */
-function offerRequestId(agent: string, line: string, generation: number): string {
+function intentRequestId(agent: string, line: string, generation: number): string {
   const digest = createHash("sha256").update(line).digest("hex").slice(0, 16);
-  return `desktop-offer-${agent}-${digest}${generation ? `-${generation}` : ""}`;
+  return `desktop-intent-${agent}-${digest}${generation ? `-${generation}` : ""}`;
 }
 
-type OfferRow = {
+type IntentRow = {
   kind: "draft" | "public" | "matching" | "hidden" | "unknown" | "closed" | "changed";
   intent: Record<string, unknown>;
 };
@@ -1403,26 +1402,27 @@ type OfferRow = {
 /**
  * What the service's answer to a save says about the row that carries this request id. Needwing keeps the creation request's hash
  * with the row and refuses a replay of the same id for any other request, so the row of this id was saved from this sentence by
- * this Agent; `text_revision` 1 then says its text is still that of the first save (every edit raises it).
+ * this Agent; `text_revision` 1 and `intent.text === line` then confirm its text is still that of the first save (every edit raises it).
  *
- * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `matches` offered for matching
+ * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `matches` posted for similar Intents
  * only, `public` also listed on the person's public page), `posted` (shown by Needwing right now) and `qualification_hold` (hidden).
  *
- * - `closed`: closed, so the sentence needs its next offer.
- * - `changed`: not the first save as this chat made it (another state, answering Agent, text revision, or no creation flag).
- * - `unknown`: the answer does not say how visible the offer is (a field missing or not understood), or contradicts itself: a
+ * - `closed`: closed, so the sentence needs its next Intent.
+ * - `changed`: not the first save as this chat made it (another state, text, answering Agent, text revision, or no creation flag).
+ * - `unknown`: the answer does not say how visible the Intent is (a field missing or not understood), or contradicts itself: a
  *   private row is never posted, and one this chat has just saved is private. Nothing is posted on it; the person reviews it.
- * - `draft`: private and never changed: open, this Agent answers, text revision 1, lifecycle epoch 1 (a post, a place change or
- *   moderation raises it), `only_me`, not posted, not on hold. This, and only this, is what the person's `yes` publishes.
+ * - `draft`: private and never changed: open, same text, this Agent answers, text revision 1, lifecycle epoch 1 (a post, a place change
+ *   or moderation raises it), `only_me`, not posted, not on hold. This, and only this, is what the person's `yes` publishes.
  * - `public`: `public`, posted and not on hold: listed on the public page.
- * - `matching`: `matches`, posted and not on hold: matching people can ask, the public page does not list it. Never widened here.
+ * - `matching`: `matches`, posted and not on hold: visible to people with similar Intents, the public page does not list it. Never widened here.
  * - `hidden`: posted for an audience but not shown right now (on hold, or listing paused), or a private draft on hold.
  */
-function offerRow(result: CallToolResult, agent: string): OfferRow {
+function intentRow(result: CallToolResult, agent: string, line: string): IntentRow {
   const body = object(result.structuredContent);
   const intent = object(body.intent);
   if (intent.state === "closed") return { kind: "closed", intent };
   if (intent.state !== "open" || intent.answering_agent_id !== agent || intent.ongoing !== true || intent.text_revision !== 1
+    || intent.text !== line
     || body.created !== true && body.created !== false) {
     return { kind: "changed", intent };
   }

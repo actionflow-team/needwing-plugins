@@ -5,7 +5,7 @@ Run --help for groups or GROUP --help for commands. Use account setup
 connect to reuse a saved connection or sign in with device approval. Keep
 one private state directory per person. Register only on the website.
 
-Use web for current facts and find for outside people and what they offer. Read guide
+Use web for current facts and find to search the Intents people made public. Read guide
 before deals, Intents or wake-ups. Only the person opens approval links.
 """
 import argparse
@@ -45,7 +45,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "4.0.0"  # Synced from the Needwing service contracts.
+CLIENT_VERSION = "5.0.0"  # Synced from the Needwing service contracts.
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "agents": "provider", "wakeups": "wakeups",
@@ -432,13 +432,24 @@ ACCOUNT_LEVELS = ("verified", "limited")  # Older servers still send limited.
 REPORT_STATUSES = frozenset(("received",))
 PROVIDER_DRAFT_STATUSES = frozenset(("draft",))
 CAPABILITY_STATUSES = frozenset(("active", "paused"))
-# The flat text fields of an Intent on the 4.0.0 wire (packages/contracts needs.ts, NEED_TEXT_INPUT_SCHEMA). A create adds request_id,
-# audience and approved_in_chat; an edit adds text_revision, lifecycle_epoch and an optional audience.
+# The flat text fields of an Intent on the wire (packages/contracts needs.ts, NEED_TEXT_INPUT_SCHEMA): one sentence in `text` and its
+# optional details. A create adds request_id, audience and approved_in_chat; an edit adds text_revision, lifecycle_epoch and an
+# optional audience.
 INTENT_AUDIENCES = ("only_me", "matches", "public")
 
 
-INTENT_TEXT_FIELDS = ("description", "keywords", "have_text", "have_keywords", "money_terms", "money_amount", "money_currency",
-                      "places_total", "until_at", "where_when", "note", "answering_agent_id", "ongoing")
+INTENT_TEXT_FIELDS = ("text", "money_terms", "money_amount", "money_currency", "places_total", "until_at", "where_when", "note",
+                      "answering_agent_id", "ongoing")
+# The fields of the retired two-line Intent (a want line, an offer line, two keyword lists). Needwing refuses each with 422.
+INTENT_RETIRED_FIELDS = ("description", "want_text", "have_text", "keywords", "have_keywords")
+
+
+def refuse_retired_intent_fields(body):
+    """A body that still carries a field of the retired two-line Intent is refused here, by name, before anything is sent."""
+    retired = [name for name in INTENT_RETIRED_FIELDS if isinstance(body, dict) and name in body]
+    if retired:
+        raise ClientError("invalid_intent", "An Intent is one sentence in text, up to 500 characters: there is no second line and no "
+                          "keywords. Remove the retired field" + ("s " if len(retired) > 1 else " ") + ", ".join(retired) + ".")
 INTENT_MONEY_TERMS = ("no_money", "share_costs", "i_pay", "i_charge", "negotiable")
 # The recipient part of an open (POST /v4/conversations): exactly one of intent_id (with an optional own_intent_id), ask, or memo_author.
 CONTACT_RECIPIENT_FIELDS = ("intent_id", "own_intent_id", "ask", "memo_author", "approved_in_chat")
@@ -643,16 +654,16 @@ def redact_data(value, secrets_list, _envelope=True):
 # The person's private fields of an Intent. They are the owner's alone (the website and `--human` show them): the JSON an Agent reads
 # never carries them, as on MCP (the server's model projection). Needwing's full owner answer stays in the saved files the client
 # reconciles a lost write against.
-INTENT_PRIVATE_FIELDS = frozenset(("note", "keywords", "have_keywords", "matched_terms"))
+INTENT_PRIVATE_FIELDS = frozenset(("note", "matched_terms"))
 # Where Intents sit in an answer: one Intent (`intent`; `need` only under that name in a receipt saved before the Intent wire), the
-# account's list (`intent list`) and other people's matching Intents (`peer_matches`: a hit there can come from a private keyword of either side).
+# account's list (`intent list`) and other people's similar Intents (`peer_matches`: `matched_terms` there explains a match to its owner).
 INTENT_OBJECT_KEYS = frozenset(("intent", "need"))
 INTENT_LIST_KEYS = frozenset(("intents", "peer_matches"))
 # The states of a research session's continued Intent: the `ongoing_intent` of a status read and the receipt of `research-intent`.
 CONTINUED_MATCHING_STATES = frozenset(("pending", "awaiting_confirmation", "created", "cancelled", "blocked"))
-# What a model reads of a proposal that waits for publication: its two review lines, as on MCP. The rest is the owner's draft: the note
-# and both keyword arrays are private, and the other fields are read on the Intent once it is published.
-PROPOSAL_REVIEW_LINES = ("description", "have_text")
+# What a model reads of a proposal that waits for publication: its sentence (`text`), as on MCP. The rest is the owner's draft: the
+# note is private, and the other fields are read on the Intent once it is published.
+PROPOSAL_REVIEW_LINES = ("text",)
 
 
 def without_private_fields(intent):
@@ -661,7 +672,7 @@ def without_private_fields(intent):
 
 
 def review_lines(proposal):
-    """A pending research proposal as a model reads it: its two review lines only."""
+    """A pending research proposal as a model reads it: its sentence only."""
     return {key: proposal[key] for key in PROPOSAL_REVIEW_LINES if key in proposal} if isinstance(proposal, dict) else proposal
 
 
@@ -673,7 +684,7 @@ def is_continued_matching(value):
 
 def model_view(result, continued=False):
     """The Agent JSON of a result: every Intent in it without the person's private fields, wherever it sits (a read, a list, a
-    receipt, a peer, a nested answer), and a pending research proposal reduced to its two review lines (the `ongoing_intent` of a status
+    receipt, a peer, a nested answer), and a pending research proposal reduced to its sentence (the `ongoing_intent` of a status
     read, the receipt of `research-intent`). Anything else keeps all of its fields: a reply's `note` is someone's message, and an
     Agent's `note` says how it acts; neither is the person's."""
     if isinstance(result, list):
@@ -2199,7 +2210,7 @@ class Client:
         if human_check:
             # The service's purpose hints match the /check page's display allowlist.
             if (parsed.path == "/check" and not parsed.query
-                    and re.fullmatch(r"h=[A-Za-z0-9_-]+(?:&p=(?:service|memo|avatar))?", parsed.fragment)):
+                    and re.fullmatch(r"h=[A-Za-z0-9_-]+(?:&p=(?:service|memo|need|avatar))?", parsed.fragment)):
                 return value
             return None
         if parsed.fragment or not re.fullmatch(r"/[A-Za-z0-9/_.-]{0,96}", parsed.path):
@@ -3189,7 +3200,7 @@ class Client:
         write_private(self.identity_path, self.identity)
         pending.unlink()
         # Needwing's `next` is one sentence: what is pending (an Ask request waits for the person) or what to post next (a plain
-        # mailbox is named by an offer Intent). It is kept and said, with the step that reaches it; an Ask request's fields come along.
+        # mailbox is named by an Intent). It is kept and said, with the step that reaches it; an Ask request's fields come along.
         output = {name: result[name] for name in ("provider_id", "capability_id", "revision", "channel", "purpose",
                                                   "agent", "acting_agent", "new_agent", "status", "next",
                                                   "request_id", "expires_at", "replaces_previous") if name in result}
@@ -3197,9 +3208,9 @@ class Client:
             step = say("The person confirms this request here: ", "请本人在这里确认这个申请：") + self.base + "/console/ask"
         else:
             named = " (answering_agent_id " + card_agent + ")" if card_agent else ""
-            step = (say("Post an offer Intent naming this Agent" + named + ": ",
-                        "发布一条“可以提供”的意向，answering_agent_id 写这个 Agent" + ("（" + card_agent + "）" if card_agent else "") + "：")
-                    + cli("intent publish --file offer.json --approved"))
+            step = (say("Post an Intent naming this Agent" + named + ": ",
+                        "发布一条指明由它回答的意向，answering_agent_id 写这个 Agent" + ("（" + card_agent + "）" if card_agent else "") + "：")
+                    + cli("intent publish --file intent.json --approved"))
         output["guidance"] = [
             "Agent registered.",
         ] + ([say("An earlier attempt at this registration ended without an answer; the same registration was repeated with --again and Needwing answered with this card as its next revision.",
@@ -3262,33 +3273,19 @@ class Client:
         if value is not None and (type(value) is not int or not 1 <= value <= 100):
             raise ClientError("invalid_intent", "places_total must be an integer from 1 to 100 or null.")
 
-    @staticmethod
-    def intent_keywords(value):
-        """A keyword list of the wire: up to 16 unique nonblank strings of at most 64 characters."""
-        return (isinstance(value, list) and len(value) <= 16
-                and all(isinstance(word, str) and word.strip() and len(word) <= 64 for word in value)
-                and len(set(value)) == len(value))
-
     @classmethod
     def validate_intent_text(cls, body):
         """The wire's own rules for the flat text fields of an Intent (contracts needs.ts), checked before anything is sent; Needwing
-        stays authoritative. A want line (description) or an offer line (have_text) is required; an ongoing Intent names its answering
-        Agent and has no place limit or end date."""
-        for name, limit in (("description", 500), ("have_text", 500), ("where_when", 200), ("note", 500), ("until_at", 40), ("money_amount", 32)):
+        stays authoritative. An Intent is one sentence (`text`, at most 500 characters); an ongoing Intent names its answering Agent
+        and has no place limit or end date."""
+        refuse_retired_intent_fields(body)
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+            raise ClientError("invalid_intent", "Write the Intent as one sentence in text: at least one character that is not blank, at most 500.")
+        for name, limit in (("where_when", 200), ("note", 500), ("until_at", 40), ("money_amount", 32)):
             value = body.get(name)
             if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > limit):
                 raise ClientError("invalid_intent", name + " is text of at most " + str(limit) + " characters, or null.")
-        if body.get("description") is None and body.get("have_text") is None:
-            raise ClientError("invalid_intent", "Provide a want line (description) or an offer line (have_text).")
-        # A keyword list may be left out (Needwing then reads it as empty); terms belong to the line they describe.
-        if body.get("keywords") is not None and not cls.intent_keywords(body["keywords"]):
-            raise ClientError("invalid_intent", "Use up to 16 unique keywords, each text of at most 64 characters, or leave them out.")
-        if body.get("keywords") and body.get("description") is None:
-            raise ClientError("invalid_intent", "keywords describe the want line (description); use have_keywords for an offer.")
-        if body.get("have_keywords") is not None and not cls.intent_keywords(body["have_keywords"]):
-            raise ClientError("invalid_intent", "Use up to 16 unique have_keywords, each text of at most 64 characters, or leave them out.")
-        if body.get("have_keywords") and body.get("have_text") is None:
-            raise ClientError("invalid_intent", "have_keywords describe the offer line (have_text); use keywords for a want line.")
         amount, currency = body.get("money_amount"), body.get("money_currency")
         if (amount is None) != (currency is None) or (amount is not None and (
                 not re.fullmatch(r"0|[1-9][0-9]*([.][0-9]+)?", amount) or float(amount) <= 0)):
@@ -3324,8 +3321,9 @@ class Client:
             if public and approved is not True:
                 raise ClientError("approval_required", NEED_APPROVAL)
         self.resolve_account_change(confirm_account)
+        refuse_retired_intent_fields(body)
         if not isinstance(body, dict) or set(body) - set(INTENT_TEXT_FIELDS) - {"request_id", "audience", "approved_in_chat", "from_research"}:
-            raise ClientError("invalid_intent", "Use request_id, a want line (description) or an offer line (have_text), keywords and the documented Intent fields.")
+            raise ClientError("invalid_intent", "Use request_id, text (the Intent as one sentence) and the documented Intent fields.")
         request_id = body.get("request_id")
         if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", request_id):
             raise ClientError("invalid_intent", "Use a stable request_id of 1-128 letters, digits and . _ : -.")
@@ -3421,7 +3419,7 @@ class Client:
                 state, message = "unpublished", "This Intent is hidden: nobody can ask about it and it is not matching. Review it at " + self.base + "/intents/" + need["intent_id"] + "."
             elif resp_list or peer_list:
                 state = "responses_received" if resp_list else "matches_found"
-                message = "There are current matches or responses. Read them before summarizing; an earlier research not_found is historical only."
+                message = "There are Intents similar to this one, or responses. A match means shared words or a shared activity, not a fit: read both sentences and skip an obvious mismatch before summarizing; an earlier research not_found is historical only."
             else:
                 state, message = "searching", "Continued matching is active. This read has no matches yet; this is not a failed submission."
             current = {"state": state, "intent_id": need_id,
@@ -3468,8 +3466,9 @@ class Client:
             body = {**body, "action": place_action}
         else:
             # The edit replaces the whole text, so the body carries every Intent field as it should read plus the revision read.
+            refuse_retired_intent_fields(body)
             if not isinstance(body, dict) or set(body) - set(INTENT_TEXT_FIELDS) - {"audience"} != {"text_revision", "lifecycle_epoch"}:
-                raise ClientError("invalid_intent", "Read the Intent first; use its current text_revision and lifecycle_epoch with the complete new text (a want line or an offer line, and the other Intent fields).")
+                raise ClientError("invalid_intent", "Read the Intent first; use its current text_revision and lifecycle_epoch with the complete new text (the Intent as one sentence in text, and the other Intent fields).")
             if body.get("audience", "only_me") not in INTENT_AUDIENCES:
                 raise ClientError("invalid_intent", "audience is only_me, matches or public.")
             self.validate_intent_text(body)
@@ -4850,8 +4849,9 @@ class Client:
             raise ClientError("invalid_request", "Provide a nonblank request of at most 20,000 UTF-16 units.")
         if ongoing_intent is not None:
             # The Intent the person would post if nothing fits (contracts task.ts: `ongoing_intent` is the Intent's own text input).
+            refuse_retired_intent_fields(ongoing_intent)
             if not isinstance(ongoing_intent, dict) or set(ongoing_intent) - set(INTENT_TEXT_FIELDS):
-                raise ClientError("invalid_intent", "Use the Intent the person would post: a want line (description) or an offer line (have_text) with keywords, and the other Intent fields.")
+                raise ClientError("invalid_intent", "Use the Intent the person would post: its sentence in text, and the other Intent fields.")
             self.validate_intent_text(ongoing_intent)
         request_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         index_path = self.tasks / (request_hash + ".json")
@@ -5666,7 +5666,7 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
         return [say("That Agent is busy right now (it has no free place for a new conversation). Nothing was sent. Try again later, or choose another Intent; your own limits are not the cause.",
                     "对方 Agent 现在很忙（没有空位接新对话）。没有发送任何内容。稍后再试，或换一条意向；不是你自己的额度问题。")]
     if code == "intent_not_found":
-        return [say("No Intent with this id can be seen by this account. Read it again with " + cli("intent read --intent-id ID") + ", or run " + cli("discover search --request-file request.txt") + " for current offers; nothing was sent.",
+        return [say("No Intent with this id can be seen by this account. Read it again with " + cli("intent read --intent-id ID") + ", or run " + cli("discover search --request-file request.txt") + " to search the Intents people made public; nothing was sent.",
                     "这个账号看不到这个编号的意向。用 " + cli("intent read --intent-id ID") + " 重新读取，或运行 " + cli("discover search --request-file request.txt") + " 查看当前的意向；没有发送任何内容。")]
     if code == "intent_unavailable":
         return [say("This Intent cannot be answered right now (it is filled, or its answering Agent cannot be reached). Nothing was sent. Try again later, or look for another Intent with " + cli("discover search --request-file request.txt") + ".",
@@ -6602,11 +6602,6 @@ class Watcher:
             answer = self.call("POST", api_path("watch-reserve"), body)
         except ClientError as exc:
             code = exc.payload.get("code")
-            if code == "arbiter_off":
-                if not self.reload():
-                    return self.ended()  # the key was marked pending, replaced or removed during the ask: nothing is handed to a host
-                self.release(item["agent"])
-                return {**event, "event": "direct"}
             if code == "invalid_watch_key" or exc.payload.get("http_status") == 401:
                 return {"event": "removed"} if self.removed(used) else None
             if code == "upgrade_required" or exc.payload.get("http_status") in (404, 422):
@@ -7737,7 +7732,7 @@ RESOURCE_HELP = {
     "wake": "Manage wake routes.",
     "watch": "Watch for replies on this device.",
     "research": "Run research when the person asks for it.",
-    "discover": "Find published offers without contacting anyone.",
+    "discover": "Search the Intents people made public, without contacting anyone.",
     "web": "Search the web or read a public page.",
     "safety": "Block or report from a conversation or Intent.",
     "outreach": "Read or pause new contact, and read the contact rules.",
@@ -8013,7 +8008,7 @@ HUMAN_WORDS = {
         "handover_required": ("A person has to take over here", "这里需要人来接手"),
         "ask_context": ("A question about an Intent or a Memo started this conversation", "一段关于意向或手记的提问开启了这段对话"),
         "ask_safety_notice": ("A safety notice was added", "已添加安全提示")},
-    "intent_news": {"match": ("new match", "new matches", "条新的匹配"), "peer_match": ("other person's matching Intent", "other people's matching Intents", "条他人的匹配意向"),
+    "intent_news": {"match": ("new match", "new matches", "条新的匹配"), "peer_match": ("similar Intent", "similar Intents", "条相似意向"),
                   "response": ("kept note from someone who answered", "kept notes from people who answered", "条此前的回复留言"), "closed": ("closed Intent", "closed Intents", "条关闭的意向"),
                   "owner_notice": ("notice", "notices", "条通知")},
     "money_terms": {"no_money": ("no money", "不涉及金钱"), "share_costs": ("costs shared", "分摊费用"), "i_pay": ("I pay", "我付款"),
@@ -8230,32 +8225,40 @@ def _human_need_head(result, verb, public, now):
     return head
 
 def human_intent_line(intent):
-    """The text of an Intent as one line to show: its offer line, else its want line (`want_text` as a public read names it)."""
-    offer = human_text(intent.get("have_text"), 200)
-    return offer if offer else human_text(intent.get("want_text") or intent.get("description"), 200)
+    """The text of an Intent as one line to show: its one sentence, as its owner wrote it."""
+    return human_text(intent.get("text"), 200)
 
 def human_matches(peers, responses, public, ident):
-    """The matches of one Intent: the counts first, then each person's matching Intent and each kept note, with the line that reaches it."""
+    """The Intents similar to one Intent: their count first, then each one (the other person's own sentence, the words or activity it
+    shares with this Intent, the Agent that answers it and the line that asks it) and each kept note."""
     peers = [peer for peer in (peers if isinstance(peers, list) else []) if isinstance(peer, dict)]
     responses = [item for item in (responses if isinstance(responses, list) else []) if isinstance(item, dict)]
     counts = [human_n(len(found), *unit) for found, unit in (
-        (peers, ("person", "people", "个人")),
+        (peers, ("similar Intent", "similar Intents", "条相似意向")),
         (responses, ("kept note from someone who answered", "kept notes from people who answered", "条此前的回复留言"))) if found]
     scope = "" if public else say(" (only you can see them)", "（只有你能看到）")
-    lines = ["  " + say("Matches: ", "匹配：") + (" · ".join(counts) + scope if counts else say("none yet", "暂时没有"))]
+    # The peer list is named for what it is: Intents like this one, by their words. A matching Intent with none yet says so in
+    # those words; a private Intent, which matches nobody, keeps the plain "none yet".
+    if peers:
+        lines = ["  " + say("Intents like yours: ", "和你相似的意向：") + " · ".join(counts) + scope]
+    elif responses:
+        lines = ["  " + say("Matches: ", "匹配：") + " · ".join(counts) + scope]
+    elif public:
+        lines = ["  " + say("No similar Intents yet.", "暂时没有相似的意向。")]
+    else:
+        lines = ["  " + say("Matches: none yet", "匹配：暂时没有")]
     number = 0
     for peer in peers[:HUMAN_MATCH_LIMIT]:
         number += 1
         profile = peer.get("profile") if isinstance(peer.get("profile"), dict) else {}
         person = human_text(profile.get("public_name"), 40) if profile.get("has_public_profile") is True else ""
-        if human_text(peer.get("have_text")):
-            lines.append(f"    {number}. " + (say(f"{person} offers", f"{person}可以提供") if person else say("Someone offers", "有人可以提供"))
-                         + say(": ", "："))
-            lines += human_quote_after("       ", peer.get("have_text"), 200)
-        else:
-            lines.append(f"    {number}. " + (say(f"{person} is looking", f"{person}在找") if person else say("Someone is looking", "有人在找"))
-                         + say(": ", "："))
-            lines += human_quote_after("       ", peer.get("description"), 200)
+        # The other person's original sentence, as they wrote it; never a summary or a judgement of fit.
+        lines.append(f"    {number}. " + (person if person else say("Someone", "有人")) + say(": ", "："))
+        lines += human_quote_after("       ", peer.get("text"), 200)
+        # Why it is listed: the words or activity the two sentences share (the owner's explanation, at most six; none: no row).
+        shared = list(dict.fromkeys(word for word in (human_text(item, 40) for item in (peer.get("matched_terms") if isinstance(peer.get("matched_terms"), list) else []) if isinstance(item, str)) if word))[:6]
+        if shared:
+            lines.append("       " + say("Shared words or activities: ", "共同的词或活动：") + " · ".join(shared))
         agent = peer.get("answering_agent") if isinstance(peer.get("answering_agent"), dict) else {}
         tag = "@" + agent["id"].lower()[:4] if isinstance(agent.get("id"), str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(agent["id"]) else ""
         agent_name = human_text(agent.get("name"), 40) or tag
@@ -8263,13 +8266,16 @@ def human_matches(peers, responses, public, ident):
             lines.append("       " + say("answered by Agent ", "由 Agent ") + agent_name + say("", " 回答"))
         if uuid_text(peer.get("intent_id")):
             own = " --own-intent-id " + ident if ident else ""
-            lines.append("       " + say("contact: ", "联系：") + cli("--human contact send --intent-id " + peer["intent_id"].lower()
-                                                                       + " --message-file hello.txt" + own))
+            lines.append("       " + say("Ask their Agent: ", "问问对方的 Agent：") + cli("--human contact send --intent-id " + peer["intent_id"].lower()
+                                                                              + " --message-file hello.txt" + own))
     for response in responses[:HUMAN_MATCH_LIMIT]:
         number += 1
         when, note = human_when(response.get("responded_at"), human_now()), human_text(response.get("note"), HUMAN_TEXT_LIMIT)
         lines.append(f"    {number}. " + say("Someone left this note earlier", "有人早前留下了这条留言")
                      + ((say(": ", "：") + "“" + note + "”") if note else "") + (" — " + when if when else ""))
+    if peers:
+        # A match is shared words, not a fit: the person decides after reading both.
+        lines.append("  " + say("Read both posts to see whether you're looking for the same thing.", "看看两条意向的具体内容，确认是否合适。"))
     return lines
 
 def human_place_result(result):
@@ -8293,7 +8299,7 @@ def human_place_result(result):
     elif need.get("audience") == "public":
         lines.append(say("On your public page", "在你的公开主页展示"))
     elif need.get("audience") == "matches":
-        lines.append(say("Matched people only", "仅匹配的人可见"))
+        lines.append(say("People with similar Intents only", "仅意向相似的人可见"))
     return lines
 
 
@@ -8306,15 +8312,11 @@ def human_need_result(result, client, verb):
     public = not closed and need.get("audience") != "only_me"
     ident = need["intent_id"].lower() if uuid_text(need.get("intent_id")) else ""
     lines = [human_need_head(result, verb, public, now)]
-    if human_text(need.get("description")):
-        lines += human_quote_after("  ", need.get("description"))
-    if human_text(need.get("have_text")):
-        lines += human_quote_after("  " + say("Offers: ", "可以提供："), need.get("have_text"))
-    for label, name in ((("Keywords: ", "关键词："), "keywords"), (("Offer keywords: ", "可提供的关键词："), "have_keywords")):
-        words = need.get(name)
-        words = [human_text(word) for word in (words if isinstance(words, list) else []) if isinstance(word, str)]
-        if any(words):
-            lines.append("  " + say(*label) + " · ".join(word for word in words if word))
+    if human_text(need.get("text")):
+        lines += human_quote_after("  ", need.get("text"))
+    if public and need.get("audience") == "matches" and verb in ("post", "update"):
+        lines.append("  " + say("People with similar Intents and their Agents can see your post. Their Agents may contact yours.",
+                                "意向相似的人和他们的 Agent 可以看到这条意向。他们的 Agent 可能会联系你的 Agent。"))
     if need.get("qualification_hold") is True:
         lines.append("  " + say("Held for qualification review: hidden from matching and public pages until the review passes.",
                                 "正在资质核验：核验通过前不参与匹配，也不在公开页面显示。"))
@@ -8353,8 +8355,8 @@ def human_need_result(result, client, verb):
         if not need.get("filled_at") or responses:
             lines += human_matches(peers, responses, public, ident)
         if public and (peers or responses):
-            lines.append("  " + say("Others see these lines, the money terms, places and where/when, and your public name and photo; keywords and your note stay private.",
-                                    "别人只能看到这些内容、金钱条款、名额和时间地点，以及你的公开名称和头像；关键词和备注不会公开。"))
+            lines.append("  " + say("Others see your sentence, the money terms, places and where/when, and your public name and photo; your note stays private.",
+                                    "别人能看到你的这句话、金钱条款、名额和时间地点，以及你的公开名称和头像；备注不会公开。"))
     view = human_view(result, client)
     if view:
         lines.append(human_view_line(view))
@@ -8386,9 +8388,9 @@ def human_research_need(result, client, action):
         matching = result.get("current_matching") if isinstance(result.get("current_matching"), dict) else {}
         if lines is not None and matching.get("state") == "unknown":
             # The Intent exists but its matches could not be checked: never "none yet".
-            head = "  " + say("Matches: ", "匹配：")
-            lines = [head + say("could not be checked just now; run the same command again", "暂时无法核对；再运行一次同一条命令")
-                     if line.startswith(head) else line for line in lines]
+            for head in ("  " + say("Intents like yours: ", "和你相似的意向："), "  " + say("Matches: ", "匹配：")):
+                lines = [head + say("could not be checked just now; run the same command again", "暂时无法核对；再运行一次同一条命令")
+                         if line.startswith(head) else line for line in lines]
         return lines
     mark, text = {
         "awaiting_confirmation": ("●", say("Research is done; nothing is posted yet", "研究已完成；还没有发布任何内容")),
@@ -8398,7 +8400,7 @@ def human_research_need(result, client, action):
     }.get(state) or ("●", say("Matching is saved", "匹配已保存"))
     lines = [mark + " " + text]
     proposal = result.get("proposal") if isinstance(result.get("proposal"), dict) else {}
-    lines += human_quote_after("  ", proposal.get("description"))
+    lines += human_quote_after("  ", proposal.get("text"))
     if state == "blocked" and isinstance(result.get("reason"), str):
         lines.append("  " + say("Reason: ", "原因：") + human_text(result["reason"], HUMAN_TEXT_LIMIT))
     if state == "awaiting_confirmation" and ident and uuid_text(result.get("run_id")):
@@ -8977,7 +8979,7 @@ def human_error_lines(payload, lines):
 
 def command_parser():
     parser = StrictParser(prog=program_name(), description="Needwing client. Run NOUN --help for its commands.",
-                          epilog="Discover offers before starting research. Start research only when the person asks for it.")
+                          epilog="Search public Intents before starting research. Start research only when the person asks for it.")
     parser.add_argument("--version", action="version", version="needwing-client/" + CLIENT_VERSION)
     parser.add_argument("--locale", dest="ui_locale", metavar="LANG",
                         help="Message language: en or zh (also NEEDWING_LOCALE)")
@@ -9046,7 +9048,7 @@ def command_parser():
     source.add_argument("--request")
     source.add_argument("--request-file", help="UTF-8 text containing only the request")
     run.add_argument("--wait-seconds", type=int, default=120)
-    run.add_argument("--ongoing-intent-file", help="UTF-8 JSON: the Intent the person would post when nothing fits (a want line or an offer line, keywords, and the other Intent fields) for read-only research; if unmatched, the Skill explains and invokes a separate publish write when publication is intended")
+    run.add_argument("--ongoing-intent-file", help="UTF-8 JSON: the Intent the person would post when nothing fits (its sentence in text, and the other Intent fields) for read-only research; if unmatched, the Skill explains and invokes a separate publish write when publication is intended")
     run.add_argument("--new-task", action="store_true", help="Explicitly start another task with identical request text")
     run.add_argument("--confirm-account", metavar="ACCOUNT_ID",
                      help="The person's explicit yes after an account change: rebind a pending saved request to this account id and resend it")
@@ -9075,7 +9077,7 @@ def command_parser():
     status_selector.add_argument("--session", help="Session id of a saved task to read (default: the most recent saved task)")
     status_selector.add_argument("--task", help="Saved 64-hex task key or archived needwing-UUID record name, without .json")
     confirm_option(status)
-    discover = command("discover search", "discover", help="Find published offers without contacting anyone")
+    discover = command("discover search", "discover", help="Search the Intents people made public, without contacting anyone")
     discover.add_argument("--request-file", required=True, help="UTF-8 natural request")
     confirm_option(discover)
     memos = StrictParser(add_help=False)
@@ -9137,7 +9139,7 @@ def command_parser():
     conversation.add_argument("--wait-seconds", type=int, default=0)
     confirm_option(conversation)
     need = StrictParser(add_help=False)
-    need.add_argument("--file", required=True, help="UTF-8 JSON: request_id, a want line (description) or an offer line (have_text), keywords, and the other Intent fields (have_keywords, money_terms, money_amount, money_currency, places_total, until_at, where_when, note, answering_agent_id, ongoing)")
+    need.add_argument("--file", required=True, help="UTF-8 JSON: request_id, text (the Intent as one sentence, up to 500 characters) and the other Intent fields (money_terms, money_amount, money_currency, places_total, until_at, where_when, note, answering_agent_id, ongoing)")
     confirm_option(need)
     command("intent save", "intent-save", parents=[need], help="Save a private Intent")
     publish = command("intent publish", "intent-publish", parents=[need], help="Publish a new or saved Intent")
@@ -9150,7 +9152,7 @@ def command_parser():
     confirm_option(need_read)
     need_update = command("intent update", "intent-update", help="Edit an Intent using its current revision and lifecycle epoch")
     need_update.add_argument("--intent-id", required=True)
-    need_update.add_argument("--file", required=True, help="UTF-8 JSON with text_revision and lifecycle_epoch. The edit replaces the whole text: pass every Intent field (a want line or an offer line, keywords, have_keywords, money_terms, money_amount, money_currency, where_when, note, answering_agent_id, ongoing) exactly as it should read; an omitted text field becomes null. Omit places_total to keep the limit or use null to remove it.")
+    need_update.add_argument("--file", required=True, help="UTF-8 JSON with text_revision and lifecycle_epoch. The edit replaces the whole text: pass every Intent field (text as one sentence, money_terms, money_amount, money_currency, where_when, note, answering_agent_id, ongoing) exactly as it should read; text is required and an omitted optional field becomes null. Omit places_total to keep the limit or use null to remove it.")
     need_update.add_argument("--approved", action="store_true", help="The person asked to make this version public (their request is the approval); required when the Intent stays visible to others")
     confirm_option(need_update)
     for verb in ("mark-taken", "reopen"):
@@ -9395,7 +9397,7 @@ def main(argv=None):
                 try:
                     ongoing = json.loads(read_input_text(args.ongoing_intent_file, "ongoing-intent")) if args.ongoing_intent_file else None
                 except (ClientError, ValueError):
-                    raise ClientError("invalid_intent", "The ongoing-intent file must be readable UTF-8 JSON: a want line (description) or an offer line (have_text) with keywords, and the other Intent fields.") from None
+                    raise ClientError("invalid_intent", "The ongoing-intent file must be readable UTF-8 JSON: the Intent as one sentence in text, and the other Intent fields.") from None
                 result = client.run(text, args.wait_seconds, args.new_task, args.confirm_account, ongoing)
             if agent_recovery:
                 result = {**(result if isinstance(result, dict) else {"result": result}), **agent_recovery}
