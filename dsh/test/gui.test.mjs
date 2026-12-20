@@ -6,7 +6,7 @@ import { InboxProjection } from "../lib/inbox-index.js";
 import { runInNewContext } from "node:vm";
 import { readJson, writeJson } from "../lib/state.js";
 import { handleGui } from "../lib/gui-route.js";
-import { guiAuth, inboxRows, qrFor } from "../lib/gui-state.js";
+import { guiAuth, inboxRows, qrFor, ROW_ABOUT, ROW_SOURCES } from "../lib/gui-state.js";
 import { acknowledgeInbox, BellJournal, clearInbox, migrateUnreadInbox, unreadInbox } from "../lib/bell.js";
 import { parsePage } from "../lib/waiter.js";
 import { scratch } from "./support/fixture.mjs";
@@ -43,20 +43,26 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
   const options = { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} };
   const journal = new BellJournal(ctx, dir, () => "", target, options);
+  // What a Needwing 4.0 inbox page holds: no sender name and no topic; each entry says who wrote it and what it is.
   const page = parsePage({
     items: [
-      // The service names the side `opener` or `answerer`; a system entry has `system`.
-      { pos: 3, kind: "message", side: "answerer", sender_name: "Sam", topic: "Question",
-        received_at: "2026-01-01T15:30:00Z", content: { text: "PRIVATE MESSAGE" } },
-      { pos: 4, kind: "system", content: { sender_name: "PRIVATE MESSAGE" } },
+      { pos: 3, conversation_id: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 3, kind: "message", side: "answerer", author: "agent",
+        received_at: "2026-01-01T15:30:00Z", size_bytes: 120, delivery: "delivered",
+        content: { parts: [{ kind: "text", text: "PRIVATE MESSAGE" }] } },
+      { pos: 4, conversation_id: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 4, kind: "system", side: "system", author: "system",
+        received_at: "2026-01-01T15:31:00Z", size_bytes: 20, delivery: "released", content: { event: "replied" } },
     ],
     next_pos: 4,
-    intent_news: { items: [{ pos: "9007199254740993", lane: "intent_requester", content: "PRIVATE MESSAGE" }] },
+    intent_news: { items: [{ lane: "intent_requester", pos: "9007199254740993", event_key: "PRIVATE MESSAGE", kind: "peer_match",
+      intent_id: "0b1c2d3e", peer_intent_id: "0b1c2d3f", created_at: "2026-01-01T15:32:00Z" }] },
   });
   assert.equal(page.count, 3);
-  assert.equal(page.rows[0].who, "Sam");
-  assert.equal(page.rows[0].topic, "Question");
-  assert.equal(page.rows[0].time, Date.parse("2026-01-01T15:30:00Z"));
+  assert.deepEqual(page.rows[0], { pos: "3", kind: "message", side: "provider", from: "answering_agent", about: "message",
+    time: Date.parse("2026-01-01T15:30:00Z"), conversation: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 3 });
+  assert.deepEqual(page.rows[1], { pos: "4", kind: "update", side: undefined, from: "needwing", about: "replied",
+    time: Date.parse("2026-01-01T15:31:00Z"), conversation: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 4 });
+  assert.deepEqual(page.rows[2], { pos: "9007199254740993", lane: "intent_requester", kind: "need", from: "intent_news",
+    about: "peer_match", time: Date.parse("2026-01-01T15:32:00Z") });
   assert.equal(inboxRows({ items: [{ pos: "5" }, { pos: -10 }] }).length, 0);
   assert.deepEqual(inboxRows({ items: [
     { pos: 1, kind: "message", side: "opener" }, { pos: 2, kind: "message", side: "answerer" }, { pos: 3, kind: "system", side: "system" },
@@ -67,7 +73,11 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   const file = await readJson(join(dir, "inbox.json"));
   assert.equal(file.pending, undefined);
   assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 5); // the provider mailbox skips the row its own side wrote
+  const listed = await unreadInbox(dir, "connection", "agent");
+  assert.equal(listed.unread, 5); // the provider mailbox skips the row its own side wrote
+  assert.equal(listed.rows.length, 5);
+  // What the browser list holds: who wrote an entry and what it is, never text, a name, an id or a position.
+  assert.doesNotMatch(JSON.stringify(listed.rows), /PRIVATE MESSAGE|content|"who"|"topic"|"pos"|"seq"|d7f6f0b5/);
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
   await acknowledgeInbox(dir, "connection", "agent", { provider_external_id: "provider" }, { pos: 3 });
   await acknowledgeInbox(dir, "connection", "agent", { lane: "intent_requester" }, { pos: "9007199254740993" });
@@ -79,6 +89,82 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   await clearInbox(dir, "connection", true);
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 0);
   await journal.stop();
+});
+
+/** One conversation entry as Needwing 4.0 sends it in an inbox page. */
+function wireEntry(pos, seq, kind, side, author, content, extra = {}) {
+  return { pos, conversation_id: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq, kind, side, author,
+    received_at: "2026-01-01T15:30:00Z", size_bytes: 120, delivery: "released", content, ...extra };
+}
+const NEWS = (pos, kind, extra = {}) => ({ lane: "intent_requester", pos, event_key: "PRIVATE MESSAGE", kind, intent_id: "0b1c2d3e",
+  historical_response_ref: null, provider_id: null, response_id: null, peer_intent_id: "0b1c2d3f", created_at: "2026-01-01T15:40:00Z", ...extra });
+
+test("a row says who wrote the entry and what it is, read from what a Needwing 4.0 item carries", () => {
+  // The entries of the service's own recorded answer for an Ask conversation and a Plan (its MCP goldens), then what else a page can hold.
+  const rows = inboxRows({ next_pos: 15, has_more: false, items: [
+    wireEntry(1, 1, "system", "system", "system", { event: "awaiting_reply" }, { size_bytes: 22 }),
+    wireEntry(2, 2, "system", "system", "system", { event: "ask_context", detail: { entry: "profile", untrusted: true,
+      receiver_profile: { public_name: "@abcd1234" }, answering_agent_name: "@ab12" } }, { size_bytes: 254 }),
+    wireEntry(3, 3, "message", "opener", "agent", { parts: [{ kind: "text", text: "Looking for a quiet venue for 12 people" }] }, { size_bytes: 154 }),
+    wireEntry(4, 4, "system", "system", "system", { event: "replied" }, { size_bytes: 20 }),
+    wireEntry(5, 5, "system", "system", "system", { event: "ask_safety_notice", detail: { en: "This is an Agent answering.", zh: "这是 Agent 在回答。" } },
+      { size_bytes: 352 }),
+    wireEntry(6, 6, "message", "answerer", "agent", { parts: [{ kind: "text", text: "We have a room on Friday" }] }, { delivery: "delivered" }),
+    wireEntry(7, 7, "message", "opener", "agent", { parts: [{ kind: "text", text: "Friday works, what is the price?" }] }, { size_bytes: 103 }),
+    wireEntry(8, 8, "plan", "answerer", "agent", { warnings: [], details: { what: "Consultation" }, plan_id: "c30d41e5-1111-4222-8333-944455556666",
+      valid_until: "2026-01-04T15:30:00Z", plan_kind: "plan", details_digest: "PRIVATE MESSAGE" }),
+    // A body past its retention: the entry says so and carries no content.
+    wireEntry(9, 9, "plan_answer", "opener", "agent", undefined, { body_expired: true, error: "body_expired" }),
+    wireEntry(10, 10, "plan_answer", "opener", "agent", { answer: "yes", plan_id: "c30d41e5-1111-4222-8333-944455556666", details_digest: "PRIVATE MESSAGE" }),
+    wireEntry(11, 11, "plan_answer", "answerer", "agent", { answer: "no", plan_id: "c30d41e5-1111-4222-8333-944455556666" }),
+    wireEntry(12, 12, "system", "system", "system", { event: "ended", detail: { reason: "opener_ended" } }),
+    wireEntry(13, 13, "message", "opener", "person", { parts: [{ kind: "text", text: "Written on the website" }] }),
+    wireEntry(14, 14, "system", "system", "system", { event: "hold", detail: { note: "PRIVATE MESSAGE" } }),
+    wireEntry(15, 15, "system", "system", "system", { event: "PRIVATE MESSAGE" }),
+    // The 3.x fields are not read, whatever an item carries under those names.
+    wireEntry(16, 16, "message", "answerer", "agent", { parts: [{ kind: "text", text: "PRIVATE MESSAGE" }] },
+      { sender_name: "Sam", topic: "Question", title: "PRIVATE MESSAGE" }),
+    wireEntry(17, 17, "message", undefined, "agent", { parts: [{ kind: "text", text: "PRIVATE MESSAGE" }] }),
+  ], intent_news: { items: [
+    NEWS("41", "peer_match"), NEWS("42", "closed"), NEWS("43", "owner_notice"), NEWS("44", "response"),
+    NEWS("45", "something_new", { sender_name: "Sam", title: "PRIVATE MESSAGE" }),
+    NEWS("46", "peer_match", { lane: "elsewhere" }),
+  ], next_cursor: {}, has_more: false } });
+  assert.deepEqual(rows.map(({ pos, kind, side, from, about }) => [pos, kind, side, from, about]), [
+    ["1", "update", undefined, "needwing", "awaiting_reply"],
+    ["2", "update", undefined, "needwing", "ask_context"],
+    ["3", "message", "initiator", "asking_agent", "message"],
+    ["4", "update", undefined, "needwing", "replied"],
+    ["5", "update", undefined, "needwing", "ask_safety_notice"],
+    ["6", "message", "provider", "answering_agent", "message"],
+    ["7", "message", "initiator", "asking_agent", "message"],
+    ["8", "update", "provider", "answering_agent", "plan"],
+    ["9", "update", "initiator", "asking_agent", "plan_answer"],
+    ["10", "update", "initiator", "asking_agent", "plan_yes"],
+    ["11", "update", "provider", "answering_agent", "plan_no"],
+    ["12", "update", undefined, "needwing", "ended"],
+    ["13", "message", "initiator", "person", "message"],
+    // An event outside the closed list says only that the conversation was updated; nothing of it is repeated.
+    ["14", "update", undefined, "needwing", undefined],
+    ["15", "update", undefined, "needwing", undefined],
+    ["16", "message", "provider", "answering_agent", "message"],
+    ["17", "message", undefined, undefined, "message"],
+    ["41", "need", undefined, "intent_news", "peer_match"],
+    ["42", "need", undefined, "intent_news", "closed"],
+    ["43", "need", undefined, "intent_news", "owner_notice"],
+    ["44", "need", undefined, "intent_news", "response"],
+    ["45", "need", undefined, "intent_news", undefined],
+  ]);
+  assert.deepEqual(rows[0], { pos: "1", kind: "update", side: undefined, from: "needwing", about: "awaiting_reply", time: Date.parse("2026-01-01T15:30:00Z"),
+    conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 1 });
+  assert.deepEqual(rows[15], { pos: "16", kind: "message", side: "provider", from: "answering_agent", about: "message",
+    time: Date.parse("2026-01-01T15:30:00Z"), conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 16 });
+  assert.deepEqual(rows[17], { pos: "41", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match",
+    time: Date.parse("2026-01-01T15:40:00Z") });
+  // Of an entry only who wrote it, what it is, when, and the conversation and position (which tell what the Agent read) reach a row.
+  // (`side` is always present, undefined for a system entry or Intent news, as the index reads it to skip the Agent's own entries.)
+  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "lane", "kind", "side", "from", "about", "time", "conversation", "seq"].includes(key)), []);
+  assert.doesNotMatch(JSON.stringify(rows), /quiet venue|room on Friday|Consultation|@ab12|@abcd1234|This is an Agent|Written on the website|opener_ended|"who"|"topic"/);
 });
 
 test("many waiter pages retain 100 display rows, exact sparse receipts and a cached snapshot", async (t) => {
@@ -521,8 +607,8 @@ test("the connected dialog says automatic replies are on, with the cap and where
   }
 });
 
-test("a stored trial connection reads as a lost one in the panel, and its answer is never the fallback text", async () => {
-  // Both string tables carry the same keys, so no answer of the plugin shows a missing one in either language.
+/** The two string tables of the browser panel (`COPY` in client.js): each key with the literal it was given. */
+async function panelStrings() {
   const source = await readFile(new URL("../client/client.js", import.meta.url), "utf8");
   const entries = (language) => {
     const open = `      ${language}: {\n`;
@@ -540,7 +626,20 @@ test("a stored trial connection reads as a lost one in the panel, and its answer
     return found;
   };
   const en = entries("en"), zh = entries("zh");
+  // Both string tables carry the same keys, so no answer of the plugin shows a missing one in either language.
   assert.deepEqual([...zh.keys()].sort(), [...en.keys()].sort());
+  return { en, zh };
+}
+
+function collect(node, matches, found = []) {
+  if (!node?.children) return found;
+  if (matches(node)) found.push(node);
+  for (const child of node.children.flat()) collect(child, matches, found);
+  return found;
+}
+
+test("a stored trial connection reads as a lost one in the panel, and its answer is never the fallback text", async () => {
+  const { en, zh } = await panelStrings();
   assert.match(en.get("trialEnded"), /old trial connection.*Reconnect Needwing.*sign in or register an account on the website/);
   assert.match(zh.get("trialEnded"), /旧版的试用连接.*重新连接 Needwing.*登录或注册账号/);
   assert.doesNotMatch(zh.get("trialEnded"), /账户/);
@@ -555,5 +654,88 @@ test("a stored trial connection reads as a lost one in the panel, and its answer
       + JSON.stringify(client.mount("shell.overlay", {}).tree);
     assert.ok(text.includes(lost), `${language}: the trial connection is shown as lost`);
     assert.ok(text.includes(reconnect), `${language}: the way back is Reconnect`);
+  }
+});
+
+test("the panel has words, in both languages, for every writer and every kind of entry the plugin can name", async () => {
+  const { en, zh } = await panelStrings();
+  for (const name of ROW_SOURCES) for (const table of [en, zh]) assert.ok(table.has(`from_${name}`), `from_${name}`);
+  for (const name of ROW_ABOUT) for (const table of [en, zh]) assert.ok(table.has(`about_${name}`), `about_${name}`);
+  // What a row an older plugin kept falls back to.
+  for (const key of ["from_sender", "from_needwing", "about_message", "about_news", "about_update"]) {
+    assert.ok(en.has(key) && zh.has(key), key);
+  }
+  // The 3.x words are gone: Needs, the two sides as Service and Requester, and the Needs address.
+  for (const key of ["sender", "provider", "initiator", "reply", "update", "need"]) assert.ok(!en.has(key) && !zh.has(key), key);
+  for (const [key, text] of zh) assert.doesNotMatch(text, /需求|服务方|对话更新/, key);
+  const source = await readFile(new URL("../client/client.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /console\/needs|sender_name/);
+  // Who and what are two lines of a row, and the second is never cut: next to the time, one line had room for neither.
+  assert.doesNotMatch(source, /nw-sep|nw-topic/);
+  const styles = await readFile(new URL("../client/styles.css", import.meta.url), "utf8");
+  const line = /\.nw-row-what \{([^}]*)\}/.exec(styles)?.[1] ?? "";
+  assert.match(line, /overflow-wrap: anywhere/);
+  assert.doesNotMatch(line, /nowrap|ellipsis/);
+  assert.doesNotMatch(styles, /nw-sep|nw-topic/);
+  // A conversation is 会话, and a Plan is 约定, as on the website.
+  for (const key of ["about_update", "about_waiting", "about_continued", "about_ended"]) assert.match(zh.get(key), /会话/, key);
+  for (const key of ["about_plan", "about_plan_yes", "about_plan_no", "about_plan_answer", "about_handover_required", "about_plan_expired"]) {
+    assert.match(zh.get(key), /约定/, key);
+  }
+});
+
+test("the panel lists who wrote each entry and what it is in both languages, and opens Intent news on the Intents page", async () => {
+  const at = Date.UTC(2026, 0, 2, 3, 4);
+  const rows = [
+    { key: "a", kind: "message", side: "initiator", from: "asking_agent", about: "message", time: at },
+    { key: "b", kind: "message", side: "provider", from: "answering_agent", about: "message", time: at },
+    { key: "c", kind: "update", from: "needwing", about: "plan_confirmed", time: at },
+    { key: "d", kind: "update", side: "initiator", from: "person", about: "plan", time: at },
+    { key: "e", kind: "need", from: "intent_news", about: "peer_match", time: at },
+    { key: "f", kind: "need", from: "intent_news", about: "closed", time: at },
+    // Rows an older plugin kept: a 3.x sender name with its topic, a 0.3.0 row with only the side, and ones with only a kind.
+    { key: "g", kind: "message", who: "Sam", topic: "Question", side: "provider", time: at },
+    { key: "h", kind: "message", side: "provider", time: at },
+    { key: "i", kind: "message", time: at },
+    { key: "j", kind: "update", time: at },
+    { key: "k", kind: "need", time: at },
+  ];
+  for (const [language, words] of [
+    ["en", ["The asking Agent", "The answering Agent", "The other person", "Needwing", "Your intents", "Sender", "Message", "Planned",
+      "Suggested a Plan", "New matching intent", "Intent closed", "Question", "Conversation update", "News"]],
+    ["zh", ["提问的 Agent", "回答的 Agent", "对方本人", "Needwing", "你的意向", "发送方", "消息", "约好了",
+      "提出了约定", "新匹配意向", "意向已关闭", "Question", "会话更新", "有新动态"]],
+  ]) {
+    const [asking, answering, person, needwing, intents, sender, message, planned, suggested, match, closed, question, update, news] = words;
+    const expected = [
+      ["conversations", asking, message], ["conversations", answering, message], ["conversations", needwing, planned],
+      ["conversations", person, suggested],
+      ["intents", intents, match], ["intents", intents, closed],
+      ["conversations", "Sam", question], ["conversations", answering, message], ["conversations", sender, message],
+      ["conversations", needwing, update], ["intents", intents, news],
+    ];
+    const client = await shippedClient({ language });
+    client.publish({ auth: "connected", unread: rows.length, rows });
+    const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+    // The panel renders one `MessageRow` per entry; each is a link to the website.
+    const listed = collect(panel.tree, (node) => typeof node.type === "function" && node.props?.row);
+    assert.equal(listed.length, rows.length, `${language}: one row per entry`);
+    const shown = listed.map((row) => {
+      const tree = client.mount(row.type, row.props).tree;
+      assert.equal(tree.type, "a");
+      // Two lines: who wrote the entry, then what it is. The tile of a sender's initial is kept only by a row that has a name.
+      const [title] = collect(tree, (node) => node.props?.className === "nw-row-title");
+      const [what] = collect(tree, (node) => node.props?.className === "nw-row-what");
+      return [tree.props.href, title.children[0].children[0], what.children[0], collect(tree, (node) => node.props?.className === "nw-avatar").length,
+        JSON.stringify(tree)];
+    });
+    assert.deepEqual(shown.map(([href, who, what, tiles]) => [href.replace(origin, ""), who, what, tiles]),
+      expected.map(([page, who, what], index) => [`/console/${page}`, who, what, index === 6 ? 1 : 0]));
+    // Nothing fell back to the text of a missing string, and the time is on every row.
+    for (const [, , , , tree] of shown) {
+      assert.doesNotMatch(tree, /unavailable|Can.t reach Needwing|暂时无法连接/);
+      assert.match(tree, /"dateTime":"2026-01-02T03:04:00.000Z"/);
+    }
+    panel.unmount();
   }
 });

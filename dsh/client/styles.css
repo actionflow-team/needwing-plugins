@@ -193,8 +193,8 @@ button.nw-row:hover, a.nw-row:hover { background: var(--nw-hover); cursor: point
 .nw-row-body { flex: 1; min-width: 0; display: grid; }
 .nw-row-title { display: flex; gap: var(--nw-space-1); min-width: 0; font-weight: 500; }
 .nw-row-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nw-row-title .nw-sep { color: var(--nw-text-3); font-weight: 400; flex: none; }
-.nw-row-title .nw-topic { font-weight: 400; color: var(--nw-text-2); }
+/* The second line of an entry: what it is, in the panel's secondary type. It wraps rather than cut the end of a sentence. */
+.nw-row-what { min-width: 0; color: var(--nw-text-2); font-size: var(--nw-text-secondary); line-height: var(--nw-lh-secondary); overflow-wrap: anywhere; }
 .nw-row-desc { color: var(--nw-text-3); font-size: var(--nw-text-meta); line-height: var(--nw-lh-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nw-row-trail { display: inline-flex; align-items: center; gap: var(--nw-space-2); flex: none; align-self: flex-start; padding-top: 2px; color: var(--nw-text-3); font-size: var(--nw-text-meta); }
 .nw-unread { width: var(--nw-space-2); height: var(--nw-space-2); border-radius: 50%; background: var(--nw-wait); }
