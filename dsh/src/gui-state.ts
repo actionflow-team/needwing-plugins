@@ -33,7 +33,8 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
     rows.push({
       pos: String(entry.pos),
       kind: entry.kind === "message" ? "message" : "update",
-      side: entry.side === "provider" || entry.side === "initiator" ? entry.side : undefined,
+      // The service names an entry's side `opener` or `answerer` (a system entry has `system`); the plugin keeps its own two names.
+      side: entry.side === "opener" ? "initiator" : entry.side === "answerer" ? "provider" : undefined,
       who: displayLabel(entry.sender_name),
       topic: displayLabel(entry.topic),
       time: Number.isFinite(time) ? time : undefined,

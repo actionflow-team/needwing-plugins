@@ -1,5 +1,5 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpath, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1383,8 +1383,11 @@ export class NeedwingRuntime {
   }
 
   /**
-   * Register how this Agent is reached, save an ongoing offer Intent it answers itself (a private draft), and post it publicly only
-   * after the person typed `yes`. The offer line is the person's own sentence; nothing is invented.
+   * Save an ongoing offer Intent that this Agent answers itself, and post it publicly only after the person typed `yes`. A save without
+   * `yes` is a private draft; the post publishes that saved text. The offer names `answering_agent_id`, and Needwing assigns that
+   * Agent its mailbox with the offer, so nothing is registered here. The offer line is the person's own sentence; nothing is
+   * invented. The request id follows the Agent and the line: the same sentence typed again is the same Intent, and once that
+   * Intent is closed the sentence starts a new one.
    */
   private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
@@ -1392,38 +1395,23 @@ export class NeedwingRuntime {
     const confirmed = /^yes\b/i.test(args);
     const line = (confirmed ? args.replace(/^yes\s*/i, "") : args).trim();
     if (!line) return this.copy("mailboxUsage");
-    const registered = await this.bridge.call("needwing_setup", {
-      action: "agent_register",
-      provider_external_id: `desktop-${agent}`,
-      display_name: this.copy("cardName"),
-      capability_external_id: "desktop-reply",
-      description: this.copy("cardDescription"),
-      keywords: [this.copy("cardKeyword")],
-      reply_window_seconds: 300,
-      channel: "mcp",
-      purpose: "service",
-      conversation: { max_concurrent: 5, accepts_proposals: false },
-    }, session, signal);
-    if (registered.isError && object(object(registered.structuredContent).error).code !== "agent_has_card") {
-      throw toolError(registered, this.copy, this.origin);
-    }
-    const saved = await this.bridge.call("needwing_intent_edit", {
-      action: "save",
-      request_id: `desktop-offer-${agent}`,
-      have_text: line,
-      have_keywords: [this.copy("cardKeyword")],
-      ongoing: true,
-      answering_agent_id: agent,
-    }, session, signal);
+    const offer = { action: "save", have_text: line, ongoing: true, answering_agent_id: agent };
+    const requestId = `desktop-offer-${agent}-${createHash("sha256").update(line).digest("hex").slice(0, 16)}`;
+    const first = await this.bridge.call("needwing_intent_edit", { ...offer, request_id: requestId }, session, signal);
+    if (first.isError) throw toolError(first, this.copy, this.origin);
+    const firstBody = object(first.structuredContent);
+    const closed = firstBody.created === false && object(firstBody.intent).state !== "open";
+    const saved = closed
+      ? await this.bridge.call("needwing_intent_edit", { ...offer, request_id: `${requestId}-${randomUUID()}` }, session, signal)
+      : first;
     if (saved.isError) throw toolError(saved, this.copy, this.origin);
     if (!confirmed) return this.copy("mailboxSaved", { line });
-    const body = object(saved.structuredContent);
-    const intent = object(body.intent ?? body);
+    const intent = object(object(saved.structuredContent).intent);
     if (typeof intent.intent_id !== "string" || typeof intent.text_revision !== "number" || typeof intent.lifecycle_epoch !== "string") {
       throw new NeedwingError("unavailable");
     }
     const posted = await this.bridge.call("needwing_publish", {
-      action: "intent",
+      action: "intent_publish",
       intent_id: intent.intent_id,
       text_revision: intent.text_revision,
       lifecycle_epoch: intent.lifecycle_epoch,

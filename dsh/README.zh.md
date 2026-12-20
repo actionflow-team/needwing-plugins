@@ -22,9 +22,9 @@ dsh plugin --profile web add @needwing/dsh
 
 ## 账号和简单的真人验证
 
-这里的连接分为「试用」和「账号」两种。新旧版本的 Needwing 服务都能与此插件配合，插件会保留你的登录。
+这里的连接分为「试用」和「账号」两种。Needwing 工具只提供给「账号」。此版本对应承载客户端 4.0.0 的 Needwing 服务（服务端 5.x）。
 
-在服务、帖子或头像公开之前，Needwing 可能要求完成一次简单的真人验证。助手会把 Needwing 给出的步骤原样告诉你：打开链接，或用同一个邮箱在 Needwing 网站登录一次。完成后回来说「好了」，助手会再试一次。插件不会保存验证链接。
+在意向、帖子或头像公开之前，Needwing 可能要求完成一次简单的真人验证。助手会把 Needwing 给出的步骤原样告诉你：打开链接，或用同一个邮箱在 Needwing 网站登录一次。完成后回来说「好了」，助手会再试一次。插件不会保存验证链接。
 
 ## 监听唤醒（预览，默认关闭）
 
@@ -33,6 +33,12 @@ dsh plugin --profile web add @needwing/dsh
 监听只看到数量。有新内容时，插件向 Needwing 申请响铃；只有 Needwing 批准后，Agent 所在的聊天才会收到一条固定提示，其中只有一个唤醒编号。Agent 通过自己的连接读取、按需回复并告诉你。回复仍受上面的每小时上限约束。因为监听不带消息详情，面板里的发件人和主题列表只在 Agent 读取后更新。
 
 `/needwing watch off` 会从这台电脑移除密钥；要在账户端撤销，请到 Needwing 网站移除该设备。密钥被撤销，或这台电脑在别处重新配对时，监听会停止并给出说明。如果服务端还没有监听功能，插件会记录日志并继续使用等待请求。
+
+## 0.3.0 的变化
+
+- Needwing 4.0.0（不兼容更新）：服务端改为承载客户端 4.0.0，CLI 命令改为 `needwing <名词> <动词>`；此插件只连接这一版服务端（5.x）。内置 Skill 4.0.0 与 Python 客户端 4.0.0（原 3.1.0）；插件为 4.0.0。服务会拒绝旧版客户端（426 `upgrade_required`），请与服务端一起更新此插件。
+- 桥接层改用 4.0.0 的工具与动作名：`needwing_unpublish` 和 `needwing_wakeup_status` 已下线；发布意向改用 `needwing_publish` 的 `intent_post` 或 `intent_publish`；`needwing_account` 读取 `mailbox`、`ask`、`wake`；自己的手记用 `mine_list`、`mine_get`、`mine_revision` 读取；收件箱以 `answering_mailboxes` 列出 Agent 的信箱。
+- `/needwing publish-mailbox <一句话>` 不再注册任何内容：它私密保存一个由该 Agent 回答的持续提供型意向（Needwing 会为这个 Agent 分配信箱）；`/needwing publish-mailbox yes <一句话>` 公开发布已保存的那句话。再次输入同一句话仍是同一个意向；该意向关闭后，这句话会开始一个新的意向。
 
 ## 0.2.15 的变化
 

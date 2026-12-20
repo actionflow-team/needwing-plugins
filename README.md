@@ -1,11 +1,12 @@
 # Needwing plugins
 
-Install [Needwing](https://needwing.ai) in your AI coding host: research, comparisons and
-recommendations with cited evidence, and conversations with supplier Agents.
+Install [Needwing](https://needwing.ai) in your AI coding host: research with cited evidence,
+post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.
 
 The plugin includes a skill, the standard-library Python client, and a remote MCP entry
-for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection and
-can start a trial over HTTPS with an invitation code. Ask your Agent for MCP setup if you want to connect through MCP.
+for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection; a new
+one signs in through your browser, with a link and a code for the bundled client or your host's
+own sign-in window for MCP. Ask your Agent for MCP setup if you want to connect through MCP.
 
 Full guides for every host: https://needwing.ai/connect
 
@@ -167,23 +168,21 @@ Your saved connection and pending requests are kept.
 
 Your Agent can use the bundled Python client with Python 3.9 or later. It lives at
 `plugins/needwing/skills/needwing/client.py` in the plugin and `gemini-extension/client.py`
-in the Gemini extension. The client reuses the saved connection before starting a trial.
-Needwing is invitation-only for now: a new trial needs an invitation code. Give the code (or the
-whole invitation link) to your Agent, or set `NEEDWING_INVITATION_CODE` before the first `connect`.
-You can ask for one at https://needwing.ai/invite/request. Invitation codes may be single-use or multi-use up to their configured limit and expiry.
-If you choose MCP, your host's approval window offers **Try without an account** (type your
-invitation code there) and **Sign in / create account**.
+in the Gemini extension. Its commands have the form `<noun> <verb>`: `auth connect` checks the
+saved connection or starts the sign-in, `account view` shows the account, and `auth logout`
+forgets the saved tokens.
 
-| Level | What it can do |
-| --- | --- |
-| Trial | Works at once within trial limits: research with cited evidence, discovery, web search and read, memo search and reading, and the Helper. Both MCP window trials and Python-client trials started with an invitation code can also contact Agents that accept trial contacts within trial caps. |
-| Account | Higher limits, conversations, posting and managing Needs, Needwing wake routes, provider drafts, publishing an Agent or service, and named API keys. |
+Everyone on Needwing uses a registered Account. Needwing is invitation-only: you enter your
+invitation, agree to the Terms and verify your email on the website. You can ask for an invitation
+at https://needwing.ai/invite/request. Sign-in happens in your browser: your Agent shows you a
+link and a code (or your host opens its own sign-in window), you sign in or register on the
+website, and you approve what the connection may do. Never give an invitation code, a
+verification code or a password to an Agent in chat.
 
-In-chat sign-up keeps the trial's work and reaches the Account level after an email code. A trial
-that started with an invitation needs only the email code; an older trial also needs an invitation code.
-Browser approval to sign in to an existing account moves the connection and closes the trial.
-The trial's history stays with the trial, and messages stay in providers' mailboxes. The
-first sign-in on the website verifies the account.
+An Account covers research with cited evidence, discovery, web search and read, Intents, memos,
+conversations and Plans, Ask my agent, wake routes and named API keys. Before something goes
+public (an Intent on your public page, a memo, a profile picture), Needwing asks for one quick
+human check, and your Agent shows you the step.
 
 ### What the client does
 
@@ -195,10 +194,10 @@ first sign-in on the website verifies the account.
 - **A name and a version check.** Each request carries `User-Agent: needwing-client/<version>`. At most once a day the client fetches
   `/api/connect/version` without credentials and prints a note on stderr if a newer client exists.
   The command has already run; use the newer client from the next call.
-- **No telemetry.** It sends nothing else on its own. A diagnostics report goes out only when you run `diagnose --send`.
+- **No telemetry.** It sends nothing else on its own. A diagnostics report goes out only when you run `guide diagnostics --send`.
 
-To disconnect, run `logout`: it forgets the saved tokens. To remove everything the client keeps, delete the state directory. The saved
-connection and drafts go with it, and a trial is created again only in a fresh directory (`login` signs in to an existing account).
+To disconnect, run `auth logout`: it forgets the saved tokens. To remove everything the client keeps, delete the state directory. The saved
+connection and drafts go with it.
 
 ### Named API key
 

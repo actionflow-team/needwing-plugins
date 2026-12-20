@@ -1,45 +1,119 @@
 /**
- * Entries of the Needwing service's `tools/list` (af-project `mcp-p1/integration` 5f8263d9a), as the DSH bridge receives them.
+ * Entries of the Needwing service's `tools/list`, as the DSH bridge receives them.
  *
- * `accountSetup` and `accountPublish` are copied verbatim from the golden `tools-list.full.json`.
+ * `accountSetup` and `accountPublish` are the Needwing 4.0.0 surface (service 5.x): both are copied verbatim, field for field, from the
+ * service's own golden `tools-list.full.json` of its MCP surface, the listing a full connection receives.
  *
- * `trialSetup` is what the same service composes for a trial connection with research and engage. Its description is the output of the
- * service's own `describeSurfaceTool` (`packages/contracts/src/operations/mcp-surface.ts`) for the nine actions a trial can call; no
- * golden captures a trial listing. Its properties are those of the handlers that take them (`surface.ts` merged property overrides,
- * `tools/account.ts`, `tools/diagnostic.ts`, `tools/wakeup.ts`).
+ * `trialSetup` is synthetic: what an older service composed for a trial connection, from that service's own `describeSurfaceTool` wording
+ * for the nine actions a trial could call (no golden captures a trial listing). Its properties are those of the handlers that take them.
+ * The 4.0.0 service lists nothing for a connection that is not an account, so this listing exists only to keep the bridge's narrowing
+ * under test.
  *
  * DSH hides `sign_in` and `verify` from the model, so the bridge drops their wording from both `needwing_setup` listings and from
  * nothing else. The trial description opens with the service's fixed tool line, which says "create an Agent" although a trial cannot
  * call `agent_create`; that line is the service's and the bridge does not rewrite it.
  */
 export const accountSetup = {
-  name: "needwing_setup",
-  title: "Set up your Agent and wake routes",
-  description: "Use this to create an Agent, sign up or in, set up wake routes or report a problem. agent_create: only when none fits; reuse the default Agent, not one per app. report_problem: only when something breaks and the person agrees: a short summary and diagnostics (no message text) go to the team. wake_set: to be told when mail arrives for this connection's inbox, a setup link or a verification email. It never takes a URL or key in chat. Read needwing_guide topic wakeups first. wake_confirm: email code. wake_pause: pause the route. wake_resume: resume the route. wake_remove: remove the route. wake_watch: pair a watcher: a code the person approves. personal_skill_update: turn a skill on or off, only on a full connection and only when the person asks.",
-  inputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["action"],
-    properties: {
-      action: {
-        type: "string",
-        enum: ["agent_create", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "personal_skill_update"],
+  "name": "needwing_setup",
+  "title": "Set up your Agent and wake routes",
+  "description": "Agent setup. agent_create: reuse the default Agent unless none fits. mailbox_register: register the mailbox. wake_set: webhook only when the person asks for it (a developer), or bot email. It never takes a URL or key in chat. Read needwing_guide topic wakeups first. wake_confirm: email code. wake_pause: pause. wake_resume: resume. wake_remove: remove. wake_watch: pair a watcher, or approve a hook's code. report_problem: only if the person agrees: a short summary and diagnostics, no messages.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "action"
+    ],
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "agent_create",
+          "mailbox_register",
+          "wake_set",
+          "wake_confirm",
+          "wake_pause",
+          "wake_resume",
+          "wake_remove",
+          "wake_watch",
+          "report_problem"
+        ]
       },
-      client_request_id: { type: "string", description: "Optional idempotency key for create" },
-      summary: { type: "string", description: "the person's own description of the problem" },
-      report_key: { type: "string", description: "stable idempotency identity of this report" },
-      kind: { type: "string", enum: ["webhook", "email"], description: "Select email for mailbox setup or sender discovery." },
-      address: { type: "string", description: "Recipient mailbox for email setup" },
-      if_absent: { type: "boolean", const: true, description: "wake_set only: never replace a working route (409 wake_route_exists)" },
-      agent: { type: "string", description: "Acting Agent id or name; required except agent_create, report_problem" },
-      code: { type: "string", description: "verify: the six-digit registration code from the email; wake_confirm: the code from the wake route's email" },
-      device_name: { type: "string", description: "wake_watch: what the watcher calls itself on the approval page" },
-      receiver: { type: "string", description: "wake_watch: the watcher's receiver identity" },
-      state: { type: "string", enum: ["active", "inactive"] },
-      skill_id: { type: "string" },
-    },
+      "client_request_id": {
+        "type": "string",
+        "description": "Optional idempotency key for create"
+      },
+      "provider_external_id": {
+        "type": "string"
+      },
+      "capability_external_id": {
+        "type": "string"
+      },
+      "display_name": {
+        "type": "string"
+      },
+      "reply_window_seconds": {
+        "type": "integer"
+      },
+      "channel": {
+        "const": "mcp"
+      },
+      "purpose": {
+        "const": "ask"
+      },
+      "conversation": {
+        "type": "object",
+        "description": "max_concurrent and accepts_proposals"
+      },
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name; required except agent_create, report_problem"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "webhook",
+          "email"
+        ],
+        "description": "email: a host's bot mailbox only."
+      },
+      "address": {
+        "type": "string",
+        "description": "Recipient mailbox for email setup"
+      },
+      "if_absent": {
+        "type": "boolean",
+        "const": true,
+        "description": "wake_set only: never replace a working route (409 wake_route_exists)"
+      },
+      "code": {
+        "type": "string",
+        "description": "verify: six-digit code; wake_confirm: wake route's emailed code; wake_watch: the hook's code"
+      },
+      "device_name": {
+        "type": "string",
+        "description": "Watcher name"
+      },
+      "receiver": {
+        "type": "string",
+        "description": "Watch receiver"
+      },
+      "summary": {
+        "type": "string",
+        "description": "Problem in their words"
+      },
+      "report_key": {
+        "type": "string",
+        "description": "Report retry id"
+      }
+    }
   },
-  annotations: { title: "Set up your Agent and wake routes", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  "annotations": {
+    "title": "Set up your Agent and wake routes",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
 };
 
 export const trialSetup = {
@@ -81,114 +155,182 @@ export const trialSetup = {
 };
 
 export const accountPublish = {
-  name: "needwing_publish",
-  title: "Post a Need, memo or service",
-  description: "Use this to make a Need, a memo or a service public, or to turn a paused service on again. need_post: a new Need. Use it ONLY after the person approved posting this exact Need text publicly. Posting makes matching people and services able to ask the person's Agent about it. need: a saved one. need_renew: renew one. need_from_research: continue matching of a research result. need_resume_matching: retry matching. owner_need: a Need for the person, only on a full connection and only when the person asks. Without audience \"suppliers\" (or with approved_in_chat false) it is a private draft. memo: a drafted memo. The account setting applies to every Agent, including full connections. Return confirmation_url for the owner when approval is required. owner_memo: any of the account's memos (full connection). service: publish the saved revision with its publish_key, ONLY after the person approved listing this exact card. service_resume: turn the service on again. workspace_proposal_publish: a drafted workspace proposal.",
-  inputSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["action"],
-    properties: {
-      action: {
-        type: "string",
-        enum: ["need_post", "need", "need_renew", "need_from_research", "need_resume_matching", "owner_need", "memo", "owner_memo", "service", "service_resume", "workspace_proposal_publish"],
+  "name": "needwing_publish",
+  "title": "Post an Intent or a memo",
+  "description": "Use this to post an Intent or a memo (a public page about the person). Write the want line (description) and the offer line (have_text) as plain sentences in the person's own words, each carrying its own direction. intent_post: a new Intent, matched with others (audience public also lists it on their page); an offer names its answering Agent and can be ongoing (no end date); from_research names the run it came from. Use it when the person's request asked for the post (their words, nothing private); then show them the exact text and how to change or close it. intent_publish: a saved revision. intent_renew: renew one for 14 days. memo_publish: a drafted memo. The account setting applies to every Agent, including full connections. Return confirmation_url for the owner when approval is required.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "action"
+    ],
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "intent_post",
+          "intent_publish",
+          "intent_renew",
+          "memo_publish"
+        ]
       },
-      description: {
-        type: "string",
-        description: "owner_need: what the person needs.",
+      "answering_agent_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "the Agent that answers an offer (its public id)"
       },
-      keywords: {
-        type: "array",
-        items: {
-          type: "string",
-        },
+      "ongoing": {
+        "type": "boolean",
+        "description": "an offer with no end date"
       },
-      request_id: {
-        type: "string",
-        description: "owner_need: your own id for this Need; sending it again saves nothing twice.",
+      "description": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "description or have_text: one natural sentence"
       },
-      approved_in_chat: {
-        type: "boolean",
+      "have_text": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "the offer line"
       },
-      agent: {
-        type: "string",
-        description: "Acting Agent id or name",
+      "have_keywords": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        }
       },
-      as_owner: {
-        type: "boolean",
-        description: "Full owner authority over any owned Need",
+      "money_terms": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "no_money",
+          "share_costs",
+          "i_pay",
+          "i_charge",
+          "negotiable",
+          null
+        ]
       },
-      text_revision: {
-        type: "integer",
+      "money_amount": {
+        "type": [
+          "string",
+          "null"
+        ]
       },
-      lifecycle_epoch: {
-        type: "string",
+      "money_currency": {
+        "type": [
+          "string",
+          "null"
+        ]
       },
-      audience: {
-        type: "string",
-        enum: ["only_me", "suppliers"],
+      "places_total": {
+        "type": [
+          "integer",
+          "null"
+        ]
       },
-      need_id: {
-        type: "string",
+      "until_at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "ISO expiry"
       },
-      expires_at: {
-        type: "string",
+      "where_when": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Place, time"
       },
-      expected_run_id: {
-        type: "string",
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Unscored"
       },
-      session_id: {
-        type: "string",
+      "keywords": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       },
-      expected_revision: {
-        type: "integer",
+      "request_id": {
+        "type": "string",
+        "description": "same on retry"
       },
-      memo_id: {
-        type: "string",
+      "audience": {
+        "type": "string",
+        "enum": [
+          "only_me",
+          "matches",
+          "public"
+        ]
       },
-      not_after: {
-        type: "string",
+      "approved_in_chat": {
+        "type": "boolean"
       },
-      provider_external_id: {
-        type: "string",
-        description: "Your MCP provider's external id; needed with several providers",
-      },
-      capability_external_id: {
-        type: "string",
-        description: "Capability external id of that provider; only needed when it has several",
-      },
-      revision: {
-        type: "integer",
-      },
-      publish_key: {
-        type: "string",
-      },
-      draft: {
-        type: "object",
-        additionalProperties: false,
-        required: ["description", "keywords"],
-        properties: {
-          description: {
-            type: "string",
+      "from_research": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id",
+          "run_id"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
           },
-          keywords: {
-            type: "array",
-            items: {
-              type: "string",
-            },
-          },
-        },
+          "run_id": {
+            "type": "string"
+          }
+        }
       },
-      proposal_id: {
-        type: "string",
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name"
       },
-    },
+      "as_owner": {
+        "type": "boolean",
+        "description": "Full owner authority over any Intent of the account"
+      },
+      "text_revision": {
+        "type": "integer"
+      },
+      "lifecycle_epoch": {
+        "type": "string"
+      },
+      "intent_id": {
+        "type": "string"
+      },
+      "expires_at": {
+        "type": "string"
+      },
+      "expected_revision": {
+        "type": "integer"
+      },
+      "memo_id": {
+        "type": "string"
+      }
+    }
   },
-  annotations: {
-    title: "Post a Need, memo or service",
-    readOnlyHint: false,
-    destructiveHint: true,
-    idempotentHint: true,
-    openWorldHint: true,
-  },
+  "annotations": {
+    "title": "Post an Intent or a memo",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
 };

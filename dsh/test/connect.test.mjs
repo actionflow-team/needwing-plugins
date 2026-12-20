@@ -68,13 +68,13 @@ async function fixture(t, locale = "en") {
     mock(handle, respondToMcp, publishedTools = toolNames) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
         switch (url.pathname) {
-          case "/v4/connect/version": return json({ service: "4.1.0" });
+          case "/v4/connect/version": return json({ service: "5.0.0" });
           case "/mcp": {
             if (init?.method === "GET") return new Response(null, { status: 405 });
             const rpc = typeof init?.body === "string" ? JSON.parse(init.body) : null;
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
-            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "4.1.0" } };
+            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "5.0.0" } };
             // An entry is a tool name or the listed tool object itself.
             if (rpc.method === "tools/list") result = { tools: publishedTools.map((entry) => typeof entry !== "string" ? entry
               : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
@@ -117,6 +117,8 @@ test("the bridge exposes every tool named by the bundled references except Claud
     "needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish",
     "needwing_account_access", "needwing_agents", "needwing_card", "needwing_card_publish",
     "needwing_wakeup", "needwing_memo_write", "needwing_memo_publish",
+    // Retired by the Needwing 4.0.0 surface.
+    "needwing_unpublish", "needwing_wakeup_status",
   ];
   state.mock(() => json({ level: "verified" }), undefined, [...mentioned, ...retired]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
@@ -139,9 +141,9 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
   for (const name of memos) assert.ok(state.tools.has("mcp__needwing__" + name), `${name} is exposed`);
   for (const [name, args] of [
     ["needwing_memos", { publisher: "me", view: "list", state: "draft" }],
-    ["needwing_memos", { view: "owner_revision", memo_id: "memo-one", revision: 1 }],
+    ["needwing_memos", { view: "mine_revision", memo_id: "memo-one", revision: 1 }],
     ["needwing_memo_edit", { action: "draft", title: "Draft", body: "Private" }],
-    ["needwing_publish", { action: "memo", memo_id: "memo-one", expected_revision: 3 }],
+    ["needwing_publish", { action: "memo_publish", memo_id: "memo-one", expected_revision: 3 }],
   ]) {
     await state.call(name, args);
     assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
@@ -1235,7 +1237,10 @@ test("a service outage is different from a reachable incompatible version", asyn
   t.mock.method(globalThis, "fetch", async () => reply);
   const signal = new AbortController().signal;
   await assert.rejects(serviceSupported(origin, signal), { copyKey: "unavailable" });
-  reply = json({ service: "5.1.0" });
+  reply = json({ service: "5.0.0" });
+  assert.equal(await serviceSupported(origin, signal), true);
+  // A 4.x service carries the Needwing 3.1.0 client surface, whose tool and action names this plugin no longer speaks.
+  reply = json({ service: "4.1.0" });
   assert.equal(await serviceSupported(origin, signal), false);
 });
 
@@ -1715,8 +1720,23 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
 });
 
 const offerLine = "I can answer questions about my projects.";
-const savedIntent = { content: [{ type: "text", text: "saved" }], structuredContent: { intent: { intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7" } } };
+// The first sixteen hex characters of SHA-256(`offerLine`): the request id of a saved offer follows the Agent and the sentence.
+const offerDigest = "ef51181ec1da711b";
+const savedIntent = {
+  content: [{ type: "text", text: "saved" }],
+  structuredContent: { created: true, intent: { intent_id: "intent-one", text_revision: 1, lifecycle_epoch: "1", state: "open" } },
+};
+const closedIntent = {
+  content: [{ type: "text", text: "saved" }],
+  structuredContent: { created: false, intent: { intent_id: "intent-old", text_revision: 3, lifecycle_epoch: "9", state: "closed" } },
+};
 const okResult = { content: [{ type: "text", text: "ok" }], structuredContent: {} };
+const postedCall = {
+  name: "needwing_publish", arguments: {
+    action: "intent_publish", intent_id: "intent-one", text_revision: 1, lifecycle_epoch: "1", audience: "public", agent: selected,
+  },
+};
+const stagesOf = (calls) => calls.map(({ name }) => name);
 
 test("publish-mailbox without a sentence explains itself and calls no tool", async (t) => {
   const { run, stages } = await slashFixture(t, () => undefined);
@@ -1724,34 +1744,66 @@ test("publish-mailbox without a sentence explains itself and calls no tool", asy
   assert.deepEqual(stages(), []);
 });
 
-test("publish-mailbox registers, saves a private offer draft answered by this Agent and posts nothing until yes", async (t) => {
+test("publish-mailbox saves a private ongoing offer answered by this Agent, registers nothing and posts nothing until yes", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
   const said = await run("publish-mailbox " + offerLine);
   assert.match(said.text, /Saved privately/);
-  assert.ok(said.text.includes(`publish-mailbox yes ${offerLine}`), said.text);
-  assert.deepEqual(calls().map(({ name, arguments: a }) => [name, a.action]), [["needwing_setup", "agent_register"], ["needwing_intent_edit", "save"]]);
-  const save = calls()[1].arguments;
-  assert.equal(save.have_text, offerLine);
-  assert.equal(save.answering_agent_id, selected);
-  assert.equal(save.ongoing, true);
-  assert.equal(save.audience, undefined);
+  // The command is the end of the text: copied to the end, it is the same sentence (no trailing full stop of the plugin's own).
+  assert.ok(said.text.endsWith(`publish-mailbox yes ${offerLine}`), said.text);
+  // Needwing assigns the answering Agent its mailbox with the offer: there is no `needwing_setup` call and no invented keyword.
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
+  assert.deepEqual(calls()[0].arguments, {
+    action: "save", request_id: `desktop-offer-${selected}-${offerDigest}`,
+    have_text: offerLine, ongoing: true, answering_agent_id: selected, agent: selected,
+  });
 });
 
-test("publish-mailbox yes posts the saved revision publicly and keeps an existing registration", async (t) => {
+test("publish-mailbox yes posts the saved revision publicly", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(calls().map(({ name, arguments: a }) => [name, a.action]), [["needwing_intent_edit", "save"], ["needwing_publish", "intent_publish"]]);
+  assert.deepEqual(calls()[0].arguments.request_id, `desktop-offer-${selected}-${offerDigest}`);
+  assert.deepEqual(calls().at(-1), postedCall);
+});
+
+test("the same sentence is the same offer and another sentence is another one", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedIntent : okResult);
+  const first = await run("publish-mailbox " + offerLine);
+  await run("publish-mailbox " + offerLine);
+  // What the person types after copying the command at the end of the first answer.
+  await run(first.text.slice(first.text.indexOf("publish-mailbox ")));
+  await run("publish-mailbox I can plan a trip.");
+  // (The background account read is not a step of a command.)
+  const ids = calls().filter(({ name }) => name === "needwing_intent_edit").map(({ arguments: a }) => a.request_id);
+  assert.equal(ids.length, 4);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(ids[0], ids[2]);
+  assert.notEqual(ids[0], ids[3]);
+  assert.match(ids[2], /^desktop-offer-0123456789abcdef-[0-9a-f]{16}$/);
+});
+
+test("a sentence whose offer is closed starts a new offer", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => {
-    if (params.name === "needwing_setup") {
-      return { isError: true, content: [{ type: "text", text: "x" }], structuredContent: { error: { code: "agent_has_card", message: "has a card" } } };
-    }
-    return params.name === "needwing_intent_edit" ? savedIntent : okResult;
+    if (params.name === "needwing_intent_edit") return params.arguments.request_id.endsWith(offerDigest) ? closedIntent : savedIntent;
+    return okResult;
   });
   assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
-  assert.deepEqual(calls().at(-1), { name: "needwing_publish", arguments: {
-    action: "intent", intent_id: "intent-one", text_revision: 2, lifecycle_epoch: "7", audience: "public", agent: selected,
-  } });
+  const saves = calls().filter(({ name }) => name === "needwing_intent_edit").map(({ arguments: a }) => a.request_id);
+  assert.equal(saves.length, 2);
+  assert.ok(saves[1].startsWith(saves[0] + "-"), saves.join(" "));
+  // The post names the new offer, read from the second save's answer.
+  assert.deepEqual(calls().at(-1), postedCall);
+});
+
+test("an offer that is already public is posted again, not saved twice", async (t) => {
+  const listed = { ...savedIntent, structuredContent: { created: false, intent: { ...savedIntent.structuredContent.intent, audience: "public", posted: true } } };
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? listed : okResult);
+  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
 });
 
 test("publish-mailbox yes tells the person to finish the human check on the website", async (t) => {
-  const { run } = await slashFixture(t, (params) => {
+  const { run, calls } = await slashFixture(t, (params) => {
     if (params.name === "needwing_intent_edit") return savedIntent;
     if (params.name !== "needwing_publish") return okResult;
     return { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: {
@@ -1763,14 +1815,18 @@ test("publish-mailbox yes tells the person to finish the human check on the webs
   assert.equal(refused.kind, "error");
   assert.ok(refused.text.includes(copyFor("en")("accountCheckWait")), refused.text);
   assert.ok(!refused.text.includes("raw"), refused.text);
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
 });
 
-test("publish-mailbox stops at a refused registration and saves nothing", async (t) => {
-  const { run, stages } = await slashFixture(t, (params) => params.name === "needwing_setup"
-    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "agent_not_found", message: "no such Agent." } } }
+test("publish-mailbox stops at a refused save and posts nothing", async (t) => {
+  const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
+    ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "intent_write_limit", message: "Five Intent writes a day; try again tomorrow." } } }
     : undefined);
-  assert.equal((await run("publish-mailbox " + offerLine)).kind, "error");
-  assert.deepEqual(stages(), ["needwing_setup"]);
+  const refused = await run("publish-mailbox yes " + offerLine);
+  assert.equal(refused.kind, "error");
+  assert.ok(refused.text.includes("Five Intent writes a day"), refused.text);
+  assert.ok(!refused.text.includes("raw"), refused.text);
+  assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
 });
 
 /** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
@@ -1806,18 +1862,20 @@ async function slashFixture(t, respond) {
   });
   assert.equal((await run("agent " + selected)).kind, "success");
   calls.length = 0;
-  const stages = () => calls.filter(({ name, arguments: args }) => name !== "needwing_account" || args.action === "service").map(({ name }) => name);
+  // The background account read (`needwing_account`) is not a step of a command.
+  const stages = () => calls.filter(({ name }) => name !== "needwing_account").map(({ name }) => name);
   return { run, stages, calls: () => calls };
 }
 
 
-const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+// The one wording the bridge writes itself: the listed `code` property also names a code action DSH hides.
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
 const hiddenWording = /\bsign_in\b|\bverify\b|registration code/i;
 
 for (const [listing, listed, level, kept] of [
   ["trial", trialSetup, "trial", ["sign_up", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
   ["account", accountSetup, "verified",
-    ["agent_create", "report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "personal_skill_update"]],
+    ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
 ]) {
   test(`narrowed needwing_setup strips sign_in, verify and registration-code wording from the ${listing} listing`, async (t) => {
     const state = await fixture(t);

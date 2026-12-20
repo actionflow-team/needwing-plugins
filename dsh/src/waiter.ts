@@ -148,7 +148,7 @@ export function parsePage(body: Record<string, unknown>, prior?: Cursor, mixed =
   const since = typeof body.next_pos === "number" && Number.isSafeInteger(body.next_pos) && body.next_pos >= 0
     ? body.next_pos : prior?.since ?? 0;
   const count = (Array.isArray(body.items) ? body.items.length : 0) + (Array.isArray(need.items) ? need.items.length : 0);
-  const providers = mixed && Array.isArray(body.provider_mailboxes) ? body.provider_mailboxes : [];
+  const providers = mixed && Array.isArray(body.answering_mailboxes) ? body.answering_mailboxes : [];
   const mailboxes = [...new Set(providers.flatMap((row) => {
     const id = object(row).provider_external_id;
     return typeof id === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(id) ? [id] : [];

@@ -42,7 +42,7 @@ test("the mixed page merges typed Need lanes and discovers up to three provider 
   const result = parsePage({
     next_pos: 2, items: [{}], has_more: false,
     intent_news: { items: [{ lane: "intent_requester" }], next_cursor: { intent_requester: "9223372036854775807", extra: "9" }, has_more: true },
-    provider_mailboxes: ["provider-a", "provider-b", "provider-a", "provider-c", "provider-d"].map((provider_external_id) => ({ provider_external_id })),
+    answering_mailboxes: ["provider-a", "provider-b", "provider-a", "provider-c", "provider-d"].map((provider_external_id) => ({ provider_external_id })),
   }, prior);
   assert.deepEqual(result, {
     cursor: { since: 2, need: { intent_requester: "9223372036854775807" } },
@@ -128,7 +128,7 @@ test("a resumed mixed cursor discovers mailboxes immediately before the product 
   t.mock.method(globalThis, "fetch", async (url) => {
     calls.push([url.searchParams.get("since_pos"), url.searchParams.get("wait_ms")]);
     if (calls.length === 2) fixture.abort.abort();
-    return json({ next_pos: 7, items: [], provider_mailboxes: [{ provider_external_id: "provider-a" }] });
+    return json({ next_pos: 7, items: [], answering_mailboxes: [{ provider_external_id: "provider-a" }] });
   });
   await runWaiter({ ...await fixture.options(), agent: "selected-agent",
     loadCursor: async () => ({ since: 7, need: { intent_requester: "2" } }),

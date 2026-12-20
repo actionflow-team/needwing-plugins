@@ -45,7 +45,8 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   const journal = new BellJournal(ctx, dir, () => "", target, options);
   const page = parsePage({
     items: [
-      { pos: 3, kind: "message", side: "provider", sender_name: "Sam", topic: "Question",
+      // The service names the side `opener` or `answerer`; a system entry has `system`.
+      { pos: 3, kind: "message", side: "answerer", sender_name: "Sam", topic: "Question",
         received_at: "2026-01-01T15:30:00Z", content: { text: "PRIVATE MESSAGE" } },
       { pos: 4, kind: "system", content: { sender_name: "PRIVATE MESSAGE" } },
     ],
@@ -57,6 +58,9 @@ test("the waiter journal keeps only row metadata and removes only accepted mailb
   assert.equal(page.rows[0].topic, "Question");
   assert.equal(page.rows[0].time, Date.parse("2026-01-01T15:30:00Z"));
   assert.equal(inboxRows({ items: [{ pos: "5" }, { pos: -10 }] }).length, 0);
+  assert.deepEqual(inboxRows({ items: [
+    { pos: 1, kind: "message", side: "opener" }, { pos: 2, kind: "message", side: "answerer" }, { pos: 3, kind: "system", side: "system" },
+  ] }).map((row) => row.side), ["initiator", "provider", undefined]);
   await journal.record(page);
   await journal.record(page, "provider");
   await journal.record(page); // A replay of a waiter page is idempotent.

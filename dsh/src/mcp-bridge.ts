@@ -19,7 +19,8 @@ function registeredToolNames(tools: ToolLister): string[] {
   return list.map(({ name }) => name);
 }
 
-// Public tool names used by the bundled Needwing Skill. Ignore retired server operations.
+// Public tool names used by the bundled Needwing Skill. Ignore retired server operations. `needwing_wait` stays out on
+// purpose: DSH reads the inbox with its own waiter and watch, and the Skill tells the model on this host to call none.
 const SUPPORTED_TOOLS = new Set([
   "needwing_research",
   "needwing_discover",
@@ -42,10 +43,8 @@ const SUPPORTED_TOOLS = new Set([
   "needwing_publish",
   "needwing_profile",
   "needwing_close",
-  "needwing_unpublish",
   "needwing_safety",
   "needwing_access",
-  "needwing_wakeup_status",
 ]);
 
 
@@ -310,7 +309,7 @@ export class McpBridge {
   }
 }
 
-const FIELD_NAMES = ["conversation_id", "next_seq", "need_id", "session_id", "capability_id", "provider_external_id"] as const;
+const FIELD_NAMES = ["conversation_id", "next_seq", "intent_id", "session_id", "capability_id", "provider_external_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 // DSH signs in through its own flow and takes the emailed registration code only through `/needwing verify`,
@@ -318,7 +317,7 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify"];
 const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b|registration code`, "i");
 const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
-const WAKE_CODE_DESCRIPTION = "wake_confirm: the confirmation code from the wake email.";
+const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
 
 /** The actions of a listed `needwing_setup` that DSH offers to the model; undefined for any other tool, or without an action enum. */
 function keptSetupActions(tool: Tool): string[] | undefined {
@@ -488,7 +487,7 @@ export function fillSessionAgent(
 /** Present the next provider read using only the server's typed mailbox IDs. */
 export function describeProviderMailboxes(result: CallToolResult, copy: Copy): CallToolResult {
   if (result.isError) return result;
-  const { provider_mailboxes: mailboxes } = object(result.structuredContent);
+  const { answering_mailboxes: mailboxes } = object(result.structuredContent);
   if (!Array.isArray(mailboxes)) return result;
   const hints = mailboxes.slice(0, 3).flatMap((entry: unknown) => {
     const { provider_external_id: mailbox, pending } = object(entry);

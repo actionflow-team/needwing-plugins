@@ -56,5 +56,6 @@ export async function serviceSupported(origin: string, signal: AbortSignal): Pro
   if (typeof result?.service !== "string" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(result.service)) {
     throw new NeedwingError("unavailable");
   }
-  return result.service.startsWith("4.");
+  // The 5.x service carries the Needwing 4.0.0 client surface (the tools and routes this plugin was written against).
+  return result.service.startsWith("5.");
 }
