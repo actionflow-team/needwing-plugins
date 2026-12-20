@@ -2167,3 +2167,13 @@ test("the retired trial onboarding left no route, command or wording in the plug
     assert.doesNotMatch(input, /^yes\s+\S/i, input);
   }
 });
+
+test("an account is 账号 in the Chinese copy and readme, never 账户", async () => {
+  const { copyFor, copyKeys } = await import("../lib/copy.js");
+  const copy = copyFor("zh-CN");
+  // The one exception would be a third-party app's own menu label, quoted as that app writes it; the plugin quotes none.
+  for (const key of copyKeys()) assert.doesNotMatch(copy(key), /账户/, key);
+  assert.doesNotMatch(await readFile(new URL("../README.zh.md", import.meta.url), "utf8"), /账户/);
+  assert.match(copy("watchNeedsAccount"), /Needwing 账号/);
+  assert.match(copy("watchRemoved"), /从账号中移除该设备/);
+});

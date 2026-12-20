@@ -544,6 +544,8 @@ test("a stored trial connection reads as a lost one in the panel, and its answer
   assert.match(en.get("trialEnded"), /old trial connection.*Reconnect Needwing.*sign in or register an account on the website/);
   assert.match(zh.get("trialEnded"), /旧版的试用连接.*重新连接 Needwing.*登录或注册账号/);
   assert.doesNotMatch(zh.get("trialEnded"), /账户/);
+  // An account is 账号 in the Chinese panel too, never 账户.
+  for (const [key, text] of zh) assert.doesNotMatch(text, /账户/, key);
 
   // The panel shows a lost connection with its Reconnect button; that starts the website sign-in which replaces the trial.
   for (const [language, lost, reconnect] of [["en", "Connection lost", "Reconnect"], ["zh", "连接已断开", "重新连接"]]) {
