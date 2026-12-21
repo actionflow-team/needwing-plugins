@@ -4,6 +4,14 @@ import type { CopyKey } from "./copy.js";
 
 export type NewsLane = "intent_requester";
 
+/** Decode the local index coordinates only. Store and return the service's original cursor on the wire. */
+export function conversationCursor(value: unknown) {
+  const parts = typeof value === "string" ? /^([oa])\.([a-f0-9]{8})\.(\d{1,15})$/.exec(value) : null;
+  if (!parts) return undefined;
+  const lane = parts[1] === "o" ? "opener" : "answerer";
+  return { lane, bucket: `lane:${lane}:${parts[2]}`, pos: parts[3]! } as const;
+}
+
 /**
  * Who wrote an entry, from the fields the service sends with every entry since Needwing 4.0.0: `author` (a person writing on the
  * website, an Agent, or Needwing itself for a system entry) and, for an Agent, the side it wrote on. Items carry no sender name, so
@@ -38,6 +46,7 @@ const NEWS_KINDS = new Set<string>(["peer_match", "response", "closed", "owner_n
 
 export interface InboxRow {
   pos: string;
+  cursor?: string;
   lane?: NewsLane;
   /** Only on rows kept from before 0.3.1: the sender's name as the service sent it then. Items carry no name since Needwing 4.0.0. */
   who?: string;
@@ -85,12 +94,14 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
   const rows: InboxRow[] = [];
   for (const item of Array.isArray(body.items) ? body.items : []) {
     const entry = object(item);
-    if (typeof entry.pos !== "number" || !Number.isSafeInteger(entry.pos) || entry.pos <= 0) continue;
+    const cursor = conversationCursor(entry.cursor);
+    if (!cursor || cursor.lane !== body.lane || Number(cursor.pos) <= 0) continue;
     const time = typeof entry.received_at === "string" ? Date.parse(entry.received_at) : NaN;
     const from = sourceOf(entry);
     const about = aboutOf(entry);
     rows.push({
-      pos: String(entry.pos),
+      pos: cursor.pos,
+      cursor: entry.cursor as string,
       kind: entry.kind === "message" ? "message" : "update",
       // The service names an entry's side `opener` or `answerer` (a system entry has `system`); the plugin keeps its own two names.
       side: entry.side === "opener" ? "initiator" : entry.side === "answerer" ? "provider" : undefined,

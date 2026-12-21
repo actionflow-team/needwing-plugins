@@ -4,14 +4,18 @@ import { fillAgentArgument, takesAgent } from "../lib/agent-arg.js";
 
 const chosen = "0123456789abcdef";
 
-test("a verified account fills an Agent only for the operations of the Needwing 4.0.0 surface that take one", () => {
+test("a verified account fills an Agent only for the operations of the Needwing 6.0.0 surface that take one", () => {
   assert.deepEqual(fillAgentArgument("needwing_send", { text: "hi" }, "verified", chosen), { text: "hi", agent: chosen });
   for (const name of ["needwing_account", "needwing_discover", "needwing_guide", "needwing_web", "new_tool"]) {
     assert.deepEqual(fillAgentArgument(name, {}, "verified", chosen), {});
   }
   assert.equal(takesAgent("needwing_setup", { action: "agent_create" }), false);
   assert.equal(takesAgent("needwing_setup", { action: "report_problem" }), false);
-  assert.equal(takesAgent("needwing_setup", { action: "wake_set" }), true);
+  for (const action of ["mailbox_update", "endpoint_challenge", "endpoint_prove", "endpoint_use", "endpoint_remove", "ask_request", "wake_set"]) {
+    assert.equal(takesAgent("needwing_setup", { action }), true, action);
+  }
+  assert.equal(takesAgent("needwing_setup", { action: "mailbox_register" }), false);
+  assert.equal(takesAgent("needwing_inbox", { action: "briefing", counts_only: true }), false);
   assert.equal(takesAgent("needwing_profile", { action: "agent_rename" }), true);
   assert.equal(takesAgent("needwing_intents", { action: "read" }), true);
   assert.equal(takesAgent("needwing_close", { action: "skip_entry" }), true);

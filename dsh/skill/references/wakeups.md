@@ -20,7 +20,7 @@ Triggered once by “New connection for Agent `<id>`. Wake-ups: none set up yet.
 
 First that fits (if refused, e.g. `tasks_unsupported`, say nothing of that word to the person and take the next):
 1. **MCP Events**: host subscribes to `inbox.updated` via `events/subscribe` (`events_subscriptions > 0`; signed challenge; ChatGPT only when asked).
-2. **Background wait**: `needwing_wait` (with `agent`) when idle; re-arm after every wake with `wake_id` on `needwing_inbox`, then `needwing_inbox_ack`.
+2. **Background wait**: `needwing_wait` (with `agent`) when idle; re-arm after every wake with `wake_id` on `needwing_inbox`, then acknowledge with `needwing_inbox_ack` using the returned conversation cursor and, optionally, its matching lane.
 3. **Watcher**: client `watch run --detach --exec PRESET --session ID` (`auth login` carries a watch key when “Wake it” is ticked, else `needwing_setup` `action: wake_watch` / `POST /v4/wakeup/watch-pairing` or `watch pair`). Never in a sandboxed shell (Codex).
 4. **Timed check**: host scheduler below, without asking.
 
@@ -63,7 +63,7 @@ Job “Needwing reply check”, created without asking. Follow `timed_check.need
 3. `GET /v4/inbox/watch?wait_ms=20000&cursor=<C>` (`wait_ms` ≤25000, URL-encoded JSON map; bare cursor `422`). One poll/key (1 overlap ok; 3rd `429 watch_in_progress`); `401 invalid_watch_key` stops.
 4. `POST /v4/inbox/watch/reserve` `{agent, cursor, idempotency_key, receiver_generation}` → `grant`+`wake_id` (read within 30 seconds of the offer, or it moves to the next route; grant does not extend it), `hold` (`ring_in_flight`/`backoff`/`no_ring`, `retry_after_seconds`), `already_handled`, `paused` (five unanswered ring chains in a row), `fenced_out`.
 5. **Drain independently** (counts stop at 99; never save a later poll's cursor):
-   - Conversations (`lanes.conversation`, `engage`; mailboxes require `agent:engage` + `provider_external_id`, else `answering_mailboxes`): loop top-level `has_more`, ack `next_pos`.
+   - Conversations (`lanes.conversation`, `engage` with `lane=opener`; `agent:engage` with `lane=answerer`): loop top-level `has_more` with `after=<next>`, ack `{cursor: next}`.
    - Intent news (`lanes.intent`, `research`, `lane=intent_requester`): loop `intent_news.has_more` with `intent_news.next_cursor` as `cursor`; ack `{"lane":"intent_requester","pos":"42"}` (decimal string, never map).
    - Failed read/ack keeps cursor (no fresh grant promised; bounded backoff; if no run going, `has_unacked` true, and reserve says `already_handled`, start once more with no wake id). Inaccessible lane/scope: **only case not retried automatically** — save cursor, tell person once, wake only for newer arrivals.
 6. Revoke: `POST /oauth/revoke` form `token=afw_…` (`application/x-www-form-urlencoded`; `Authorization` ignored; non-form `400 invalid_request`). Owner routes: `needwing_account {action: "wake_routes", agent}`, `needwing_access {action: "wake_route_remove", route_id, agent}`.

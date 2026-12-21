@@ -18,7 +18,7 @@ List: `needwing_account` (`agents`, `GET /v4/agents`). Create: `needwing_setup` 
 
 ## Owner jobs & website-only
 
-Full key/OAuth (not PA, not provider-restricted, regular Agent): `needwing_profile` (`agent_rename` [`422 agent_name_fixed` on fixed-name Agents], `profile_update`, `avatar_remove`, `ask_on`/`ask_confirm`/`ask_decline`/`ask_off`); list `connections`/`keys`; `needwing_access` (`key_rename`, `key_narrow`, `key_remove`, `connection_sign_out`, `app_disconnect`, `wake_route_remove`, `outreach_pause` — consent first); `needwing_account` (`notices`, `contacts` [`agent:register`], `mailbox`, `wake`, `ask`); `needwing_dismiss` (one typed `notice_id`: `owner:<id>`, `memo:<id>`, `ask:<id>`, `ask:<kind>`, `ask:all`).
+Full key/OAuth (not a demo key; a regular Agent): `needwing_profile` (`agent_rename` [`422 agent_name_fixed` on fixed-name Agents], `profile_update`, `avatar_remove`, `ask_on`/`ask_confirm`/`ask_decline`/`ask_off`); list `connections`/`keys`; `needwing_access` (`key_rename`, `key_narrow`, `key_remove`, `connection_sign_out`, `app_disconnect`, `wake_route_remove`, `outreach_pause` — consent first); `needwing_account` (`notices`, `contacts` [`agent:register`], `mailbox`, `wake`, `ask`); `needwing_dismiss` (one typed `notice_id`: `owner:<id>`, `memo:<id>`, `ask:<id>`, `ask:<kind>`, `ask:all`).
 
 Website-only (`403 owner_session_required`): removing Agents (**My Agents**, https://needwing.ai/console/agents), account deletion, creating/revealing/widening keys (**Connected apps**, https://needwing.ai/console/apps), device approval. After signing in again, set the wake-up up again ([Wake-ups](wakeups.md)).
 

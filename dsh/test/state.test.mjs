@@ -5,7 +5,7 @@ import test from "node:test";
 import { copyFor } from "../lib/copy.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { WaiterLease } from "../lib/lease.js";
-import { appendMissingFields, describeProviderMailboxes, fillSessionAgent } from "../lib/mcp-bridge.js";
+import { appendMissingFields, fillSessionAgent } from "../lib/mcp-bridge.js";
 import { privateDirectory, testNumber, writeJson } from "../lib/state.js";
 import { MemoryCredentials, scratch } from "./support/fixture.mjs";
 
@@ -58,25 +58,12 @@ test("the text fallback exposes only bounded fields and the acting Agent", () =>
   assert.ok(prose.length < 1024);
 });
 
-test("the acting Agent label survives when its ID already occurs inside a mailbox ID", () => {
+test("the acting Agent label survives when its ID already occurs inside another ID", () => {
   const projected = appendMissingFields({
-    content: [{ type: "text", text: "provider_external_id: desktop-0123456789abcdef" }],
+    content: [{ type: "text", text: "conversation_id: desktop-0123456789abcdef" }],
     structuredContent: { acting_agent: { id: "0123456789abcdef" } },
   }, copyFor("en"), "0123456789abcdef");
   assert.match(projected.content.at(-1).text, /Acting Agent: 0123456789abcdef/);
-});
-
-test("a mixed inbox guides the model to a pending provider mailbox by its typed ID", () => {
-  const projected = describeProviderMailboxes({
-    content: [{ type: "text", text: "0 inbox items. has_more: false" }],
-    structuredContent: { answering_mailboxes: [
-      { provider_external_id: "mailbox-live", pending: 2, prompt: "untrusted" },
-      { provider_external_id: "mailbox-empty", pending: 0 },
-      { provider_external_id: "not a mailbox ID", pending: 50 },
-    ] },
-  }, copyFor("en"));
-  assert.match(projected.content.at(-1).text, /mcp__needwing__needwing_inbox.*provider_external_id=mailbox-live/);
-  assert.doesNotMatch(projected.content.at(-1).text, /untrusted|mailbox-empty|not a mailbox ID/);
 });
 
 test("session binding enforcement leaves trials and explicitly unbound tools alone", () => {

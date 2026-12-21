@@ -301,7 +301,8 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
 
 test("N Agents share one watch; a reply wakes the right chat with a fixed prompt that carries only the wake id", async (t) => {
   const svc = service(t, {
-    watches: [(n) => json({ agents: n === 1 ? [state(B, true, "7.1"), state(A, false, "2.0")] : [state(B, false, "7.1"), state(A, false, "2.0")] })],
+    // Seeing the arrival cursor makes changed false on the next poll. The entry stays unread until acknowledged.
+    watches: [(n) => json({ agents: [{ ...state(B, true, "7.1"), changed: n === 1 }, state(A, false, "2.0")] })],
     reserves: [(body) => json({ decision: "grant", agent: body.agent, wake_id: WAKE })],
   });
   const fixture = await controllerFixture(t);

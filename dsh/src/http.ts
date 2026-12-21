@@ -31,6 +31,7 @@ export function proxiedFetch(input: string | URL, init?: RequestInit): Promise<R
   proxyRouteFor(url);
   const headers = new Headers(init?.headers);
   headers.set("user-agent", userAgent);
+  headers.set("Needwing-Client", `dsh/${pluginVersion}; skill=6.0.0`);
   return fetch(url, { ...init, headers, redirect: "error" });
 }
 
@@ -50,7 +51,7 @@ export function boundedSignal(signal?: AbortSignal, timeout = 10_000): AbortSign
 }
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-const MIN_CLIENT_VERSION = [5, 0, 0, undefined] as const;
+const MIN_CLIENT_VERSION = [6, 0, 0, undefined] as const;
 
 function parseSemver(value: unknown): readonly [number, number, number, string | undefined] | undefined {
   if (typeof value !== "string") return undefined;
@@ -83,9 +84,8 @@ export async function checkServiceVersion(origin: string, signal: AbortSignal): 
   };
   const service = parseSemver(result?.service);
   if (!service) throw new NeedwingError("unavailable");
-  if (service[0] < 5) return "service_old";
-  if (service[0] > 5) return "plugin_old";
-  // Both two-line (4.0.0) and one-text (5.0.0) services report service 5.0.0; client.current separates them.
+  if (service[0] < 6) return "service_old";
+  if (service[0] > 6) return "plugin_old";
   const current = parseSemver(result.client?.current);
   if (!current || compareSemver(current, MIN_CLIENT_VERSION) < 0) return "service_old";
   if (result.client?.minimum !== undefined) {

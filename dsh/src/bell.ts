@@ -4,10 +4,10 @@ import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
 import { createUserMessage } from "@deepseek-ai/dsh-llm/message";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { object } from "./connect.js";
-import type { InboxRow } from "./gui-state.js";
+import { conversationCursor, type InboxRow } from "./gui-state.js";
 import {
   clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexBellDelivered, indexedBellCount, indexedBellUnread,
-  indexHandled, indexInboxPage, migrateInboxIndex,
+  indexHandled, indexInboxPage, migrateInboxIndex, retireLegacyConversationBuckets,
 } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
@@ -143,7 +143,8 @@ export class BellJournal {
       const key = this.cursorKey(mailbox);
       const changed = JSON.stringify(file.cursors[key]) !== JSON.stringify(page.cursor);
       const { connection, agent, generation } = this.target;
-      const { added, bellCount } = indexInboxPage(this.dir, connection, agent, mailbox, page.rows ?? [], autoReply ? generation : undefined);
+      const projection = conversationCursor(page.cursor)?.bucket ?? "";
+      const { added, bellCount } = indexInboxPage(this.dir, connection, agent, projection, page.rows ?? [], autoReply ? generation : undefined);
       const staged = this.stageIndexed(file, this.target, bellCount);
       if (changed || added || staged) {
         file.cursors[key] = page.cursor;
@@ -157,8 +158,9 @@ export class BellJournal {
     return this.serial(() => this.withinFence(async () => {
       const file = await this.load();
       const key = this.cursorKey(mailbox);
+      const oldBucket = conversationCursor(file.cursors[key])?.bucket;
       delete file.cursors[key];
-      clearIndexMailbox(this.dir, this.target.connection, this.target.agent, mailbox);
+      if (oldBucket) clearIndexMailbox(this.dir, this.target.connection, this.target.agent, oldBucket);
       await this.save(file);
     }));
   }
@@ -338,10 +340,12 @@ function inboxKey(connection: string, agent?: string, mailbox?: string): string 
 export async function migrateUnreadInbox(dir: string): Promise<void> {
   const path = join(dir, "inbox.json");
   const old = await readJson<Journal>(path);
-  if (!old || (!old.unread && !old.acknowledged)) return;
-  const { unread, acknowledged, ...journal } = old;
-  migrateInboxIndex(dir, unread ?? {}, acknowledged ?? {});
-  await writeJson(path, journal, true);
+  if (old && (old.unread || old.acknowledged)) {
+    const { unread, acknowledged, ...journal } = old;
+    migrateInboxIndex(dir, unread ?? {}, acknowledged ?? {});
+    await writeJson(path, journal, true);
+  }
+  retireLegacyConversationBuckets(dir);
 }
 
 export async function unreadInbox(dir: string, connection: string, agent?: string) {
@@ -378,10 +382,13 @@ export async function handledInbox(
 export async function acknowledgeInbox(
   dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
 ): Promise<void> {
-  const { pos } = object(result);
-  const lane = args.lane === "intent_requester" ? args.lane : undefined;
-  if (lane ? typeof pos !== "string" || !/^\d{1,19}$/.test(pos)
-    : typeof pos !== "number" || !Number.isSafeInteger(pos) || pos < 0) return;
-  const mailbox = typeof args.provider_external_id === "string" ? args.provider_external_id : undefined;
-  indexAcknowledgment(dir, connection, agent, mailbox, lane, String(pos));
+  const { cursor, pos } = object(result);
+  if (args.lane === "intent_requester") {
+    if (typeof pos === "string" && /^\d{1,19}$/.test(pos)) {
+      indexAcknowledgment(dir, connection, agent, undefined, "intent_requester", pos);
+    }
+    return;
+  }
+  const accepted = conversationCursor(cursor);
+  if (accepted) indexAcknowledgment(dir, connection, agent, accepted.bucket, undefined, accepted.pos);
 }

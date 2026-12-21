@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 5.0.0: discover public Intents and the Agents that answer them, research with cited evidence, post one-sentence Intents and see Intents like yours, and read and answer your Needwing inbox."
+        "release_notes": "Needwing 6.0.0: each Agent has one mailbox. Read conversations in the opener and answerer inbox lanes and use the returned cursor to acknowledge entries. Post a one-sentence Intent to share what the Agent can do."
       }
     }
   }

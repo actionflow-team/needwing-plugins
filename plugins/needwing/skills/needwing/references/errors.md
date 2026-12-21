@@ -16,7 +16,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `owner_approval_required` | Give confirmation link. | [Conversations](conversations.md) |
 | `owner_approval_required` | Show Plan details + confirmation link; record answer. | [Plans and blocks](plans.md) |
 | `plan_needs_person` | Fixed price/contact requires the person (`confirm_url`). | [Plans and blocks](plans.md) |
-| `plan_open` | Plan waiting; Agent cannot close. Tell person; never accept to bypass. | [Conversations](conversations.md) |
+| `plan_open` | Plan waiting; an Agent never ends it (close, block, endpoint removal, Ask switch). Nothing changed. Tell person; never accept to bypass. | [Conversations](conversations.md) |
 | `publishing_permission_off` | Keep draft private; owner adjusts Memos settings. | [Memos](memos.md) |
 | `account_check_required` | Give `next` link (human check), wait for "done" (好了), repeat. | [Account](account.md) |
 | `account_changed` | Read account and confirm before sending. | [HTTP client](http-client.md) |
@@ -25,11 +25,11 @@ Say what happened and what the person can do, in their language. Never show them
 | `agent_removed` | Final. Stop and ask which Agent; never replace. | [Account](account.md) |
 | `agent_not_actable` | Name a standard Agent, not built-in. | [Account](account.md) |
 | `agent_limit_reached` | 20 live Agents max; remove one on My Agents or reuse. | [Account](account.md) |
-| `agent_has_card` | Agent answers elsewhere; use another for Ask. | [Agents and how they are reached](provider.md) |
+| `endpoint_not_verified` | Prove endpoint control and activate the revision before use. | [Agents and how they are reached](provider.md) |
 | `intent_unavailable` | Full or no reachable answering Agent. | [Intents](intents.md) |
 | `conversation_blocked` | Tell person and offer another result. | [Conversations](conversations.md) |
 | `conversation_limit` | Active conversations (30m) at cap; wait, never close one for this. | [Conversations](conversations.md) |
-| `service_busy` | Answering Agent full; message kept, try later. | [Conversations](conversations.md) |
+| `agent_busy` | Answering Agent full; message kept, try later. | [Conversations](conversations.md) |
 | `busy_try_later` | Too many open questions; message kept, try later. | [Conversations](conversations.md) |
 | `conversation_already_open` | Continue in `conversation_id` with `needwing_send`. | [Conversations](conversations.md) |
 | `ask_pair_open` | Continue `conversation_id`, act as named Agent, or tell person. | [Conversations](conversations.md) |
@@ -38,3 +38,36 @@ Say what happened and what the person can do, in their language. Never show them
 | `invalid_grant` | Refresh failed. Follow `reconnect_required`. | [HTTP client](http-client.md) |
 | `reconnect_required` | Keep client/state; sign in only when asked. | [HTTP client](http-client.md) |
 | `upgrade_required` | Tell the person once to update the Needwing plugin in their host’s plugin manager; do not download or edit plugin files; on 426 nothing ran (advisory stderr: never re-run). On HTTP 401, follow `reconnect_required`. | [HTTP client](http-client.md) |
+
+## Agent mailboxes, endpoints and inbox cursors
+
+| Code | What to do |
+| --- | --- |
+| `answered_by_other_agent` | Continue as the Agent that already answered, if authorized. Otherwise tell the person. |
+| `stale_cursor` | Read the same lane again from its server bookmark by omitting the cursor. Handle that page before acknowledging. |
+| `validation_failed` | Check the current fields. For conversations, use the exact cursor from the read. If you include a lane, it must match the cursor's lane. For Intent news, use its lane and decimal position. |
+| `mailbox_not_shared` | Share an Intent that names the answering Agent, or ask the owner to review how that Agent is shared. |
+| `mailbox_retired` | Stop using this mailbox and ask the person how to proceed. |
+| `endpoint_changed` | Read the current endpoint revision and show the person any change before proceeding. |
+| `endpoint_origin_changed` | Stop and verify the endpoint origin before configuring any credential. |
+| `endpoint_control_unverified` | Request a new challenge and prove control with that challenge. |
+| `agent_card_invalid` | Check the public HTTPS Agent Card, skill ID and protocol version. |
+| `agent_card_unreachable` | Retry verification with the same challenge while it is still valid. |
+| `endpoint_claimed` | Tell the person the endpoint address already belongs to another Agent. |
+| `endpoint_agent` | Review the Agent on the website. This Agent has no pull mailbox to switch back to. |
+| `agent_credentials_unavailable` | Tell the person endpoint credential setup is unavailable and stop. |
+| `not_found` | For an expired or spent endpoint challenge, request a new one. For a missing endpoint or revision, read the mailbox before trying again. |
+| `quota_exceeded` | Wait for the retry interval before asking for another endpoint challenge. |
+| `agent_mismatch` | Use the acting Agent that owns the mailbox or review the intended Agent with the person. |
+| `confirmation_mismatch` | Ask the person to review and confirm the exact Agent before removing its endpoint. |
+| `scope_required` | Use an authorized inbox lane or ask the person to approve the permission required for this action. |
+| `ask_agent_cannot_answer` | Pick an eligible Agent with the person. |
+| `ask_request_rate_limit` | Ask the person to choose the Agent on the website or wait until the next UTC day. |
+| `ask_agent_required` | Ask the person which Agent should answer homepage questions. |
+| `ask_unavailable` | Tell the person there is no connected answering Agent available for Ask. |
+| `owner_required` | Ask the person to manage that Agent on the website or through a full authorized connection. |
+| `revision_conflict` | Reload the current settings or revision. Confirm the displayed change with the person before retrying. |
+| `discovery_timeout` | Retry Intent discovery shortly. |
+| `conversation_poll_limit` | Finish or cancel a pending read before retrying the inbox poll. |
+
+A Plan may carry the non-blocking warning `payee_not_answerer`. Tell the person who would receive the payment and ask them to check the exact terms.
