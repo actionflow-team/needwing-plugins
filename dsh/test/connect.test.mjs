@@ -249,7 +249,12 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
       data = { lane: "answerer", items, next: items.at(-1)?.cursor ?? bookmark };
     } else {
       assert.equal(name, "needwing_inbox_ack");
-      assert.equal(args.lane, undefined);
+      if (args.lane !== undefined && args.lane !== "answerer") {
+        return json({ jsonrpc: "2.0", id: rpc.id, result: {
+          isError: true, content: [{ type: "text", text: "This cursor belongs to the answerer lane" }],
+          structuredContent: { error: { code: "validation_failed", details: { field: "lane" } } },
+        } });
+      }
       assert.ok(items.some(({ cursor }) => args.cursor === cursor), "the acknowledgment returns the cursor unchanged");
       acknowledgments.push(args);
       bookmark = args.cursor;
@@ -267,6 +272,7 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   assert.match(description, /user-visible assistant text before calling this tool in the same turn/);
   assert.match(description, /marked as read only after this tool confirms success/);
   assert.match(description, /same acting Agent and Needwing connection.*exact cursor/);
+  assert.match(description, /matching lane from the read/);
   assert.match(description, /Use next only if you handled the whole page/);
   assert.match(description, /decimal-string pos.*Stop after one refusal/);
   assert.match(copyFor("zh-CN")("inboxAck"), /同一个 Needwing 连接.*原始 cursor.*十进制字符串 pos.*失败一次就停止/);
@@ -275,6 +281,7 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   assert.match(instructions, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
   assert.match(instructions, /marked as read only after the acknowledgment tool confirms success/);
   const inboxDescription = state.tools.get("mcp__needwing__needwing_inbox").description;
+  assert.match(inboxDescription, /Pass lane for new \(the default\) and headlines/);
   assert.match(inboxDescription, /Keep Agent IDs and short @-labels out of your reply unless the person asks for the ID/);
   for (const key of ["sessionBinding", "inboxBinding"]) {
     assert.match(copyFor("zh-CN")(key), /仅当用户询问 Agent ID 时，才在回复中提及 Agent ID 或带 @ 的短标识/);
@@ -291,10 +298,16 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   assert.equal(next.next, position(24));
 
   const handled = next.items.slice(0, 2);
-  const result = await state.call("needwing_inbox_ack", { cursor: handled.at(-1).cursor });
+  await assert.rejects(state.call("needwing_inbox_ack", { cursor: handled.at(-1).cursor, lane: "opener" }),
+    /This cursor belongs to the answerer lane/);
+  assert.deepEqual(acknowledgments, []);
+  const result = await state.call("needwing_inbox_ack", { cursor: handled.at(-1).cursor, lane: "answerer" });
   assert.equal(result.structuredContent.cursor, position(17));
-  assert.deepEqual(acknowledgments, [{ cursor: position(17), agent: selected }]);
+  assert.deepEqual(acknowledgments, [{ cursor: position(17), lane: "answerer", agent: selected }]);
   assert.deepEqual((await read()).structuredContent.items, [rows.at(-1)]);
+  const cursorOnly = await state.call("needwing_inbox_ack", { cursor: position(24) });
+  assert.equal(cursorOnly.structuredContent.cursor, position(24));
+  assert.deepEqual(acknowledgments.at(-1), { cursor: position(24), agent: selected });
 });
 
 test("a scoped connection polls only its authorized inbox lanes", async (t) => {
@@ -2441,7 +2454,10 @@ test("D2 tools expose endpoint setup, inbox cursors and Intent offers without se
   const inbox = state.tools.get("mcp__needwing__needwing_inbox").parameters.properties;
   // Intent news is added to the listing by the service when enabled.
   assert.deepEqual(inbox.lane.enum, ["opener", "answerer"]);
-  assert.deepEqual(inboxAck6.inputSchema.properties.cursor.type, "string");
+  const ack = state.tools.get("mcp__needwing__needwing_inbox_ack").parameters;
+  assert.deepEqual(ack.required, ["cursor"]);
+  assert.equal(ack.properties.cursor.type, "string");
+  assert.deepEqual(ack.properties.lane.enum, ["opener", "answerer"]);
   assert.ok("after" in inbox);
   assert.ok(!("provider_external_id" in inbox));
   for (const tool of ["needwing_service_edit", "needwing_register_card", "needwing_provider_status"]) {

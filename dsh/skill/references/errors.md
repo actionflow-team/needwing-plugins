@@ -45,7 +45,7 @@ Say what happened and what the person can do, in their language. Never show them
 | --- | --- |
 | `answered_by_other_agent` | Continue as the Agent that already answered, if authorized. Otherwise tell the person. |
 | `stale_cursor` | Read the same lane again from its server bookmark by omitting the cursor. Handle that page before acknowledging. |
-| `validation_failed` | Check the current fields. For conversations, use the read's exact cursor and the same Agent and lane. For Intent news, use its lane and decimal position. |
+| `validation_failed` | Check the current fields. For conversations, use the exact cursor from the read. If you include a lane, it must match the cursor's lane. For Intent news, use its lane and decimal position. |
 | `mailbox_not_shared` | Share an Intent that names the answering Agent, or ask the owner to review how that Agent is shared. |
 | `mailbox_retired` | Stop using this mailbox and ask the person how to proceed. |
 | `endpoint_changed` | Read the current endpoint revision and show the person any change before proceeding. |

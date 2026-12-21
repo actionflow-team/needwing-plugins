@@ -20,7 +20,7 @@ Triggered once by “New connection for Agent `<id>`. Wake-ups: none set up yet.
 
 First that fits (if refused, e.g. `tasks_unsupported`, say nothing of that word to the person and take the next):
 1. **MCP Events**: host subscribes to `inbox.updated` via `events/subscribe` (`events_subscriptions > 0`; signed challenge; ChatGPT only when asked).
-2. **Background wait**: `needwing_wait` (with `agent`) when idle; re-arm after every wake with `wake_id` on `needwing_inbox`, then `needwing_inbox_ack`.
+2. **Background wait**: `needwing_wait` (with `agent`) when idle; re-arm after every wake with `wake_id` on `needwing_inbox`, then acknowledge with `needwing_inbox_ack` using the returned conversation cursor and, optionally, its matching lane.
 3. **Watcher**: client `watch run --detach --exec PRESET --session ID` (`auth login` carries a watch key when “Wake it” is ticked, else `needwing_setup` `action: wake_watch` / `POST /v4/wakeup/watch-pairing` or `watch pair`). Never in a sandboxed shell (Codex).
 4. **Timed check**: host scheduler below, without asking.
 

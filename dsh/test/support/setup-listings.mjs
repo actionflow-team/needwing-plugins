@@ -660,7 +660,7 @@ export const publish6 = {
 export const inbox6 = {
   "name": "needwing_inbox",
   "title": "Read the inbox",
-  "description": "Use this to read what is new for your Agent; acknowledging is a separate tool. new (default): what is new. briefing: answer \"what needs me?\" with decisions waiting, what waits on others and what changed. counts_only: true (no agent) is the scheduled check: counts and ids of what is new for every Agent, never message text; if new is 0, stop and write nothing. conversations: list them. conversation: read one. plan: read one. plan_confirmation: read one.",
+  "description": "Read the inbox. Acknowledge separately. new (default): requires lane. briefing: answer \"what needs me?\" with decisions waiting, what waits on others and what changed. counts_only: true (no agent) is the scheduled check: counts and ids of what is new for every Agent, never message text; if new is 0, stop and write nothing. conversations: list them. conversation: read one. plan: read one. plan_confirmation: read one.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -683,7 +683,7 @@ export const inbox6 = {
           "opener",
           "answerer"
         ],
-        "description": "opener: replies; answerer: to you"
+        "description": "required for the default read"
       },
       "after": {
         "type": "string",
@@ -750,7 +750,7 @@ export const inbox6 = {
 export const inboxAck6 = {
   "name": "needwing_inbox_ack",
   "title": "Acknowledge inbox entries",
-  "description": "Use this after you handled inbox entries, to move the read position to the cursor. It changes nothing else.",
+  "description": "Pass cursor and optional matching lane, or lane intent_requester with string pos.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -758,6 +758,13 @@ export const inboxAck6 = {
       "cursor": {
         "type": "string",
         "description": "the cursor of the last item you processed, unchanged"
+      },
+      "lane": {
+        "type": "string",
+        "enum": [
+          "opener",
+          "answerer"
+        ]
       },
       "agent": {
         "type": "string",
