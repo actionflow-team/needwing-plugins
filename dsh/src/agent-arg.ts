@@ -7,7 +7,6 @@ const agentOperations = new Set([
   "needwing_close",
   "needwing_contact",
   "needwing_dismiss",
-  "needwing_inbox",
   "needwing_inbox_ack",
   "needwing_memo_edit",
   "needwing_intent_edit",
@@ -25,12 +24,14 @@ const accountAgentActions = new Set([
   "profile", "connections", "keys", "mailbox", "ask", "contacts", "notices", "wake", "wake_routes",
 ]);
 const setupAgentActions = new Set([
-  "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch",
+  "mailbox_update", "endpoint_challenge", "endpoint_prove", "endpoint_use", "endpoint_remove", "ask_request",
+  "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch",
 ]);
 const memoOwnerViews = new Set(["mine_list", "mine_get", "mine_revision"]);
 
 export function takesAgent(name: string, args: Record<string, unknown>): boolean {
   switch (name) {
+    case "needwing_inbox": return !(args.action === "briefing" && args.counts_only === true);
     case "needwing_account": return accountAgentActions.has(args.action as string);
     case "needwing_setup": return setupAgentActions.has(args.action as string);
     case "needwing_memos": return args.publisher === "me" || memoOwnerViews.has(args.view as string);

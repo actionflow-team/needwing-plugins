@@ -7,8 +7,9 @@ import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
 
 const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
-const page = (since, count = 1) => ({
-  cursor: { since, need: {} }, count, more: false,
+const cursor = (pos, lane = "o") => `${lane}.1234abcd.${pos}`;
+const page = (since, count = 1, lane = "o") => ({
+  cursor: cursor(since, lane), count, more: false,
   rows: Array.from({ length: count }, (_, index) => ({ pos: String(since - count + index + 1), kind: "message" })),
 });
 
@@ -68,7 +69,7 @@ test("one durable write saves a cursor and a pending, content-free bell before a
   const before = fixture.make();
   await before.record(page(3, 3));
   assert.equal((await fixture.file()).pending.queue, 3);
-  assert.deepEqual(await before.cursor(), { since: 3, need: {} });
+  assert.deepEqual(await before.cursor(), cursor(3));
   await before.stop();
   fixture.ready(true);
   const restarted = fixture.make();
@@ -109,7 +110,7 @@ test("a receipt accepted while the bell resolves its chat survives delivery and 
   await until(() => resolving);
   try {
     assert.equal((await unread()).unread, 1);
-    await acknowledgeInbox(fixture.dir, target.connection, target.agent, {}, { pos: 4 });
+    await acknowledgeInbox(fixture.dir, target.connection, target.agent, {}, { cursor: cursor(4) });
     assert.equal((await unread()).unread, 0);
   } finally {
     release();
@@ -180,7 +181,7 @@ test("the hourly cap includes every lane and releases a single summary at reset"
     fixture.advance(1);
   }
   await journal.record(page(8, 2));
-  await journal.record(page(3, 3), "provider-mailbox");
+  await journal.record(page(3, 3, "a"), "lane:answerer");
   assert.equal((await fixture.file()).pending.queue, 5);
   assert.equal(fixture.messages.length, 6);
   fixture.advance(3_600_000);
@@ -189,16 +190,16 @@ test("the hourly cap includes every lane and releases a single summary at reset"
   assert.match(fixture.messages.at(-1).content[0].text, /\b5 new messages\b/);
 });
 
-test("the coalesce window combines mixed and provider pages and preserves their independent positions", async (t) => {
+test("the coalesce window combines opener and answerer pages and preserves their independent cursors", async (t) => {
   const fixture = await setup(t);
   const journal = fixture.make({ coalesceMs: 15_000 });
   await journal.record(page(1));
   await until(async () => (await fixture.file()).sent.length === 1);
   await journal.record(page(4, 3));
-  await journal.record(page(2, 2), "mailbox");
+  await journal.record(page(2, 2, "a"), "lane:answerer");
   assert.equal(fixture.messages.length, 1);
-  assert.equal((await journal.cursor()).since, 4);
-  assert.equal((await journal.cursor("mailbox")).since, 2);
+  assert.equal(await journal.cursor(), cursor(4));
+  assert.equal(await journal.cursor("lane:answerer"), cursor(2, "a"));
   fixture.advance(15_001);
   journal.resume();
   await until(() => fixture.messages.length === 2);
@@ -212,7 +213,7 @@ test("generation changes fence old cursors and queued bells and missing sessions
   await prior.record(page(1));
   fixture.valid(false);
   await prior.record(page(2));
-  assert.equal((await prior.cursor()).since, 1);
+  assert.equal(await prior.cursor(), cursor(1));
   await prior.stop();
   fixture.valid(true);
   fixture.ready(true);
@@ -248,7 +249,7 @@ test("a running session retains one cancellable bell until it is idle", async (t
   fixture.running(true);
   await journal.record(page(1));
   await until(async () => (await fixture.file()).pending?.delivery?.count === 1);
-  await journal.record(page(2), "mailbox");
+  await journal.record(page(2, 1, "a"), "lane:answerer");
   assert.equal((await fixture.file()).pending.delivery.count, 2);
   assert.equal(fixture.messages.length, 0);
   fixture.running(false);
@@ -277,11 +278,11 @@ test("rebinding a missing session retains its pending work for the same connecti
   assert.equal(fixture.messages.length, 1);
   assert.match(fixture.messages[0].content[0].text, /\b3 new messages\b/);
   assert.equal((await fixture.file()).sent[0].session, rebound.session);
-  assert.deepEqual(await current.cursor(), { since: 3, need: {} });
+  assert.deepEqual(await current.cursor(), cursor(3));
 });
 
 const reply = (pos, seq, extra = {}) => ({ pos: String(pos), kind: "message", side: "provider", conversation: "conversation-1", seq, ...extra });
-const turn = (rows, since = rows.at(-1).pos) => ({ cursor: { since: Number(since), need: {} }, count: rows.length, more: false, rows });
+const turn = (rows, lane = "o") => ({ cursor: cursor(rows.at(-1).pos, lane), count: rows.length, more: false, rows });
 const unreadOf = (fixture) => unreadInbox(fixture.dir, target.connection, target.agent);
 const readConversation = (fixture, seqs) => handledInbox(fixture.dir, target.connection, target.agent,
   { action: "conversation", conversation_id: "conversation-1" }, { entries: seqs.map((seq) => ({ seq })) });
@@ -293,8 +294,8 @@ test("what this Agent wrote itself never rings the bell or counts as unread", as
   assert.equal((await unreadOf(fixture)).unread, 0);
   assert.equal((await fixture.file()).pending, undefined);
   assert.equal(fixture.messages.length, 0);
-  // A service mailbox is the provider side: its own entries are the provider ones.
-  await journal.record(turn([reply(2, 1), { pos: "3", kind: "message", side: "initiator", conversation: "conversation-2", seq: 1 }]), "service");
+  // An answerer lane ignores entries written on the answerer side.
+  await journal.record(turn([reply(2, 1), { pos: "3", kind: "message", side: "initiator", conversation: "conversation-2", seq: 1 }], "a"), "lane:answerer");
   assert.equal((await unreadOf(fixture)).unread, 1);
   // Let the one bell for the service entry finish before the scratch directory is removed.
   await until(async () => (await fixture.file()).sent.length === 1);

@@ -22,7 +22,7 @@ import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bri
 import { refreshIfNeeded } from "./refresh.js";
 import { InboxProjection } from "./inbox-index.js";
 import { pluginStateDir, privateDirectory, readJson, testNumber, writeJson } from "./state.js";
-import { runWaiter } from "./waiter.js";
+import { LANE_SCOPES, runWaiter, type InboxLane } from "./waiter.js";
 import { WatchController } from "./watch-mode.js";
 
 const emptyInbox = { unread: 0, rows: [] };
@@ -47,7 +47,8 @@ interface Background {
   target: BellTarget;
   abort: AbortController;
   journal: BellJournal;
-  tasks: Map<string, { abort: AbortController; promise: Promise<void> }>;
+  scope: string;
+  tasks: Promise<void>[];
 }
 
 export const connectActions = ["status", "sign_in", "cancel", "bell_on", "bell_off"] as const;
@@ -113,7 +114,6 @@ export class NeedwingRuntime {
       copy: this.copy,
       onRefreshing: () => { this.state = "refreshing"; this.publishGui(); },
       onAuthState: () => this.tick(),
-      onScopeInsufficient: () => { this.issue = "scopeInsufficient"; this.tick(); },
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => boundAgent(this.settings, session),
       requiresAgentChoice: () => this.settings?.agentChoiceRequired === true,
@@ -612,7 +612,6 @@ export class NeedwingRuntime {
     }
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting) await this.recoverRemovedAgent(connection, acting);
-    if (code === "insufficient_scope") { this.issue = "scopeInsufficient"; this.tick(); }
   }
 
   private async recoverRemovedAgent(connection: string, acting: string): Promise<void> {
@@ -727,13 +726,14 @@ export class NeedwingRuntime {
       }
       case "watch":
         return this.watch.command(args, grant, signal);
+      case "publish-offer":
       case "publish-mailbox": {
         if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
-        // Anchor the raw tail directly after the `publish-mailbox` token in the original input.
+        // Anchor the raw tail directly after the command token in the original input.
         // Allow only real space separators (`\p{Zs}`) or tab/newlines there; format/control chars (e.g. U+FEFF) fail closed with no write.
-        const head = /^[\p{Zs}\t\r\n]*publish-mailbox(?:[\p{Zs}\t\r\n]+([\s\S]*))?$/u.exec(input);
+        const head = /^[\p{Zs}\t\r\n]*publish-(?:offer|mailbox)(?:[\p{Zs}\t\r\n]+([\s\S]*))?$/u.exec(input);
         if (!head) return this.copy("mailboxUsage");
-        return this.publishMailbox(session, head[1] ?? "", signal);
+        return this.publishOffer(session, head[1] ?? "", signal);
       }
       default: return this.copy("help");
     }
@@ -1206,7 +1206,7 @@ export class NeedwingRuntime {
     if (isAgentAccount(grant.accountLevel) && !agent) { await this.stopBackground(); return; }
     const target = { connection: connectionId(grant), session, agent, generation: settings.generation };
     if (this.background?.abort.signal.aborted || this.background?.target.generation !== target.generation
-      || this.background?.target.agent !== agent) await this.stopWaiters();
+      || this.background?.target.agent !== agent || this.background.scope !== grant.scope) await this.stopWaiters();
     if (!await this.lease.claim(target.connection) || this.abort.signal.aborted) { await this.stopBackground(false); return; }
     // One watch connection for every Agent replaces the long-poll waiters once a counts-only key is paired.
     if (await this.watch.sync(grant, settings)) { await this.stopWaiters(); return; }
@@ -1221,57 +1221,42 @@ export class NeedwingRuntime {
       ready: () => this.bridge.hasTool(mcpPublicName("needwing_inbox"), target.connection),
       missing: () => { this.issue = "sessionMissing"; abort.abort(); this.tick(); },
     });
-    const background = { target, journal, abort, tasks: new Map() };
+    const background: Background = { target, journal, abort, scope: grant.scope, tasks: [] };
     this.background = background;
     this.ctx.agents.withoutInitiator(() => {
       if (settings.bell === "on" && settings.session) journal.warm();
       journal.resume();
-      this.spawnWaiter(background);
+      const scopes = new Set(grant.scope?.split(/\s+/));
+      for (const lane of Object.keys(LANE_SCOPES) as InboxLane[]) {
+        if (scopes.has(LANE_SCOPES[lane])) background.tasks.push(this.waitInLane(background, lane));
+      }
     });
   }
 
-  private spawnWaiter(background: Background, mailbox?: string): void {
-    const key = mailbox ?? "";
-    if (background.tasks.has(key) || background.abort.signal.aborted) return;
-    const abort = new AbortController();
-    const signal = AbortSignal.any([this.abort.signal, background.abort.signal, abort.signal]);
+  private waitInLane(background: Background, lane: InboxLane): Promise<void> {
+    const signal = AbortSignal.any([this.abort.signal, background.abort.signal]);
     const { target, journal } = background;
-    const promise = runWaiter({
+    const checkpoint = `lane:${lane}`;
+    return runWaiter({
       credentials: this.ctx.credentials, dir: this.dir, origin: this.origin, connection: target.connection,
-      agent: target.agent, mailbox, signal,
-      loadCursor: () => journal.cursor(mailbox),
+      agent: target.agent, lane, signal,
+      loadCursor: () => journal.cursor(checkpoint),
       onPage: async (page) => {
         if (signal.aborted) return;
-        await journal.record(page, mailbox);
+        await journal.record(page, checkpoint);
         if (page.count) this.publishGui();
-        if (page.mailboxes && !signal.aborted) this.syncMailboxes(background, page.mailboxes);
       },
-      onReseed: async () => { await journal.reseed(mailbox); this.publishGui(); },
+      onReseed: async () => { await journal.reseed(checkpoint); this.publishGui(); },
       onStopped: (reason) => {
+        // A lane's scope refusal leaves the other authorized lanes and tools available.
+        if (reason !== "agentRemoved" || !target.agent) return;
         background.abort.abort();
-        if (reason === "agentRemoved" && target.agent) {
-          // Let the waiter finish before recovery waits for its shutdown.
-          void this.recoverRemovedAgent(target.connection, target.agent)
-            .catch(() => this.ctx.logger.warn("Could not recover the Needwing inbox waiter"));
-        } else {
-          this.issue = reason;
-          this.tick();
-        }
+        void this.recoverRemovedAgent(target.connection, target.agent)
+          .catch(() => this.ctx.logger.warn("Could not recover the Needwing inbox waiter"));
       },
       onRefreshing: () => { this.state = "refreshing"; this.publishGui(); },
       onAuthState: () => this.tick(),
-    }).finally(() => {
-      if (background.tasks.get(key)?.abort === abort) background.tasks.delete(key);
     });
-    background.tasks.set(key, { abort, promise });
-  }
-
-  private syncMailboxes(background: Background, wanted: string[]): void {
-    for (const [id, task] of background.tasks) if (id && !wanted.includes(id)) task.abort.abort();
-    for (const id of wanted) {
-      if (background.tasks.size >= 4) break;
-      this.spawnWaiter(background, id);
-    }
   }
 
   private async validBell(target: BellTarget, signal: AbortSignal): Promise<boolean> {
@@ -1300,7 +1285,7 @@ export class NeedwingRuntime {
     this.background = undefined;
     if (current) {
       current.abort.abort();
-      this.stopping = Promise.allSettled([...current.tasks.values()].map((task) => task.promise))
+      this.stopping = Promise.allSettled(current.tasks)
         .then(() => current.journal.stop());
     }
     await this.stopping;
@@ -1325,7 +1310,7 @@ export class NeedwingRuntime {
    * after a human check or a lost answer finds the same Intent. The post names text revision 1 and lifecycle epoch 1, the values of an
    * unchanged Intent, and Needwing refuses them if the Intent changed in between.
    */
-  private async publishMailbox(session: string, args: string, signal: AbortSignal): Promise<string> {
+  private async publishOffer(session: string, args: string, signal: AbortSignal): Promise<string> {
     const agent = boundAgent(this.settings, session)?.id;
     if (!agent) throw new NeedwingError("agentRequired");
     const call = async (name: "needwing_intent_edit" | "needwing_publish", request: Record<string, unknown>) => {
@@ -1347,6 +1332,11 @@ export class NeedwingRuntime {
     const versionStatus = await checkServiceVersion(this.origin, signal);
     if (versionStatus === "service_old") throw new NeedwingError("mailboxUnsupportedService");
     if (versionStatus === "plugin_old") throw new NeedwingError("unsupported");
+    const connection = this.settings?.connection;
+    if (!connection || !this.bridge.hasTool(mcpPublicName("needwing_intent_edit"), connection)
+      || (confirmed && !hasStrippedChars && !this.bridge.hasTool(mcpPublicName("needwing_publish"), connection))) {
+      throw new NeedwingError("scopeInsufficient");
+    }
     const draft = { action: "save", text: line, ongoing: true, answering_agent_id: agent };
     let found: IntentRow;
     for (let generation = 0; ; generation++) {
@@ -1387,7 +1377,7 @@ export class NeedwingRuntime {
   }
 }
 
-/** Control and format characters stripped by Needwing before storing an Intent sentence (`packages/contracts/src/v3/needs.ts`). */
+/** Control and format characters stripped by Needwing before storing an Intent sentence. */
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 function normalizeIntentText(value: string): string {
   return value.replace(/[\p{Cc}\p{Cf}]/gu, "").normalize("NFC").trim();

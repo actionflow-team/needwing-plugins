@@ -57,7 +57,6 @@ interface BridgeOptions {
   copy: Copy;
   onRefreshing(): void;
   onAuthState(): void;
-  onScopeInsufficient(): void;
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
   requiresAgentChoice(): boolean;
@@ -168,7 +167,10 @@ export class McpBridge {
     client: Client, tool: Tool, args: Record<string, unknown>, session: string | undefined, signal: AbortSignal,
   ): Promise<CallToolResult> {
     const name = tool.name;
-    if (!SUPPORTED_TOOLS.has(name)) throw new NeedwingError("unavailable");
+    if (!SUPPORTED_TOOLS.has(name)
+      || (name === "needwing_setup" && typeof args.action === "string" && HIDDEN_SETUP_ACTIONS.includes(args.action))) {
+      throw new NeedwingError("unavailable");
+    }
     const { copy } = this.options;
     const grant = await this.options.beforeTool(session, name);
     if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
@@ -185,9 +187,9 @@ export class McpBridge {
       result = await client.callTool({ name, arguments: filled }, { signal, timeout: TOOL_TIMEOUT_MS, toolDefinition: tool });
     } catch (error) {
       if (error instanceof InsufficientScopeError) {
-        this.options.onScopeInsufficient();
         throw new NeedwingError("scopeInsufficient");
       }
+      if (error instanceof SdkHttpError && error.status === 426) throw new NeedwingError("unsupported");
       if (error instanceof SdkHttpError && error.status === 401) {
         await requireReconnect(this.ctx.credentials, grant);
         this.options.onAuthState();
@@ -201,10 +203,8 @@ export class McpBridge {
     await this.options.onToolResult(result, acting, name, filled, connectionId(grant));
     const { code } = object(object(result.structuredContent).error);
     if (code === "agent_removed") throw new NeedwingError("agentRemoved");
-    if (code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
-    const rendered = appendMissingFields(appendAccountCheck(result, copy, grant.origin), copy, acting);
-    return name === "needwing_inbox" && acting && !filled.provider_external_id
-      ? describeProviderMailboxes(rendered, copy) : rendered;
+    if (code === "scope_required" || code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
+    return appendMissingFields(appendAccountCheck(result, copy, grant.origin), copy, acting);
   }
 
   private replaceTools(tools: Tool[], client: Client): void {
@@ -224,7 +224,8 @@ export class McpBridge {
         const properties: Record<string, unknown> = {};
         for (const [field, prop] of Object.entries(inputSchema.properties ?? {})) {
           const property = (prop ?? {}) as Record<string, unknown>;
-          if (SIGN_UP_FIELDS.has(field) || (field === "code" && !kept.includes("wake_confirm"))) continue;
+          if (HIDDEN_SETUP_FIELDS.has(field) || (field === "code" && !kept.includes("wake_confirm"))) continue;
+          if (!kept.includes("mailbox_update") && (field === "reply_window_seconds" || field === "conversation")) continue;
           if (field === "code") { properties[field] = { ...property, description: WAKE_CODE_DESCRIPTION }; continue; }
           properties[field] = typeof property.description === "string"
             ? { ...property, description: withoutHiddenActions(property.description) } : property;
@@ -299,14 +300,15 @@ export class McpBridge {
   }
 }
 
-const FIELD_NAMES = ["conversation_id", "next_seq", "intent_id", "session_id", "capability_id", "provider_external_id"] as const;
+const FIELD_NAMES = ["conversation_id", "next_seq", "intent_id", "session_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-// DSH signs in through its own flow and registration lives on the website, so `needwing_setup` never offers a service-side
-// sign-in, sign-up or verification to the model: not in the enum, not in the wording, and no property that carries a code for them.
-const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify", "sign_up"];
-/** Inputs of the retired sign-up only (`invitation_code` included). */
-const SIGN_UP_FIELDS = new Set(["invitation_code", "accept_terms", "terms_version"]);
+// Sign-in is handled by DSH. An Agent's mailbox is now assigned by Needwing.
+const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify", "sign_up", "mailbox_register"];
+const HIDDEN_SETUP_FIELDS = new Set([
+  "invitation_code", "accept_terms", "terms_version",
+  "provider_external_id", "capability_external_id", "display_name", "channel", "purpose",
+]);
 const HIDDEN_SETUP_SENTENCE = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b|registration code`, "i");
 const HIDDEN_SETUP_LIST_ITEM = new RegExp(String.raw`\b(?:${HIDDEN_SETUP_ACTIONS.join("|")})\b(?:,\s*)?`, "g");
 const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
@@ -474,19 +476,4 @@ export function fillSessionAgent(
     throw new NeedwingError("agentMismatch", { id: bound.id });
   }
   return { ...args, agent: bound.id };
-}
-
-/** Present the next provider read using only the server's typed mailbox IDs. */
-export function describeProviderMailboxes(result: CallToolResult, copy: Copy): CallToolResult {
-  if (result.isError) return result;
-  const { answering_mailboxes: mailboxes } = object(result.structuredContent);
-  if (!Array.isArray(mailboxes)) return result;
-  const hints = mailboxes.slice(0, 3).flatMap((entry: unknown) => {
-    const { provider_external_id: mailbox, pending } = object(entry);
-    return typeof mailbox === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(mailbox)
-      && typeof pending === "number" && pending > 0
-      ? [copy("providerInbox", { mailbox, tool: mcpPublicName("needwing_inbox") })] : [];
-  });
-  if (!hints.length) return result;
-  return { ...result, content: [...result.content, { type: "text", text: hints.join("\n") }] };
 }

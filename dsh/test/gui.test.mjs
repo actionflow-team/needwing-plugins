@@ -37,71 +37,65 @@ test("maps pending, expired, connected and reconnect states without private auth
   assert.equal(guiAuth(origin, "refreshUncertain").auth, "problem");
 });
 
-test("the waiter journal keeps only row metadata and removes only accepted mailbox and lane prefixes", async (t) => {
+test("the waiter keeps only row metadata and acknowledgments affect only the accepted lane and epoch", async (t) => {
   const { dir } = await scratch(t);
-  const ctx = { logger: { warn() {} } };
   const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
   const options = { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} };
-  const journal = new BellJournal(ctx, dir, () => "", target, options);
-  // What a Needwing 4.0 inbox page holds: no sender name and no topic; each entry says who wrote it and what it is.
-  const page = parsePage({
-    items: [
-      { pos: 3, conversation_id: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 3, kind: "message", side: "answerer", author: "agent",
-        received_at: "2026-01-01T15:30:00Z", size_bytes: 120, delivery: "delivered",
-        content: { parts: [{ kind: "text", text: "PRIVATE MESSAGE" }] } },
-      { pos: 4, conversation_id: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 4, kind: "system", side: "system", author: "system",
-        received_at: "2026-01-01T15:31:00Z", size_bytes: 20, delivery: "released", content: { event: "replied" } },
+  const journal = new BellJournal({ logger: { warn() {} } }, dir, () => "", target, options);
+  const openPage = parsePage({
+    lane: "opener", next: "o.1234abcd.4", items: [
+      { ...wireEntry(3, 3, "message", "answerer", "agent", { text: "PRIVATE MESSAGE" }), cursor: "o.1234abcd.3" },
+      { ...wireEntry(4, 4, "system", "system", "system", { event: "replied" }), cursor: "o.1234abcd.4" },
     ],
-    next_pos: 4,
-    intent_news: { items: [{ lane: "intent_requester", pos: "9007199254740993", event_key: "PRIVATE MESSAGE", kind: "peer_match",
-      intent_id: "0b1c2d3e", peer_intent_id: "0b1c2d3f", created_at: "2026-01-01T15:32:00Z" }] },
-  });
-  assert.equal(page.count, 3);
-  assert.deepEqual(page.rows[0], { pos: "3", kind: "message", side: "provider", from: "answering_agent", about: "message",
-    time: Date.parse("2026-01-01T15:30:00Z"), conversation: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 3 });
-  assert.deepEqual(page.rows[1], { pos: "4", kind: "update", side: undefined, from: "needwing", about: "replied",
-    time: Date.parse("2026-01-01T15:31:00Z"), conversation: "d7f6f0b5-2f7e-4a5e-9c3f-6f8c0f5b1111", seq: 4 });
-  assert.deepEqual(page.rows[2], { pos: "9007199254740993", lane: "intent_requester", kind: "need", from: "intent_news",
-    about: "peer_match", time: Date.parse("2026-01-01T15:32:00Z") });
-  assert.equal(inboxRows({ items: [{ pos: "5" }, { pos: -10 }] }).length, 0);
-  assert.deepEqual(inboxRows({ items: [
-    { pos: 1, kind: "message", side: "opener" }, { pos: 2, kind: "message", side: "answerer" }, { pos: 3, kind: "system", side: "system" },
-  ] }).map((row) => row.side), ["initiator", "provider", undefined]);
-  await journal.record(page);
-  await journal.record(page, "provider");
-  await journal.record(page); // A replay of a waiter page is idempotent.
+  }, "opener");
+  const answerPage = parsePage({
+    lane: "answerer", next: "a.8765abcd.3", items: [
+      { ...wireEntry(3, 5, "message", "opener", "agent", { text: "PRIVATE MESSAGE" }), cursor: "a.8765abcd.3" },
+    ],
+  }, "answerer");
+  const news = parsePage({ intent_news: {
+    items: [NEWS("9007199254740993", "peer_match")], next_cursor: { intent_requester: "9007199254740993" },
+  } }, "intent_requester");
+  assert.deepEqual(openPage.rows.map(({ cursor, from, about }) => [cursor, from, about]), [
+    ["o.1234abcd.3", "answering_agent", "message"], ["o.1234abcd.4", "needwing", "replied"],
+  ]);
+  assert.equal(inboxRows({ lane: "opener", items: [{ pos: 5 }, { cursor: "a.1234abcd.3" }] }).length, 0);
+  await journal.record(openPage, "lane:opener");
+  await journal.record(answerPage, "lane:answerer");
+  await journal.record(news, "lane:intent_requester");
+  await journal.record(openPage, "lane:opener");
   const file = await readJson(join(dir, "inbox.json"));
   assert.equal(file.pending, undefined);
   assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
   const listed = await unreadInbox(dir, "connection", "agent");
-  assert.equal(listed.unread, 5); // the provider mailbox skips the row its own side wrote
-  assert.equal(listed.rows.length, 5);
-  // What the browser list holds: who wrote an entry and what it is, never text, a name, an id or a position.
-  assert.doesNotMatch(JSON.stringify(listed.rows), /PRIVATE MESSAGE|content|"who"|"topic"|"pos"|"seq"|d7f6f0b5/);
+  assert.equal(listed.unread, 4);
+  assert.doesNotMatch(JSON.stringify(listed.rows), /PRIVATE MESSAGE|content|"who"|"topic"|"pos"|"cursor"|"seq"|1f0e2d3c/);
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
-  await acknowledgeInbox(dir, "connection", "agent", { provider_external_id: "provider" }, { pos: 3 });
+  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.ffffabcd.4" });
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 4);
+  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.1234abcd.3" });
   await acknowledgeInbox(dir, "connection", "agent", { lane: "intent_requester" }, { pos: "9007199254740993" });
-  await journal.record(page, "provider"); // A late waiter page must not bring a receipt back.
-  await journal.record(page);
-  const inbox = await unreadInbox(dir, "connection", "agent");
-  assert.equal(inbox.unread, 4);
-  assert.ok(inbox.rows.every(row => row.key && !Object.hasOwn(row, "pos")));
+  await journal.record(openPage, "lane:opener"); // A late waiter page must not bring a receipt back.
+  await journal.record(news, "lane:intent_requester");
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 2);
+  await journal.reseed("lane:opener");
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
   await clearInbox(dir, "connection", true);
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 0);
   await journal.stop();
 });
 
-/** One conversation entry as Needwing 4.0 sends it in an inbox page. */
+/** One conversation entry as Needwing 6.0 sends it in an inbox page. */
 function wireEntry(pos, seq, kind, side, author, content, extra = {}) {
-  return { pos, conversation_id: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq, kind, side, author,
+  return { cursor: `o.1234abcd.${pos}`, conversation_id: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq, kind, side, author,
     received_at: "2026-01-01T15:30:00Z", size_bytes: 120, delivery: "released", content, ...extra };
 }
 const NEWS = (pos, kind, extra = {}) => ({ lane: "intent_requester", pos, event_key: "PRIVATE MESSAGE", kind, intent_id: "0b1c2d3e",
-  historical_response_ref: null, provider_id: null, response_id: null, peer_intent_id: "0b1c2d3f", created_at: "2026-01-01T15:40:00Z", ...extra });
+  historical_response_ref: null, response_id: null, peer_intent_id: "0b1c2d3f", created_at: "2026-01-01T15:40:00Z", ...extra });
 
-test("a row says who wrote the entry and what it is, read from what a Needwing 4.0 item carries", () => {
+test("a row says who wrote the entry and what it is, read from what a Needwing 6.0 item carries", () => {
   // The entries of the service's own recorded answer for an Ask conversation and a Plan (its MCP goldens), then what else a page can hold.
-  const rows = inboxRows({ next_pos: 15, has_more: false, items: [
+  const rows = inboxRows({ lane: "opener", next: "o.1234abcd.17", has_more: false, items: [
     wireEntry(1, 1, "system", "system", "system", { event: "awaiting_reply" }, { size_bytes: 22 }),
     wireEntry(2, 2, "system", "system", "system", { event: "ask_context", detail: { entry: "profile", untrusted: true,
       receiver_profile: { public_name: "@abcd1234" }, answering_agent_name: "@ab12" } }, { size_bytes: 254 }),
@@ -155,15 +149,15 @@ test("a row says who wrote the entry and what it is, read from what a Needwing 4
     ["44", "need", undefined, "intent_news", "response"],
     ["45", "need", undefined, "intent_news", undefined],
   ]);
-  assert.deepEqual(rows[0], { pos: "1", kind: "update", side: undefined, from: "needwing", about: "awaiting_reply", time: Date.parse("2026-01-01T15:30:00Z"),
+  assert.deepEqual(rows[0], { pos: "1", cursor: "o.1234abcd.1", kind: "update", side: undefined, from: "needwing", about: "awaiting_reply", time: Date.parse("2026-01-01T15:30:00Z"),
     conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 1 });
-  assert.deepEqual(rows[15], { pos: "16", kind: "message", side: "provider", from: "answering_agent", about: "message",
+  assert.deepEqual(rows[15], { pos: "16", cursor: "o.1234abcd.16", kind: "message", side: "provider", from: "answering_agent", about: "message",
     time: Date.parse("2026-01-01T15:30:00Z"), conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 16 });
   assert.deepEqual(rows[17], { pos: "41", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match",
     time: Date.parse("2026-01-01T15:40:00Z") });
   // Of an entry only who wrote it, what it is, when, and the conversation and position (which tell what the Agent read) reach a row.
   // (`side` is always present, undefined for a system entry or Intent news, as the index reads it to skip the Agent's own entries.)
-  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "lane", "kind", "side", "from", "about", "time", "conversation", "seq"].includes(key)), []);
+  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "cursor", "lane", "kind", "side", "from", "about", "time", "conversation", "seq"].includes(key)), []);
   assert.doesNotMatch(JSON.stringify(rows), /quiet venue|room on Friday|Consultation|@ab12|@abcd1234|This is an Agent|Written on the website|opener_ended|"who"|"topic"/);
 });
 
@@ -178,7 +172,7 @@ test("many waiter pages retain 100 display rows, exact sparse receipts and a cac
     const rows = Array.from({ length: 100 }, (_, index) => ({
       pos: String((offset + index + 1) * 3), time: offset + index, kind: "message", topic: String(offset + index),
     }));
-    const page = { cursor: { since: Number(rows.at(-1).pos), need: {} }, count: rows.length, rows, more: false };
+    const page = { cursor: `o.1234abcd.${rows.at(-1).pos}`, count: rows.length, rows, more: false };
     await journal.record(page);
     if (offset === 3_900) await journal.record(page);
   }
@@ -193,7 +187,7 @@ test("many waiter pages retain 100 display rows, exact sparse receipts and a cac
     assert.equal(db.prepare("SELECT count(*) AS count FROM display").get().count, 100);
     assert.equal(db.prepare("SELECT count(*) AS count FROM receipt").get().count, 4_000);
   } finally { db.close(); }
-  await acknowledgeInbox(dir, "connection", "agent", {}, { pos: 6_001 });
+  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.1234abcd.6001" });
   const partial = reader.read("connection", "agent");
   assert.equal(partial.unread, 2_000);
   assert.equal(partial.rows.length, 100);
@@ -203,17 +197,20 @@ test("many waiter pages retain 100 display rows, exact sparse receipts and a cac
   await journal.stop();
 });
 
-test("legacy inbox rows, watermarks and cursors migrate without losing receipts or reimporting rows", async (t) => {
+test("the D2 upgrade discards legacy conversation positions while preserving Intent news", async (t) => {
   const { dir } = await scratch(t);
   const path = join(dir, "inbox.json");
   const key = JSON.stringify(["connection", "agent", ""]);
   const cursors = { [key]: { since: 5, need: {} } };
-  const old = { cursors, sent: [], unread: { [key]: [{ pos: "4", kind: "message" }, { pos: "5", kind: "message" }] },
+  const old = { cursors, sent: [], unread: { [key]: [
+    { pos: "4", kind: "message" }, { pos: "5", kind: "message" }, { pos: "6", kind: "need", lane: "intent_requester" },
+  ] },
     acknowledged: { [JSON.stringify([key, null])]: "4" } };
   await writeJson(path, old);
   await migrateUnreadInbox(dir);
   assert.deepEqual(await readJson(path), { cursors, sent: [] });
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).rows[0].kind, "need");
   await writeJson(path, old); // Interruption after committing the index, before replacing the JSON.
   await migrateUnreadInbox(dir);
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);

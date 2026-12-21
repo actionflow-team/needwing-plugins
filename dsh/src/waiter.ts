@@ -1,21 +1,23 @@
 import type { CredentialProvider } from "@deepseek-ai/dsh-credentials";
 import { object, pause } from "./connect.js";
 import { asGrant, connectionId, GRANT_KEY, isAgentAccount, type GrantPayload } from "./grant.js";
-import { inboxRows, type InboxRow } from "./gui-state.js";
+import { conversationCursor, inboxRows, type InboxRow } from "./gui-state.js";
 import { boundedSignal, proxiedFetch } from "./http.js";
 import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 import { testNumber } from "./state.js";
 
-export interface Cursor {
-  since: number;
-  need: Record<string, string>;
-}
+export const LANE_SCOPES = {
+  opener: "engage",
+  answerer: "agent:engage",
+  intent_requester: "research",
+} as const;
+export type InboxLane = keyof typeof LANE_SCOPES;
+export type Cursor = string | { intent_requester?: string };
 
 export interface Page {
   cursor: Cursor;
   count: number;
   more: boolean;
-  mailboxes?: string[];
   rows?: InboxRow[];
 }
 
@@ -25,7 +27,7 @@ interface Options {
   origin: string;
   connection: string;
   agent?: string;
-  mailbox?: string;
+  lane: InboxLane;
   signal: AbortSignal;
   loadCursor(): Promise<Cursor | undefined>;
   onPage(page: Page): Promise<void>;
@@ -35,13 +37,13 @@ interface Options {
   onAuthState(): void;
 }
 
-export const MIXED_WAIT_MS = 20_000;
-export const PROVIDER_WAIT_MS = 55_000;
+const OPENER_WAIT_MS = 20_000;
+const ANSWERER_WAIT_MS = 55_000;
 
 export async function runWaiter(options: Options): Promise<void> {
   const { credentials, signal, connection, origin, dir } = options;
   let attempt = 0;
-  // Discover provider mailboxes on boot even when the mixed cursor survived.
+  // Catch up before starting the long poll.
   let draining = true;
   while (!signal.aborted) {
     try {
@@ -85,18 +87,16 @@ export async function runWaiter(options: Options): Promise<void> {
       const body = object(await response.json().catch(() => undefined));
       if (signal.aborted) return;
       if (response.ok) {
-        const page = parsePage(body, cursor, options.mailbox === undefined);
+        const page = parsePage(body, options.lane, cursor);
         await options.onPage(page);
         draining = page.more;
         attempt = 0;
         continue;
       }
       const error = object(body.error);
-      const details = object(error.details);
-      if (response.status === 422 && cursor && (details.field === "since_pos"
-        || (typeof error.message === "string" && /position.*exceeds/i.test(error.message)))) {
+      if (response.status === 409 && error.code === "stale_cursor" && typeof cursor === "string") {
         await options.onReseed();
-        draining = false;
+        draining = true;
         continue;
       }
       if (response.status === 409 && error.code === "agent_required") {
@@ -111,7 +111,6 @@ export async function runWaiter(options: Options): Promise<void> {
         options.onStopped("scopeInsufficient");
         return;
       }
-      if (options.mailbox && response.status === 404) return;
       const retry = Number(response.headers.get("Retry-After"));
       if (response.status === 429 && Number.isFinite(retry) && retry > 0) {
         await pause(Math.min(300_000, retry * 1000), signal);
@@ -127,12 +126,15 @@ export async function runWaiter(options: Options): Promise<void> {
 
 function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined, draining: boolean) {
   const url = new URL("/v4/inbox", grant.origin);
-  const max = options.mailbox ? PROVIDER_WAIT_MS : MIXED_WAIT_MS;
-  const wait = cursor && !draining ? Math.min(max, testNumber("NEEDWING_INBOX_WAIT_MS", max, 1)) : 0;
-  if (cursor) url.searchParams.set("since_pos", String(cursor.since));
-  else url.searchParams.set("from", "bookmark");
-  if (options.mailbox) url.searchParams.set("provider_external_id", options.mailbox);
-  else if (cursor) url.searchParams.set("cursor", JSON.stringify(cursor.need));
+  const { lane } = options;
+  const max = lane === "answerer" ? ANSWERER_WAIT_MS : OPENER_WAIT_MS;
+  const wait = cursor !== undefined && !draining ? Math.min(max, testNumber("NEEDWING_INBOX_WAIT_MS", max, 1)) : 0;
+  url.searchParams.set("lane", lane);
+  if (lane === "intent_requester") {
+    if (cursor && typeof cursor !== "string") url.searchParams.set("cursor", JSON.stringify(cursor));
+  } else if (typeof cursor === "string") {
+    url.searchParams.set("after", cursor);
+  }
   url.searchParams.set("wait_ms", String(wait));
   url.searchParams.set("limit", String(Math.min(256, testNumber("NEEDWING_INBOX_LIMIT", 100, 1))));
   const headers: Record<string, string> = { authorization: `Bearer ${grant.accessToken}`, accept: "application/json" };
@@ -140,25 +142,18 @@ function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined,
   return proxiedFetch(url, { headers, signal: boundedSignal(options.signal, wait + 10_000) });
 }
 
-export function parsePage(body: Record<string, unknown>, prior?: Cursor, mixed = true): Page {
-  const need = object(body.intent_news);
-  const needCursor = Object.fromEntries(Object.entries(object(need.next_cursor)).filter(([lane, pos]) =>
-    (lane === "intent_requester") && typeof pos === "string" && /^\d{1,19}$/.test(pos),
-  )) as Record<string, string>;
-  const since = typeof body.next_pos === "number" && Number.isSafeInteger(body.next_pos) && body.next_pos >= 0
-    ? body.next_pos : prior?.since ?? 0;
-  const count = (Array.isArray(body.items) ? body.items.length : 0) + (Array.isArray(need.items) ? need.items.length : 0);
-  const providers = mixed && Array.isArray(body.answering_mailboxes) ? body.answering_mailboxes : [];
-  const mailboxes = [...new Set(providers.flatMap((row) => {
-    const id = object(row).provider_external_id;
-    return typeof id === "string" && /^[a-z][a-z0-9-]{1,62}$/.test(id) ? [id] : [];
-  }))].slice(0, 3);
-  const rows = inboxRows(body);
-  return {
-    ...(rows.length ? { rows } : {}),
-    cursor: { since, need: { ...prior?.need, ...needCursor } },
-    count,
-    more: body.has_more === true || need.has_more === true,
-    ...(mixed ? { mailboxes } : {}),
-  };
+export function parsePage(body: Record<string, unknown>, lane: InboxLane, prior?: Cursor): Page {
+  if (lane === "intent_requester") {
+    const news = object(body.intent_news);
+    const pos = object(news.next_cursor).intent_requester;
+    const cursor = typeof pos === "string" && /^\d{1,19}$/.test(pos) ? { intent_requester: pos }
+      : typeof prior === "object" ? prior : {};
+    const rows = inboxRows({ intent_news: news });
+    return { cursor, rows, count: rows.length, more: news.has_more === true };
+  }
+  if (body.lane !== lane || typeof body.next !== "string" || conversationCursor(body.next)?.lane !== lane) {
+    throw new Error("Invalid Needwing conversation inbox page");
+  }
+  const rows = inboxRows({ lane, items: body.items });
+  return { cursor: body.next, rows, count: rows.length, more: body.has_more === true };
 }

@@ -1,7 +1,7 @@
 /**
  * Entries of the Needwing service's `tools/list`, as the DSH bridge receives them.
  *
- * `accountSetup` and `accountPublish5` are the Needwing 5.0.0 surface (service 5.x, one-sentence Intent `text`): copied verbatim from
+ * `setup6`, `publish6`, `inbox6` and `inboxAck6` are the Needwing 6.0.0 surface: copied verbatim from
  * the service's own golden `tools-list.full.json` of its MCP surface, the listing a full connection receives.
  *
  * `accountPublish` is explicitly the older Needwing 4.0.0 (two-line) publish fixture, kept to test compatibility narrowing against an
@@ -354,8 +354,154 @@ export const accountPublish = {
   }
 };
 
-/** Current Needwing 5.0.0 (one-sentence Intent `text`) `needwing_publish` listing from `tools-list.full.json`. */
-export const accountPublish5 = {
+export const setup6 = {
+  "name": "needwing_setup",
+  "title": "Set up your Agent and wake routes",
+  "description": "Agent setup. agent_create: reuse the default Agent unless none fits. mailbox_update: reply_window_seconds, max_concurrent, accepts_proposals. endpoint_challenge: card_url; answers the challenge the card must serve. endpoint_prove: protocol a2a, card_url, challenge_id, skill_id, protocol_version; then endpoint_use. endpoint_use: revision and expected_current; proving never routes traffic by itself. endpoint_remove: confirm with the Agent's public id and expected_current; conversations on the removed endpoint end. ask_request: asks the person (one pending request per account); they confirm or decline. Turns nothing on. wake_set: webhook only when the person asks for it (a developer), or bot email. It never takes a URL or key in chat. Read needwing_guide topic wakeups first. wake_confirm: email code. wake_pause: pause. wake_resume: resume. wake_remove: remove. wake_watch: pair a watcher, or approve a hook's code. report_problem: only if the person agrees: a short summary and diagnostics, no messages.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "action"
+    ],
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "agent_create",
+          "mailbox_update",
+          "endpoint_challenge",
+          "endpoint_prove",
+          "endpoint_use",
+          "endpoint_remove",
+          "ask_request",
+          "wake_set",
+          "wake_confirm",
+          "wake_pause",
+          "wake_resume",
+          "wake_remove",
+          "wake_watch",
+          "report_problem"
+        ]
+      },
+      "client_request_id": {
+        "type": "string",
+        "description": "Optional idempotency key for create"
+      },
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name; required except agent_create, report_problem"
+      },
+      "agent_id": {
+        "type": "string",
+        "description": "Mailbox or endpoint target public ID. Defaults to the acting Agent."
+      },
+      "reply_window_seconds": {
+        "type": "integer",
+        "description": "mailbox_update: how long an answer may take (seconds)."
+      },
+      "max_concurrent": {
+        "type": "integer",
+        "description": "mailbox_update: open conversations the Agent takes at once."
+      },
+      "accepts_proposals": {
+        "type": "boolean",
+        "description": "mailbox_update: whether the Agent takes Plan proposals."
+      },
+      "card_url": {
+        "type": "string",
+        "description": "endpoint_challenge / endpoint_prove: the public HTTPS Agent Card URL."
+      },
+      "protocol": {
+        "type": "string",
+        "enum": [
+          "a2a"
+        ]
+      },
+      "challenge_id": {
+        "type": "string",
+        "description": "From endpoint_challenge."
+      },
+      "skill_id": {
+        "type": "string",
+        "description": "endpoint_prove: the skill of the card that answers."
+      },
+      "protocol_version": {
+        "type": "string",
+        "enum": [
+          "1.0",
+          "0.3"
+        ],
+        "description": "endpoint_prove: the A2A protocol version."
+      },
+      "outbox_extension": {
+        "type": "boolean",
+        "description": "endpoint_prove: the endpoint takes the conversation outbox extension."
+      },
+      "revision": {
+        "type": "integer",
+        "description": "endpoint_use: the verified endpoint revision to make current."
+      },
+      "expected_current": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "description": "endpoint_use / endpoint_remove: the current endpoint revision you read (null: none)."
+      },
+      "confirm": {
+        "type": "string",
+        "description": "endpoint_remove: the Agent's public id, typed exactly."
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "webhook",
+          "email"
+        ],
+        "description": "email: a host's bot mailbox only."
+      },
+      "address": {
+        "type": "string",
+        "description": "Recipient mailbox for email setup"
+      },
+      "if_absent": {
+        "type": "boolean",
+        "const": true,
+        "description": "wake_set only: never replace a working route (409 wake_route_exists)"
+      },
+      "code": {
+        "type": "string",
+        "description": "wake_confirm: the route's one-time emailed code; wake_watch: the plugin hook's code"
+      },
+      "device_name": {
+        "type": "string",
+        "description": "Watcher name"
+      },
+      "receiver": {
+        "type": "string",
+        "description": "Watch receiver"
+      },
+      "summary": {
+        "type": "string",
+        "description": "Problem in their words"
+      },
+      "report_key": {
+        "type": "string",
+        "description": "Report retry id"
+      }
+    }
+  },
+  "annotations": {
+    "title": "Set up your Agent and wake routes",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+};
+
+export const publish6 = {
   "name": "needwing_publish",
   "title": "Post an Intent or a memo",
   "description": "Use this to post an Intent or a memo (a public page about the person). Write the Intent as one plain sentence (text) in the person's own words. intent_post: a new Intent, matched with others (audience public also lists it on their page); an Intent with an answering Agent can be ongoing (no end date); from_research names the run it came from. Use it when the person's request asked for the post (their words, nothing private); then show them the exact text and how to change or close it. intent_publish: a saved revision. intent_renew: renew one for 14 days. memo_publish: a drafted memo. The account setting applies to every Agent, including full connections. Return confirmation_url for the owner when approval is required.",
@@ -508,5 +654,125 @@ export const accountPublish5 = {
     "destructiveHint": true,
     "idempotentHint": true,
     "openWorldHint": true
+  }
+};
+
+export const inbox6 = {
+  "name": "needwing_inbox",
+  "title": "Read the inbox",
+  "description": "Use this to read what is new for your Agent; acknowledging is a separate tool. new (default): what is new. briefing: answer \"what needs me?\" with decisions waiting, what waits on others and what changed. counts_only: true (no agent) is the scheduled check: counts and ids of what is new for every Agent, never message text; if new is 0, stop and write nothing. conversations: list them. conversation: read one. plan: read one. plan_confirmation: read one.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "new",
+          "briefing",
+          "conversations",
+          "conversation",
+          "plan",
+          "plan_confirmation"
+        ],
+        "description": "default new"
+      },
+      "lane": {
+        "type": "string",
+        "enum": [
+          "opener",
+          "answerer"
+        ],
+        "description": "opener: replies; answerer: to you"
+      },
+      "after": {
+        "type": "string",
+        "description": "an earlier cursor"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "wait_seconds": {
+        "type": "integer",
+        "description": "seconds to wait (0..55; as an opener at most 25)"
+      },
+      "wake_id": {
+        "type": "string",
+        "description": "the wake-up's wake_id"
+      },
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name"
+      },
+      "counts_only": {
+        "type": "boolean",
+        "description": "true: the scheduled check (no agent)"
+      },
+      "side": {
+        "type": "string",
+        "enum": [
+          "opener",
+          "answerer"
+        ],
+        "description": "only when your account is both"
+      },
+      "before": {
+        "type": "string",
+        "description": "next or next_cursor of the last page"
+      },
+      "conversation_id": {
+        "type": "string"
+      },
+      "since_seq": {
+        "type": "integer"
+      },
+      "before_seq": {
+        "type": "integer",
+        "description": "newest limit entries below this seq, oldest first; 9007199254740991 = latest page"
+      },
+      "plan_id": {
+        "type": "string"
+      },
+      "confirmation_id": {
+        "type": "string"
+      }
+    }
+  },
+  "annotations": {
+    "title": "Read the inbox",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": false
+  }
+};
+
+export const inboxAck6 = {
+  "name": "needwing_inbox_ack",
+  "title": "Acknowledge inbox entries",
+  "description": "Use this after you handled inbox entries, to move the read position to the cursor. It changes nothing else.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "cursor": {
+        "type": "string",
+        "description": "the cursor of the last item you processed, unchanged"
+      },
+      "agent": {
+        "type": "string",
+        "description": "Acting Agent id or name"
+      }
+    },
+    "required": [
+      "cursor"
+    ]
+  },
+  "annotations": {
+    "title": "Acknowledge inbox entries",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
   }
 };

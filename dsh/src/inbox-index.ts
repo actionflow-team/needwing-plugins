@@ -9,7 +9,7 @@ const ZERO = "0".repeat(20);
 const position = (value: string) => value.padStart(ZERO.length, "0");
 const filename = (dir: string) => join(dir, "inbox-index.sqlite");
 const empty = { unread: 0, rows: [] };
-type DisplayRow = Omit<InboxRow, "pos" | "lane"> & { key: string };
+type DisplayRow = Omit<InboxRow, "pos" | "lane" | "cursor"> & { key: string };
 type InboxSnapshot = { unread: number; rows: DisplayRow[] };
 
 const SCHEMA = `
@@ -81,8 +81,10 @@ function addTotal(db: DatabaseSync, connection: string, agent: string, delta: nu
   `).run(connection, agent, delta);
 }
 
-/** The side an Agent writes on in the inbox it reads: a service mailbox is the provider side, the mixed inbox the requester side. */
-const ownSide = (mailbox: string) => mailbox ? "provider" : "initiator";
+/** The lane the Agent writes on. The old bucket form is used only by the legacy index importer. */
+const ownSide = (mailbox: string) => mailbox.startsWith("lane:")
+  ? (mailbox.startsWith("lane:answerer:") ? "provider" : "initiator")
+  : (mailbox ? "provider" : "initiator");
 const HANDLED_TTL = 86_400_000;
 
 function append(
@@ -94,7 +96,7 @@ function append(
   const addEntry = db.prepare("INSERT OR IGNORE INTO entry (bucket, pos, connection, agent, conversation, seq, bell) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const isHandled = db.prepare("SELECT 1 FROM handled WHERE connection=? AND agent=? AND conversation=? AND seq=?");
   let added = 0;
-  for (const { pos, lane, conversation, seq, ...info } of entries) {
+  for (const { pos, lane, cursor, conversation, seq, ...info } of entries) {
     // What this Agent wrote itself, or already read in its own turn, is not news to the person.
     if (info.kind !== "need" && info.side === ownSide(mailbox)) continue;
     if (conversation !== undefined && seq !== undefined && isHandled.get(connection, agent, conversation, seq)) continue;
@@ -106,7 +108,7 @@ function append(
     }
     const value = position(pos);
     if (value <= target.accepted || !addReceipt.run(target.id, value).changes) continue;
-    const key = createHash("sha256").update(JSON.stringify([connection, agent, mailbox, lane, pos])).digest("hex").slice(0, 24);
+    const key = createHash("sha256").update(JSON.stringify([connection, agent, mailbox, lane, cursor ?? pos])).digest("hex").slice(0, 24);
     addDisplay.run(target.id, value, connection, agent, info.time ?? 0, JSON.stringify({ ...info, key }));
     addEntry.run(target.id, value, connection, agent, conversation ?? "", seq ?? 0, bell ? 1 : 0);
     added++;
@@ -233,6 +235,21 @@ export function clearIndexMailbox(dir: string, connection: string, agent: string
     for (const { id } of buckets) {
       const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=?").run(id);
       addTotal(db, connection, agent ?? "", -Number(changes));
+      db.prepare("DELETE FROM bucket WHERE id=?").run(id);
+    }
+  });
+}
+
+/** Numeric conversation positions from the previous wire cannot identify D2 entries. Keep Intent news and handled entry IDs. */
+export function retireLegacyConversationBuckets(dir: string): void {
+  if (!existsSync(filename(dir))) return;
+  write(dir, (db) => {
+    const buckets = db.prepare(
+      "SELECT id, connection, agent FROM bucket WHERE lane = '' AND mailbox NOT LIKE 'lane:%'",
+    ).all() as { id: number; connection: string; agent: string }[];
+    for (const { id, connection, agent } of buckets) {
+      const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=?").run(id);
+      addTotal(db, connection, agent, -Number(changes));
       db.prepare("DELETE FROM bucket WHERE id=?").run(id);
     }
   });

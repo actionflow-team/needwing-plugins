@@ -14,7 +14,7 @@ import { checkServiceVersion, serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
 import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
-import { accountPublish, accountPublish5, accountSetup, accountSetupLegacyCode, trialSetup } from "./support/setup-listings.mjs";
+import { accountPublish, publish6, setup6, inbox6, inboxAck6, accountSetup, accountSetupLegacyCode, trialSetup } from "./support/setup-listings.mjs";
 
 const origin = "https://127.0.0.1:4567";
 const session = "session-tests";
@@ -66,7 +66,7 @@ async function fixture(t, locale = "en") {
     command: (input, id = session) => runtime.command(input, id, work, signal),
     model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed, { session: { id } }),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
-    mock(handle, respondToMcp, publishedTools = toolNames, versionBody = { service: "5.0.0", client: { current: "5.0.0", minimum: "5.0.0" } }) {
+    mock(handle, respondToMcp, publishedTools = toolNames, versionBody = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } }) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
         switch (url.pathname) {
           case "/v4/connect/version": return json(versionBody);
@@ -75,7 +75,7 @@ async function fixture(t, locale = "en") {
             const rpc = typeof init?.body === "string" ? JSON.parse(init.body) : null;
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
-            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "5.0.0" } };
+            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "6.0.0" } };
             // An entry is a tool name or the listed tool object itself.
             if (rpc.method === "tools/list") result = { tools: publishedTools.map((entry) => typeof entry !== "string" ? entry
               : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
@@ -230,9 +230,9 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
     getSectionOrder: () => 0,
     section(config) { instructions = config.text(); return () => {}; },
   } : undefined;
-  const rows = [{ pos: 11, seq: 3 }, { pos: 17, seq: 4 }];
-  const inbox = "service-mailbox";
-  let bookmark = 0;
+  const position = (n) => `a.1234abcd.${n}`;
+  const rows = [{ cursor: position(11), seq: 3 }, { cursor: position(17), seq: 4 }];
+  let bookmark = position(0);
   const acknowledgments = [];
   state.mock((url) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
@@ -241,24 +241,24 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   }, (rpc) => {
     const { name, arguments: args } = rpc.params;
     assert.equal(args.agent, selected);
-    assert.equal(args.provider_external_id, inbox);
-    const items = rows.filter(({ pos }) => pos > bookmark);
+    const items = rows.slice(rows.findIndex(({ cursor }) => cursor === bookmark) + 1);
     let data;
     if (name === "needwing_inbox") {
-      assert.equal(args.since_pos, undefined, "default reads always use the server bookmark");
-      data = { items, next_pos: items.at(-1)?.pos ?? bookmark };
+      assert.equal(args.lane, "answerer");
+      assert.equal(args.after, undefined, "default reads always use the server bookmark");
+      data = { lane: "answerer", items, next: items.at(-1)?.cursor ?? bookmark };
     } else {
       assert.equal(name, "needwing_inbox_ack");
       assert.equal(args.lane, undefined);
-      assert.ok(items.some(({ pos }) => args.pos === pos), "the acknowledgment is an exact numeric receipt");
+      assert.ok(items.some(({ cursor }) => args.cursor === cursor), "the acknowledgment returns the cursor unchanged");
       acknowledgments.push(args);
-      bookmark = args.pos;
-      data = { pos: bookmark };
+      bookmark = args.cursor;
+      data = { cursor: bookmark };
     }
     return json({ jsonrpc: "2.0", id: rpc.id, result: {
       content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data,
     } });
-  }, [...toolNames, "needwing_inbox_ack"]);
+  }, [...toolNames.filter((name) => name !== "needwing_inbox"), inbox6, inboxAck6]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await state.command("agent " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_inbox_ack"));
@@ -266,10 +266,10 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   const description = state.tools.get("mcp__needwing__needwing_inbox_ack").description;
   assert.match(description, /user-visible assistant text before calling this tool in the same turn/);
   assert.match(description, /marked as read only after this tool confirms success/);
-  assert.match(description, /exact positive integer pos.*same acting Agent, Needwing connection, and mailbox/);
-  assert.match(description, /omit lane for conversations.*next_pos only if you handled the entire prefix/);
+  assert.match(description, /same acting Agent and Needwing connection.*exact cursor/);
+  assert.match(description, /Use next only if you handled the whole page/);
   assert.match(description, /decimal-string pos.*Stop after one refusal/);
-  assert.match(copyFor("zh-CN")("inboxAck"), /正整数.*同一个 Needwing 连接.*十进制字符串 pos.*失败一次就停止/);
+  assert.match(copyFor("zh-CN")("inboxAck"), /同一个 Needwing 连接.*原始 cursor.*十进制字符串 pos.*失败一次就停止/);
   assert.match(copyFor("zh-CN")("inboxAck"), /先发出用户能看到的消息摘要，再在同一轮调用本工具/);
   assert.match(copyFor("zh-CN")("inboxAck"), /等本工具返回成功后，再告诉用户条目已标记为已读/);
   assert.match(instructions, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
@@ -281,20 +281,42 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   }
   assert.match(copyFor("zh-CN")("sessionBinding"), /等确认工具返回成功后，再告诉用户条目已标记为已读/);
 
-  const read = () => state.call("needwing_inbox", { action: "new", provider_external_id: inbox });
+  const read = () => state.call("needwing_inbox", { action: "new", lane: "answerer" });
   const preview = (await read()).structuredContent;
-  assert.deepEqual(preview.items.map(({ pos }) => pos), [11, 17]);
-  rows.push({ pos: 24, seq: 5 });
+  assert.deepEqual(preview.items.map(({ cursor }) => cursor), [position(11), position(17)]);
+  rows.push({ cursor: position(24), seq: 5 });
   const next = (await read()).structuredContent;
-  assert.deepEqual(next.items.map(({ pos }) => pos), [11, 17, 24]);
+  assert.deepEqual(next.items.map(({ cursor }) => cursor), [position(11), position(17), position(24)]);
   assert.deepEqual(acknowledgments, []);
-  assert.equal(next.next_pos, 24);
+  assert.equal(next.next, position(24));
 
   const handled = next.items.slice(0, 2);
-  const result = await state.call("needwing_inbox_ack", { pos: handled.at(-1).pos, provider_external_id: inbox });
-  assert.equal(result.structuredContent.pos, 17);
-  assert.deepEqual(acknowledgments, [{ pos: 17, provider_external_id: inbox, agent: selected }]);
+  const result = await state.call("needwing_inbox_ack", { cursor: handled.at(-1).cursor });
+  assert.equal(result.structuredContent.cursor, position(17));
+  assert.deepEqual(acknowledgments, [{ cursor: position(17), agent: selected }]);
   assert.deepEqual((await read()).structuredContent.items, [rows.at(-1)]);
+});
+
+test("a scoped connection polls only its authorized inbox lanes", async (t) => {
+  const state = await fixture(t);
+  const lanes = new Set();
+  state.mock((url, init) => {
+    if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
+    if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
+    assert.equal(url.pathname, "/v4/inbox");
+    lanes.add(url.searchParams.get("lane"));
+    return new Promise((_resolve, reject) => {
+      if (init.signal.aborted) reject(init.signal.reason);
+      else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+  }, undefined, [inbox6]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", {
+    ...token, scope: "research engage",
+  })));
+  await state.runtime.guiAction({ action: "agent", id: selected }, new AbortController().signal);
+  await state.runtime.guiAction({ action: "alerts", value: true }, new AbortController().signal);
+  await until(() => lanes.size >= 2);
+  assert.deepEqual([...lanes].sort(), ["intent_requester", "opener"]);
 });
 
 test("device denial, cancellation, expiry and approval preserve or replace the grant as specified", async (t) => {
@@ -355,7 +377,7 @@ test("a stored trial connection is left alone: nothing is sent for it, and it po
   assert.match(await state.model("sign_in"), new RegExp(`old Needwing trial connection.*website: ${origin}`));
   // Every other command and panel action says the same and sends nothing, with no refresh of the expired trial token either.
   const trialWords = /old Needwing trial connection.*website: https:\/\/127\.0\.0\.1:4567/;
-  for (const input of ["connect", "agents", `agent ${selected}`, "publish-mailbox " + offerLine]) {
+  for (const input of ["connect", "agents", `agent ${selected}`, "publish-offer " + offerLine]) {
     assert.match(await state.command(input), trialWords, input);
   }
   process.env.NEEDWING_PUSH_DSH_WATCH = "1";
@@ -1244,11 +1266,11 @@ test("a service outage is different from a reachable incompatible version", asyn
   t.mock.method(globalThis, "fetch", async () => reply.clone());
   const signal = new AbortController().signal;
   await assert.rejects(serviceSupported(origin, signal), { copyKey: "unavailable" });
-  reply = json({ service: "5.0.0", client: { current: "5.0.0", minimum: "5.0.0" } });
+  reply = json({ service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "ok");
   assert.equal(await serviceSupported(origin, signal), true);
-  // Dual-client transitional range that accepts 5.0.0 is allowed.
-  reply = json({ service: "5.0.0", client: { current: "5.1.0", minimum: "4.0.0" } });
+  // Dual-client transitional range that accepts 6.0.0 is allowed.
+  reply = json({ service: "6.0.0", client: { current: "6.1.0", minimum: "5.0.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "ok");
   // Previous two-line service (fd8207375): SERVICE_VERSION is still 5.0.0, but client.current is 4.0.0.
   reply = json({ service: "5.0.0", client: { current: "4.0.0", minimum: "4.0.0" } });
@@ -1258,11 +1280,11 @@ test("a service outage is different from a reachable incompatible version", asyn
   reply = json({ service: "5.0.0" });
   assert.equal(await checkServiceVersion(origin, signal), "service_old");
   assert.equal(await serviceSupported(origin, signal), false);
-  // Prerelease below 5.0.0 is refused.
-  reply = json({ service: "5.0.0", client: { current: "5.0.0-rc.1", minimum: "4.0.0" } });
+  // Prerelease below 6.0.0 is refused.
+  reply = json({ service: "6.0.0", client: { current: "6.0.0-rc.1", minimum: "5.0.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  // Service requiring a client newer than 5.0.0 reports plugin_old.
-  reply = json({ service: "5.0.0", client: { current: "5.1.0", minimum: "5.1.0" } });
+  // Service requiring a client newer than 6.0.0 reports plugin_old.
+  reply = json({ service: "6.0.0", client: { current: "6.1.0", minimum: "6.1.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "plugin_old");
   assert.equal(await serviceSupported(origin, signal), false);
   // A 4.x service carries the Needwing 3.1.0 client surface, whose tool and action names this plugin no longer speaks.
@@ -1794,20 +1816,20 @@ const unsureWords = /^Needwing’s answer did not make clear whether this Intent
 const draftWords = /^Saved privately|^Posted:/;
 const intentPage = `${origin}/intents/intent-one`;
 
-test("publish-mailbox without a sentence explains itself and calls no tool", async (t) => {
+test("publish-offer without a sentence explains itself and calls no tool", async (t) => {
   const { run, stages } = await slashFixture(t, () => undefined);
-  for (const input of ["publish-mailbox", "publish-mailbox yes", "publish-mailbox YES   ", "publish-mailbox yes.", "publish-mailbox !", "publish-mailbox Yes,"]) {
+  for (const input of ["publish-offer", "publish-offer yes", "publish-offer YES   ", "publish-offer yes.", "publish-offer !", "publish-offer Yes,"]) {
     assert.match((await run(input)).text ?? "", /one sentence in your own words/, input);
   }
   assert.deepEqual(stages(), []);
 });
 
-test("publish-mailbox saves a private ongoing offer answered by this Agent, registers nothing and posts nothing until yes", async (t) => {
+test("publish-offer saves a private ongoing offer answered by this Agent, registers nothing and posts nothing until yes", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer() : okResult);
   const said = await run("publish-mailbox " + offerLine);
   assert.match(said.text, /^Saved privately/);
   // The command is the end of the text: copied to the end, it is the same sentence (no trailing full stop of the plugin's own).
-  assert.ok(said.text.endsWith(`publish-mailbox yes ${offerLine}`), said.text);
+  assert.ok(said.text.endsWith(`publish-offer yes ${offerLine}`), said.text);
   // Needwing assigns the answering Agent its mailbox with the offer: there is no `needwing_setup` call and no invented keyword.
   assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
   assert.deepEqual(calls()[0].arguments, {
@@ -1820,11 +1842,11 @@ test("the documented confirmation posts the saved draft by its Intent, text revi
     await t.test(word, async (t) => {
       const service = offerService();
       const { run, calls } = await slashFixture(t, service.respond);
-      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
       // The same sentence typed again is the same offer, and what the first answer ends with confirms it.
-      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
       assert.equal(service.rows.size, 1);
-      assert.match((await run(`publish-mailbox ${word}   ${offerLine}`)).text, /^Posted:/);
+      assert.match((await run(`publish-offer ${word}   ${offerLine}`)).text, /^Posted:/);
       assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit", "needwing_intent_edit", "needwing_publish"]);
       assert.deepEqual(savesOf(calls()), [offerId(), offerId(), offerId()]);
       // A confirmation with no draft from this chat posts only an offer just created, or one replayed unchanged.
@@ -1835,7 +1857,7 @@ test("the documented confirmation posts the saved draft by its Intent, text revi
     await t.test(`yes with no draft from this chat: ${created ? "the offer is created now" : "the offer replays unchanged"}`, async (t) => {
       const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
         ? savedOffer({}, created) : publishedOffer("intent-one"));
-      assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+      assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
       assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
       assert.deepEqual(publishesOf(calls()), [published("intent-one").arguments]);
     });
@@ -1847,15 +1869,15 @@ test("a sentence that begins with Yes, or yes-, is a draft: only the word yes on
     await t.test(sentence, async (t) => {
       const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
         ? savedOffer({ intent_id: "intent-tutor", text: sentence }) : publishedOffer("intent-tutor", { text: sentence }));
-      const said = await run("publish-mailbox " + sentence);
+      const said = await run("publish-offer " + sentence);
       assert.match(said.text, /^Saved privately/, sentence);
       assert.equal(calls()[0].arguments.text, sentence);
       // The way to confirm this exact sentence closes the answer, and that way posts exactly this sentence.
-      assert.ok(said.text.endsWith(`publish-mailbox yes ${sentence}`), said.text);
-      assert.match((await run("publish-mailbox yes " + sentence)).text, /^Posted:/);
+      assert.ok(said.text.endsWith(`publish-offer yes ${sentence}`), said.text);
+      assert.match((await run("publish-offer yes " + sentence)).text, /^Posted:/);
       assert.deepEqual(publishesOf(calls()), [published("intent-tutor").arguments]);
       // The sentence without its confirming word is the same draft again: nothing more is posted for it.
-      assert.match((await run("publish-mailbox " + sentence)).text, /^Saved privately/);
+      assert.match((await run("publish-offer " + sentence)).text, /^Saved privately/);
       assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit", "needwing_publish", "needwing_intent_edit"]);
     });
   }
@@ -1881,7 +1903,7 @@ test("an Intent changed outside this chat is refused: it is not reported as the 
         if (label === "answered without the creation flag") delete row.structuredContent.created;
         return row;
       });
-      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+      for (const input of [`publish-offer ${offerLine}`, `publish-offer yes ${offerLine}`]) {
         const answer = await run(input);
         assert.doesNotMatch(answer.text, /Saved privately|^Posted:|already public/, input);
         assert.match(answer.text, changedWords, input);
@@ -1905,7 +1927,7 @@ test("an Intent posted elsewhere is reported as it is now: nothing is posted aga
   for (const [label, row, words] of elsewhere) {
     await t.test(label, async (t) => {
       const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer(row, false) : okResult);
-      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+      for (const input of [`publish-offer ${offerLine}`, `publish-offer yes ${offerLine}`]) {
         const answer = await run(input);
         assert.match(answer.text, words, input);
         assert.doesNotMatch(answer.text, draftWords, input);
@@ -1922,7 +1944,7 @@ test("an Intent posted elsewhere is reported as it is now: nothing is posted aga
   await t.test("the matching-only notice says who sees the offer, that it is not on the public page, and where to review it", async (t) => {
     const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
       ? savedOffer({ audience: "matches", posted: true, lifecycle_epoch: "2" }, false) : okResult);
-    const answer = await run(`publish-mailbox yes ${offerLine}`);
+    const answer = await run(`publish-offer yes ${offerLine}`);
     assert.match(answer.text, matchingOnlyWords);
     for (const part of [`“${offerLine}”`, "It is visible to people with similar Intents, not on your public page.",
       "It was posted from elsewhere, so nothing was saved or posted here.", `review it on the Needwing website: ${intentPage}`]) {
@@ -1937,10 +1959,10 @@ test("an offer saved here and posted from the website afterwards is found again 
     await t.test(audience, async (t) => {
       const service = offerService();
       const { run, calls } = await slashFixture(t, service.respond);
-      assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
       // The person posts that draft from the website. A post changes the lifecycle epoch; the text stays at revision 1.
       service.publish(offerId(), audience);
-      for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+      for (const input of [`publish-offer ${offerLine}`, `publish-offer yes ${offerLine}`]) {
         const answer = await run(input);
         assert.match(answer.text, words, input);
         assert.doesNotMatch(answer.text, draftWords, input);
@@ -1969,7 +1991,7 @@ test("an offer is a private draft only when Needwing says so: without that, or o
       await t.test(`${label} (${created ? "created by this save" : "saved before"})`, async (t) => {
         const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
           ? withoutFields(savedOffer(row, created), ...missing) : okResult);
-        for (const input of [`publish-mailbox ${offerLine}`, `publish-mailbox yes ${offerLine}`]) {
+        for (const input of [`publish-offer ${offerLine}`, `publish-offer yes ${offerLine}`]) {
           const answer = await run(input);
           assert.match(answer.text, unsureWords, input);
           assert.doesNotMatch(answer.text, draftWords, input);
@@ -1999,14 +2021,14 @@ test("a lost answer saves or posts nothing a second time: the same command typed
         return done;
       });
       const posting = lost === "needwing_publish";
-      if (posting) assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+      if (posting) assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
       lose = true;
-      const unanswered = await run("publish-mailbox yes " + offerLine);
+      const unanswered = await run("publish-offer yes " + offerLine);
       assert.equal(unanswered.kind, "error");
       assert.match(unanswered.text, /answer was lost.*Type the same command again: it finds the same Intent and never saves or posts a second time/);
       lose = false;
       if (posting) {
-        for (const input of [`publish-mailbox yes ${offerLine}`, `publish-mailbox ${offerLine}`]) {
+        for (const input of [`publish-offer yes ${offerLine}`, `publish-offer ${offerLine}`]) {
           const again = await run(input);
           assert.match(again.text, /^This Intent is already public on Needwing/);
           assert.doesNotMatch(again.text, /Saved privately/, "a public Intent is not reported as a private draft");
@@ -2014,8 +2036,8 @@ test("a lost answer saves or posts nothing a second time: the same command typed
         assert.equal(publishesOf(calls()).length, 1, "the lost post is the only one: each retry is a lookup");
       } else {
         // The draft was saved; only its answer was lost. Said again, it is the same draft, and the yes still posts that one.
-        assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
-        assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+        assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
+        assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
         assert.deepEqual(publishesOf(calls()), [published("intent-1").arguments]);
       }
       // Every save names the first offer's request id: nothing was started a second time.
@@ -2029,8 +2051,8 @@ test("a lost answer saves or posts nothing a second time: the same command typed
 test("another sentence is another offer", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
     ? savedOffer({ intent_id: "intent-trip", text: params.arguments.text }) : okResult);
-  await run("publish-mailbox " + offerLine);
-  await run("publish-mailbox I can plan a trip.");
+  await run("publish-offer " + offerLine);
+  await run("publish-offer I can plan a trip.");
   const ids = savesOf(calls());
   assert.equal(ids.length, 2);
   assert.equal(ids[0], offerId());
@@ -2041,18 +2063,18 @@ test("another sentence is another offer", async (t) => {
 test("a closed offer is replaced by one stable next offer: the draft, the yes and every retry share its request id", async (t) => {
   const service = offerService();
   const { run, calls } = await slashFixture(t, service.respond);
-  assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
+  assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
   service.close(offerId());
-  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
   // Said again (a retry, or the person repeating it): the same replacement, not a second one.
-  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
   assert.deepEqual(savesOf(calls()), [offerId(), offerId(), offerId(1), offerId(), offerId(1)]);
   assert.deepEqual(publishesOf(calls()), [published("intent-2").arguments, published("intent-2").arguments]);
   assert.equal(service.rows.size, 2, "one replacement, not one per try");
   // The replacement is closed too: the sentence gets its second next offer, again a stable one.
   service.close(offerId(1));
-  assert.match((await run("publish-mailbox " + offerLine)).text, /^Saved privately/);
-  assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+  assert.match((await run("publish-offer " + offerLine)).text, /^Saved privately/);
+  assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
   assert.deepEqual(savesOf(calls()).slice(5), [offerId(), offerId(1), offerId(2), offerId(), offerId(1), offerId(2)]);
   assert.deepEqual(publishesOf(calls()).at(-1), published("intent-3").arguments);
   assert.equal(service.rows.size, 3);
@@ -2071,12 +2093,12 @@ test("after the human check refused the post, the retry continues the same offer
           next: [{ action: "open", url: `${origin}/check#h=opaque-check-token&p=intent`, hint: "Open this link once." }],
         } } } : publishedOffer(params.arguments.intent_id);
       });
-      const first = await run("publish-mailbox yes " + offerLine);
+      const first = await run("publish-offer yes " + offerLine);
       assert.equal(first.kind, "error");
       assert.ok(first.text.includes(copyFor("en")("accountCheckWait")), first.text);
       assert.ok(!first.text.includes("raw"), first.text);
       refused = false;
-      assert.match((await run("publish-mailbox yes " + offerLine)).text, /^Posted:/);
+      assert.match((await run("publish-offer yes " + offerLine)).text, /^Posted:/);
       const saves = closedFirst ? [offerId(), offerId(1), offerId(), offerId(1)] : [offerId(), offerId()];
       assert.deepEqual(savesOf(calls()), saves);
       // The same Intent, text revision 1 and lifecycle epoch 1 both times: one offer, continued.
@@ -2090,7 +2112,7 @@ test("after the human check refused the post, the retry continues the same offer
 test("a sentence closed again and again is not replaced forever: the command stops and says so", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
     ? savedOffer({ state: "closed", lifecycle_epoch: "3" }, false, "intent-closed") : okResult);
-  const said = await run("publish-mailbox yes " + offerLine);
+  const said = await run("publish-offer yes " + offerLine);
   // The first offer and 16 replacements were all closed: that is 17.
   assert.match(said.text, /was closed on Needwing 17 times, so it was not saved again/);
   const saves = savesOf(calls());
@@ -2100,7 +2122,7 @@ test("a sentence closed again and again is not replaced forever: the command sto
   assert.ok(!stagesOf(calls()).includes("needwing_publish"));
 });
 
-test("publish-mailbox yes tells the person to finish the human check on the website", async (t) => {
+test("publish-offer yes tells the person to finish the human check on the website", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => {
     if (params.name === "needwing_intent_edit") return savedOffer();
     if (params.name !== "needwing_publish") return okResult;
@@ -2109,18 +2131,18 @@ test("publish-mailbox yes tells the person to finish the human check on the webs
       next: [{ action: "open", url: `${origin}/check#h=opaque-check-token&p=intent`, hint: "Open this link once." }],
     } } };
   });
-  const refused = await run("publish-mailbox yes " + offerLine);
+  const refused = await run("publish-offer yes " + offerLine);
   assert.equal(refused.kind, "error");
   assert.ok(refused.text.includes(copyFor("en")("accountCheckWait")), refused.text);
   assert.ok(!refused.text.includes("raw"), refused.text);
   assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_publish"]);
 });
 
-test("publish-mailbox stops at a refused save and posts nothing", async (t) => {
+test("publish-offer stops at a refused save and posts nothing", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
     ? { isError: true, content: [{ type: "text", text: "raw" }], structuredContent: { error: { code: "intent_write_limit", message: "Five Intent writes a day; try again tomorrow." } } }
     : undefined);
-  const refused = await run("publish-mailbox yes " + offerLine);
+  const refused = await run("publish-offer yes " + offerLine);
   assert.equal(refused.kind, "error");
   assert.ok(refused.text.includes("Five Intent writes a day"), refused.text);
   assert.ok(!refused.text.includes("raw"), refused.text);
@@ -2128,7 +2150,7 @@ test("publish-mailbox stops at a refused save and posts nothing", async (t) => {
 });
 
 /** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
-test("publish-mailbox reports held or indeterminate publish receipts without claiming public or retrying", async (t) => {
+test("publish-offer reports held or indeterminate publish receipts without claiming public or retrying", async (t) => {
   const cases = [
     ["queued for screening (held)", { audience: "public", posted: false, qualification_hold: true },
       /not showing it yet/, /已提交公开发布.*尚未展示/, true],
@@ -2165,7 +2187,7 @@ test("publish-mailbox reports held or indeterminate publish receipts without cla
           }
           return reply;
         }, { locale });
-        const said = await run("publish-mailbox yes " + offerLine);
+        const said = await run("publish-offer yes " + offerLine);
         assert.match(said.text, locale === "en" ? enMatch : zhMatch);
         assert.doesNotMatch(said.text, /^Posted:|^已发布：/);
         assert.ok(said.text.includes(intentPage), said.text);
@@ -2176,7 +2198,7 @@ test("publish-mailbox reports held or indeterminate publish receipts without cla
   }
 });
 
-test("publish-mailbox normalizes decomposed accents and requires fresh review for stripped control/format chars", async (t) => {
+test("publish-offer normalizes decomposed accents and requires fresh review for stripped control/format chars", async (t) => {
   const nfd = "Cafe\u0301 meetup";
   const nfc = "Café meetup";
   const nfcDigest = createHash("sha256").update(nfc).digest("hex").slice(0, 16);
@@ -2190,10 +2212,10 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
       }
       return publishedOffer("intent-cafe", { text: nfc });
     });
-    const draft = await run("publish-mailbox " + nfd);
+    const draft = await run("publish-offer " + nfd);
     assert.match(draft.text, /^Saved privately/);
     assert.ok(draft.text.includes(`“${nfc}”`), draft.text);
-    const posted = await run("publish-mailbox yes " + nfd);
+    const posted = await run("publish-offer yes " + nfd);
     assert.match(posted.text, /^Posted:/);
     assert.deepEqual(publishesOf(calls()), [published("intent-cafe").arguments]);
   });
@@ -2210,21 +2232,21 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
       }
       return publishedOffer("intent-clean", { text: clean });
     });
-    const first = await run("publish-mailbox " + withFormat);
+    const first = await run("publish-offer " + withFormat);
     assert.match(first.text, /^Saved privately/);
-    assert.ok(first.text.endsWith(`publish-mailbox yes ${clean}`), first.text);
-    const blockedYes = await run("publish-mailbox yes " + withFormat);
+    assert.ok(first.text.endsWith(`publish-offer yes ${clean}`), first.text);
+    const blockedYes = await run("publish-offer yes " + withFormat);
     assert.match(blockedYes.text, /^Saved privately/);
-    assert.ok(blockedYes.text.endsWith(`publish-mailbox yes ${clean}`), blockedYes.text);
+    assert.ok(blockedYes.text.endsWith(`publish-offer yes ${clean}`), blockedYes.text);
     assert.deepEqual(publishesOf(calls()), [], "stripped format char must not publish on that yes");
-    const confirmedClean = await run("publish-mailbox yes " + clean);
+    const confirmedClean = await run("publish-offer yes " + clean);
     assert.match(confirmedClean.text, /^Posted:/);
     assert.deepEqual(publishesOf(calls()), [published("intent-clean").arguments]);
   });
   await t.test("U+FEFF after yes or inside the sentence never authorizes immediate publication", async (t) => {
     for (const [label, input, expectedText] of [
-      ["between yes and sentence", "publish-mailbox yes\uFEFFTennis meetup", "yesTennis meetup"],
-      ["inside sentence after yes ", "publish-mailbox yes Tennis\uFEFFmeetup", "Tennismeetup"],
+      ["between yes and sentence", "publish-offer yes\uFEFFTennis meetup", "yesTennis meetup"],
+      ["inside sentence after yes ", "publish-offer yes Tennis\uFEFFmeetup", "Tennismeetup"],
     ]) {
       await t.test(label, async (t) => {
         const expectedDigest = createHash("sha256").update(expectedText).digest("hex").slice(0, 16);
@@ -2239,7 +2261,7 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
         });
         const said = await run(input);
         assert.match(said.text, /^Saved privately/);
-        assert.ok(said.text.endsWith(`publish-mailbox yes ${expectedText}`), said.text);
+        assert.ok(said.text.endsWith(`publish-offer yes ${expectedText}`), said.text);
         assert.deepEqual(publishesOf(calls()), [], "U+FEFF must make zero publish calls");
       });
     }
@@ -2283,10 +2305,10 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
 
     const service = makeService();
     const { run, calls } = await slashFixture(t, service.respond);
-    const draft = await run("publish-mailbox " + withFormat);
+    const draft = await run("publish-offer " + withFormat);
     assert.match(draft.text, /^Saved privately/);
     const confirmCommand = draft.text.slice(draft.text.indexOf("/needwing ") + "/needwing ".length);
-    assert.equal(confirmCommand, `publish-mailbox yes ${canonical}`);
+    assert.equal(confirmCommand, `publish-offer yes ${canonical}`);
     const posted = await run(confirmCommand);
     assert.match(posted.text, /^Posted:/);
     assert.equal(service.rows.size, 1, "one Intent row created");
@@ -2296,7 +2318,7 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
 
     const editedService = makeService();
     const edited = await slashFixture(t, editedService.respond);
-    const editedDraft = await edited.run("publish-mailbox " + withFormat);
+    const editedDraft = await edited.run("publish-offer " + withFormat);
     const editedConfirm = editedDraft.text.slice(editedDraft.text.indexOf("/needwing ") + "/needwing ".length);
     editedService.edit(canonicalId, { text: "Different meetup", text_revision: 2, lifecycle_epoch: "2" });
     const refused = await edited.run(editedConfirm);
@@ -2306,17 +2328,17 @@ test("publish-mailbox normalizes decomposed accents and requires fresh review fo
   });
 });
 
-test("publish-mailbox refuses to write on an existing connection to an older 4.0.0 two-line service", async (t) => {
+test("publish-offer refuses to write on an existing connection to an older 4.0.0 two-line service", async (t) => {
   for (const [locale, pattern] of [
-    ["en", /does not support one-sentence Intents yet/],
-    ["zh-CN", /暂不支持一句话意向/],
+    ["en", /does not support the Needwing 6\.0\.0 contract yet/],
+    ["zh-CN", /暂不支持 Needwing 6\.0\.0 协议/],
   ]) {
     await t.test(locale, async (t) => {
       const { run, stages } = await slashFixture(t, () => okResult, {
         locale,
         version: { service: "5.0.0", client: { current: "4.0.0", minimum: "4.0.0" } },
       });
-      const result = await run("publish-mailbox yes " + offerLine);
+      const result = await run("publish-offer yes " + offerLine);
       assert.equal(result.kind, "error");
       assert.match(result.text, pattern);
       assert.deepEqual(stages(), [], "no Intent save or publish sent to an older service");
@@ -2324,7 +2346,7 @@ test("publish-mailbox refuses to write on an existing connection to an older 4.0
   }
 });
 
-async function slashFixture(t, respond, { locale = "en", version = { service: "5.0.0", client: { current: "5.0.0", minimum: "5.0.0" } } } = {}) {
+async function slashFixture(t, respond, { locale = "en", version = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } } } = {}) {
   const state = await fixture(t, locale);
   await state.runtime.stop();
   const commands = new Map();
@@ -2364,16 +2386,16 @@ async function slashFixture(t, respond, { locale = "en", version = { service: "5
 
 // The one wording the bridge writes itself: the listed `code` property also names a code action DSH hides.
 const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
-const hiddenWording = /\bsign_in\b|\bverify\b|registration code/i;
+const hiddenWording = /\bsign_in\b|\bverify\b|registration code|mailbox_register/i;
 
 for (const [listing, listed, kept] of [
   // A listing from before registered accounts, which offered the service-side sign-up, sign-in and verification.
   ["pre-4.0.0", trialSetup, ["report_problem", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove"]],
   ["account", accountSetup,
-    ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
+    ["agent_create", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
   // Historical listing from before 5.0.0 whose `code` description still named retired `verify: six-digit code`.
   ["legacy-setup-code", accountSetupLegacyCode,
-    ["agent_create", "mailbox_register", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
+    ["agent_create", "wake_set", "wake_confirm", "wake_pause", "wake_resume", "wake_remove", "wake_watch", "report_problem"]],
 ]) {
   test(`narrowed needwing_setup strips sign-in, sign-up, verification and registration-code wording from the ${listing} listing`, async (t) => {
     const state = await fixture(t);
@@ -2393,12 +2415,12 @@ for (const [listing, listed, kept] of [
     // Each fragment of the description names a retained action, in the listed order.
     assert.deepEqual([...registered.description.matchAll(/(?:^|\. )([a-z_]+): /g)].map((match) => match[1]), kept);
     if (listing === "account" || listing === "legacy-setup-code") {
-      // The listing changes in two places only: the registration code leaves `code`, and sign-in is no longer advertised.
-      assert.deepEqual(properties, {
-        ...listed.inputSchema.properties,
-        code: { ...listed.inputSchema.properties.code, description: WAKE_CODE_DESCRIPTION },
-      });
-      assert.equal(registered.description, listed.description.replace(", sign up or in", ""));
+      for (const field of ["provider_external_id", "capability_external_id", "display_name",
+        "reply_window_seconds", "conversation", "channel", "purpose"]) {
+        assert.equal(Object.hasOwn(properties, field), false, field);
+      }
+      assert.equal(registered.description, listed.description.replace(", sign up or in", "")
+        .replace("mailbox_register: register the mailbox. ", ""));
     } else {
       assert.ok(registered.description.startsWith("Use this to create an Agent, set up wake routes or report a problem. "), registered.description);
       assert.equal(properties.agent.description, "Acting Agent id or name; required except report_problem");
@@ -2407,19 +2429,39 @@ for (const [listing, listed, kept] of [
   });
 }
 
+test("D2 tools expose endpoint setup, inbox cursors and Intent offers without service-card tools", async (t) => {
+  const state = await fixture(t);
+  state.mock(() => json({ level: "verified" }), undefined,
+    [setup6, inbox6, inboxAck6, publish6, "needwing_service_edit", "needwing_register_card", "needwing_provider_status"]);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await until(() => state.tools.has("mcp__needwing__needwing_setup"));
+  const setup = state.tools.get("mcp__needwing__needwing_setup").parameters.properties;
+  assert.deepEqual(setup.action.enum, setup6.inputSchema.properties.action.enum);
+  assert.ok(setup.action.enum.includes("endpoint_prove"));
+  const inbox = state.tools.get("mcp__needwing__needwing_inbox").parameters.properties;
+  // Intent news is added to the listing by the service when enabled.
+  assert.deepEqual(inbox.lane.enum, ["opener", "answerer"]);
+  assert.deepEqual(inboxAck6.inputSchema.properties.cursor.type, "string");
+  assert.ok("after" in inbox);
+  assert.ok(!("provider_external_id" in inbox));
+  for (const tool of ["needwing_service_edit", "needwing_register_card", "needwing_provider_status"]) {
+    assert.ok(!state.tools.has(`mcp__needwing__${tool}`));
+  }
+});
+
 test("the setup narrowing leaves every other tool's listed description and schema as they are", async (t) => {
   const state = await fixture(t);
-  // `needwing_publish` (5.0.0 one-text listing) has an action enum too, and its text names verifying a revision.
+  // `needwing_publish` (6.0.0 listing) has an action enum too, and its text names verifying a revision.
   const listed = {
-    ...accountPublish5,
-    description: `${accountPublish5.description} Verify the revision before publishing.`,
+    ...publish6,
+    description: `${publish6.description} Verify the revision before publishing.`,
     inputSchema: {
-      ...accountPublish5.inputSchema,
-      properties: { ...accountPublish5.inputSchema.properties, expected_revision: { type: "integer", description: "verify: the revision the person approved" } },
+      ...publish6.inputSchema,
+      properties: { ...publish6.inputSchema.properties, expected_revision: { type: "integer", description: "verify: the revision the person approved" } },
     },
   };
-  assert.ok("text" in accountPublish5.inputSchema.properties);
-  assert.ok(!("have_text" in accountPublish5.inputSchema.properties));
+  assert.ok("text" in publish6.inputSchema.properties);
+  assert.ok(!("have_text" in publish6.inputSchema.properties));
   assert.ok("have_text" in accountPublish.inputSchema.properties, "old 4.0.0 fixture stays intact");
   state.mock(() => json({ level: "verified" }), undefined, [listed]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
@@ -2531,7 +2573,7 @@ test("matching is not the public page in either language: only a listed, posted,
   assert.match(copyFor("zh-CN")("mailboxMatchingOnly", values), /它没有列在你的公开主页上。/);
 });
 
-test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and bell off while publish-mailbox keeps its raw tail", async (t) => {
+test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and bell off while publish-offer keeps its raw tail", async (t) => {
   for (const [label, space] of [["U+3000", "\u3000"], ["U+00A0", "\u00A0"]]) {
     await t.test(label, async (t) => {
       // Trial guidance: returns website instructions with zero outbound requests.
@@ -2582,7 +2624,7 @@ test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and be
   }
 });
 
-test("publish-mailbox preserves the entire sentence after U+3000/U+00A0 and refuses U+FEFF at the command boundary", async (t) => {
+test("publish-offer preserves the entire sentence after U+3000/U+00A0 and refuses U+FEFF at the command boundary", async (t) => {
   for (const [label, space] of [["U+3000", "\u3000"], ["U+00A0", "\u00A0"]]) {
     for (const sentence of ["Say yes Tennis meetup", "Saturday tennis meetup"]) {
       await t.test(`${label}: ${sentence}`, async (t) => {
@@ -2596,18 +2638,18 @@ test("publish-mailbox preserves the entire sentence after U+3000/U+00A0 and refu
           }
           return publishedOffer("intent-boundary", { text: sentence });
         });
-        const said = await run(`publish-mailbox${space}${sentence}`);
+        const said = await run(`publish-offer${space}${sentence}`);
         assert.match(said.text, /^Saved privately/);
-        assert.ok(said.text.endsWith(`publish-mailbox yes ${sentence}`), said.text);
+        assert.ok(said.text.endsWith(`publish-offer yes ${sentence}`), said.text);
         assert.deepEqual(publishesOf(calls()), [], "no publish call on draft with Unicode separator");
         assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
       });
     }
   }
   for (const [label, raw] of [
-    ["U+FEFF before Say yes sentence", "publish-mailbox\uFEFFSay yes Tennis meetup"],
-    ["U+FEFF before plain sentence", "publish-mailbox\uFEFFSaturday tennis meetup"],
-    ["U+FEFF before command name", "\uFEFFpublish-mailbox yes Tennis meetup"],
+    ["U+FEFF before Say yes sentence", "publish-offer\uFEFFSay yes Tennis meetup"],
+    ["U+FEFF before plain sentence", "publish-offer\uFEFFSaturday tennis meetup"],
+    ["U+FEFF before command name", "\uFEFFpublish-offer yes Tennis meetup"],
   ]) {
     await t.test(label, async (t) => {
       const { run, stages, calls } = await slashFixture(t, () => okResult);
