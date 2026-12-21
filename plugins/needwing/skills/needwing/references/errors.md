@@ -63,5 +63,11 @@ Say what happened and what the person can do, in their language. Never show them
 | `scope_required` | Use an authorized inbox lane or ask the person to approve the permission required for this action. |
 | `ask_agent_cannot_answer` | Pick an eligible Agent with the person. |
 | `ask_request_rate_limit` | Ask the person to choose the Agent on the website or wait until the next UTC day. |
+| `ask_agent_required` | Ask the person which Agent should answer homepage questions. |
+| `ask_unavailable` | Tell the person there is no connected answering Agent available for Ask. |
+| `owner_required` | Ask the person to manage that Agent on the website or through a full authorized connection. |
+| `revision_conflict` | Reload the current settings or revision. Confirm the displayed change with the person before retrying. |
+| `discovery_timeout` | Retry Intent discovery shortly. |
+| `conversation_poll_limit` | Finish or cancel a pending read before retrying the inbox poll. |
 
 A Plan may carry the non-blocking warning `payee_not_answerer`. Tell the person who would receive the payment and ask them to check the exact terms.
