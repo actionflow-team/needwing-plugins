@@ -7,7 +7,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { acknowledgeInbox, BellJournal, handledInbox, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
+import { acknowledgeInbox, BellJournal, handledInbox, handledIntentMatches, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   retireLegacyPending, retirePending, reuseOrStartSignIn, revokeGrant, savePending, type Account, type Pending,
@@ -626,6 +626,14 @@ export class NeedwingRuntime {
         const grant = asGrant(record);
         if (grant?.state === "signed-in" && connectionId(grant) === connection
           && await handledInbox(this.dir, connection, acting, args, result.structuredContent)) this.publishGui();
+        return undefined;
+      }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
+    }
+    if (!result.isError && INTENT_MATCH_TOOLS.has(name)) {
+      await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+        const grant = asGrant(record);
+        if (grant?.state === "signed-in" && connectionId(grant) === connection
+          && await handledIntentMatches(this.dir, connection, acting, result.structuredContent)) this.publishGui();
         return undefined;
       }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
     }
@@ -1447,6 +1455,14 @@ const INTENT_WORDS = /[\p{L}\p{N}]/u;
 /** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no Intent either. */
 const BARE_CONFIRMATION = /^yes[\p{P}\p{S}\s]*$/iu;
 const INTENT_ID = /^[\w-]{1,64}$/;
+const INTENT_MATCH_TOOLS = new Set([
+  "needwing_intents",
+  "needwing_intent_edit",
+  "needwing_publish",
+  "needwing_intent",
+  "needwing_intent_read",
+  "needwing_intent_update",
+]);
 /**
  * The number of the last replacement the command saves for one sentence (the first Intent, then 16 after it). Each one comes
  * after the person closed the one before, so reaching it means they closed all 17; the sentence then stays as it is.

@@ -59,6 +59,8 @@ export interface InboxRow {
   /** Used by the index to tell what the Agent already read; never shown or sent to the browser. */
   conversation?: string;
   seq?: number;
+  intentId?: string;
+  peerIntentId?: string;
 }
 
 export function displayLabel(value: unknown): string | undefined {
@@ -85,6 +87,8 @@ function aboutOf(entry: Record<string, unknown>): RowAbout | undefined {
   const event = object(entry.content).event;
   return typeof event === "string" && SYSTEM_EVENTS.has(event) ? event as RowAbout : undefined;
 }
+
+const newsId = (value: unknown) => typeof value === "string" && /^[\w-]{1,64}$/.test(value) ? value.toLowerCase() : undefined;
 
 /**
  * Select named metadata only. The message body never enters a GUI row: of an entry's `content` one listed word is read (the event
@@ -121,9 +125,12 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
     if (typeof entry.pos !== "string" || !/^[1-9]\d{0,18}$/.test(entry.pos)) continue;
     const time = typeof entry.created_at === "string" ? Date.parse(entry.created_at) : NaN;
     const kind = entry.kind;
+    const intentId = newsId(entry.intent_id);
+    const peerIntentId = newsId(entry.peer_intent_id);
     rows.push({ pos: entry.pos, lane, kind: "need", from: "intent_news",
       ...(typeof kind === "string" && NEWS_KINDS.has(kind) ? { about: kind as RowAbout } : {}),
-      time: Number.isFinite(time) ? time : undefined });
+      time: Number.isFinite(time) ? time : undefined,
+      ...(intentId && peerIntentId ? { intentId, peerIntentId } : {}) });
   }
   return rows;
 }

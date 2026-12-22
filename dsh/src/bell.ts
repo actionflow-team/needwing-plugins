@@ -7,7 +7,7 @@ import { object } from "./connect.js";
 import { conversationCursor, type InboxRow } from "./gui-state.js";
 import {
   clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexBellDelivered, indexedBellCount, indexedBellUnread,
-  indexHandled, indexInboxPage, migrateInboxIndex, pruneNonActionable, retireLegacyConversationBuckets, type BellUnreadDetails,
+  indexHandled, indexHandledMatches, indexInboxPage, migrateInboxIndex, pruneNonActionable, retireLegacyConversationBuckets, type BellUnreadDetails,
 } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
@@ -398,6 +398,34 @@ export async function handledInbox(
     }
   }
   return indexHandled(dir, connection, agent, reads, news);
+}
+
+const MATCH_ID = /^[\w-]{1,64}$/;
+
+/**
+ * Called under the grant lock after an Intent post, edit, publish, or read returns `peer_matches`: records each
+ * `(own intent_id, peer intent_id)` pair for this connection and Agent so the same match arriving via `/v4/inbox`
+ * does not count or ring. It stays readable in the inbox because nothing is acknowledged on the server.
+ */
+export async function handledIntentMatches(
+  dir: string, connection: string, agent: string | undefined, result: unknown,
+): Promise<number> {
+  const structured = object(result);
+  const peers = structured.peer_matches;
+  if (!Array.isArray(peers) || !peers.length) return 0;
+  const ownId = object(structured.intent).intent_id;
+  const fallbackOwn = typeof ownId === "string" && MATCH_ID.test(ownId) ? ownId.toLowerCase() : undefined;
+  const matches: { intentId: string; peerIntentId: string }[] = [];
+  for (const item of peers.slice(0, 500)) {
+    const peer = object(item);
+    const peerId = peer.intent_id;
+    const itemOwn = peer.own_intent_id;
+    const intentId = typeof itemOwn === "string" && MATCH_ID.test(itemOwn) ? itemOwn.toLowerCase() : fallbackOwn;
+    if (intentId && typeof peerId === "string" && MATCH_ID.test(peerId)) {
+      matches.push({ intentId, peerIntentId: peerId.toLowerCase() });
+    }
+  }
+  return indexHandledMatches(dir, connection, agent, matches);
 }
 
 function pickBellDetails(

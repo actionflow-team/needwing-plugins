@@ -156,10 +156,10 @@ test("a row says who wrote the entry and what it is, read from what a Needwing 6
   assert.deepEqual(rows[15], { pos: "16", cursor: "o.1234abcd.16", kind: "message", side: "provider", from: "answering_agent", about: "message",
     time: Date.parse("2026-01-01T15:30:00Z"), conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 16 });
   assert.deepEqual(rows[17], { pos: "41", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match",
-    time: Date.parse("2026-01-01T15:40:00Z") });
-  // Of an entry only who wrote it, what it is, when, and the conversation and position (which tell what the Agent read) reach a row.
+    time: Date.parse("2026-01-01T15:40:00Z"), intentId: "0b1c2d3e", peerIntentId: "0b1c2d3f" });
+  // Of an entry only who wrote it, what it is, when, and the conversation/match IDs (which tell what the Agent read) reach a row.
   // (`side` is always present, undefined for a system entry or Intent news, as the index reads it to skip the Agent's own entries.)
-  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "cursor", "lane", "kind", "side", "from", "about", "time", "conversation", "seq"].includes(key)), []);
+  for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "cursor", "lane", "kind", "side", "from", "about", "time", "conversation", "seq", "intentId", "peerIntentId"].includes(key)), []);
   assert.doesNotMatch(JSON.stringify(rows), /quiet venue|room on Friday|Consultation|@ab12|@abcd1234|This is an Agent|Written on the website|opener_ended|"who"|"topic"/);
 });
 

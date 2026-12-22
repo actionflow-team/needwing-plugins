@@ -2790,3 +2790,59 @@ test("live wakeStatus line in system instructions tracks Assistant replies on it
   await state.command("bell off");
   assert.match(promptText(), /Assistant replies on its own is OFF/);
 });
+
+test("onToolResult records peer_matches from Intent post/edit/read answers and suppresses duplicate inbox news", async (t) => {
+  const { unreadInbox, BellJournal } = await import("../lib/bell.js");
+  const { parsePage } = await import("../lib/waiter.js");
+  const { connectionId } = await import("../lib/grant.js");
+  const ownId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const peerSeen = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const peerNew = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const state = await fixture(t, "en");
+  state.mock(
+    (url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
+      : json({ agents: [{ id: selected, name: "Chosen" }] }),
+    (rpc) => {
+      if (rpc.params.name === "needwing_intent_edit") {
+        return json({
+          jsonrpc: "2.0", id: rpc.id,
+          result: {
+            content: [{ type: "text", text: "Posted." }],
+            structuredContent: {
+              created: true,
+              intent: { intent_id: ownId, state: "open", audience: "matches", posted: true, qualification_hold: false },
+              peer_matches: [{ intent_id: peerSeen, text: "Weekend tennis" }],
+            },
+          },
+        });
+      }
+      return undefined;
+    },
+    ["needwing_account", "needwing_intent_edit"],
+  );
+  const grant = grantFromToken(origin, "verified", token);
+  const conn = connectionId(grant);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_intent_edit"));
+
+  await state.call("needwing_intent_edit", { action: "save", text: "Looking for weekend tennis" });
+
+  const journal = new BellJournal(state.ctx, state.dir, copyFor("en"),
+    { connection: conn, agent: selected, generation: "gen-1", session },
+    { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} });
+  t.after(() => journal.stop());
+  await journal.record(parsePage({
+    intent_news: {
+      items: [
+        { lane: "intent_requester", pos: "51", event_key: "k1", kind: "peer_match", intent_id: ownId, peer_intent_id: peerSeen, created_at: "2026-12-22T18:00:00Z" },
+        { lane: "intent_requester", pos: "52", event_key: "k2", kind: "peer_match", intent_id: ownId, peer_intent_id: peerNew, created_at: "2026-12-22T18:01:00Z" },
+      ],
+      next_cursor: { intent_requester: "52" },
+    },
+  }, "intent_requester"), "lane:intent_requester");
+
+  const unread = await unreadInbox(state.dir, conn, selected);
+  assert.equal(unread.unread, 1, "already-shown peerSeen is suppressed; peerNew still counts");
+  assert.doesNotMatch(JSON.stringify(unread.rows), /intentId|peerIntentId|aaaaaaaa|bbbbbbbb|cccccccc/);
+});

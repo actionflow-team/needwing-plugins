@@ -45,6 +45,16 @@ const SCHEMA = `
     connection TEXT NOT NULL, agent TEXT NOT NULL, lane TEXT NOT NULL, pos TEXT NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY (connection, agent, lane, pos)
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS handled_match (
+    connection TEXT NOT NULL, agent TEXT NOT NULL, intent_id TEXT NOT NULL, peer_intent_id TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (connection, agent, intent_id, peer_intent_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS entry_match (
+    bucket INTEGER NOT NULL REFERENCES bucket(id) ON DELETE CASCADE, pos TEXT NOT NULL,
+    connection TEXT NOT NULL, agent TEXT NOT NULL, intent_id TEXT NOT NULL, peer_intent_id TEXT NOT NULL,
+    PRIMARY KEY (bucket, pos)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS entry_match_lookup ON entry_match (connection, agent, intent_id, peer_intent_id);
   CREATE TABLE IF NOT EXISTS total (
     connection TEXT NOT NULL, agent TEXT NOT NULL, unread INTEGER NOT NULL,
     PRIMARY KEY (connection, agent)
@@ -90,6 +100,7 @@ const ownSide = (mailbox: string) => mailbox.startsWith("lane:")
   ? (mailbox.startsWith("lane:answerer:") ? "provider" : "initiator")
   : (mailbox ? "provider" : "initiator");
 const HANDLED_TTL = 86_400_000;
+const HANDLED_MATCH_TTL = 30 * 86_400_000;
 
 /**
  * Only items that need the person's attention count toward the chip, panel, toast and automatic turns:
@@ -115,14 +126,18 @@ function append(
   const addReceipt = db.prepare("INSERT OR IGNORE INTO receipt VALUES (?, ?)");
   const addDisplay = db.prepare("INSERT INTO display VALUES (?, ?, ?, ?, ?, ?)");
   const addEntry = db.prepare("INSERT OR IGNORE INTO entry (bucket, pos, connection, agent, conversation, seq, bell) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const addEntryMatch = db.prepare("INSERT OR IGNORE INTO entry_match VALUES (?, ?, ?, ?, ?, ?)");
   const isHandled = db.prepare("SELECT 1 FROM handled WHERE connection=? AND agent=? AND conversation=? AND seq=?");
   const isHandledNews = db.prepare("SELECT 1 FROM handled_news WHERE connection=? AND agent=? AND lane=? AND pos=?");
+  const isHandledMatch = db.prepare("SELECT 1 FROM handled_match WHERE connection=? AND agent=? AND intent_id=? AND peer_intent_id=?");
   let added = 0;
-  for (const { pos, lane, cursor, conversation, seq, ...info } of entries) {
+  for (const { pos, lane, cursor, conversation, seq, intentId, peerIntentId, ...info } of entries) {
     // Only unseen messages, plans to answer, and new matches/responses from other people are news.
     if (!isActionableRow(info, mailbox)) continue;
     const value = position(pos);
     if (info.kind === "need" && lane && isHandledNews.get(connection, agent, lane, value)) continue;
+    if (info.kind === "need" && info.about === "peer_match" && intentId && peerIntentId
+      && isHandledMatch.get(connection, agent, intentId, peerIntentId)) continue;
     if (conversation !== undefined && seq !== undefined && isHandled.get(connection, agent, conversation, seq)) continue;
     const name = lane ?? "";
     let target = buckets.get(name);
@@ -134,6 +149,9 @@ function append(
     const key = createHash("sha256").update(JSON.stringify([connection, agent, mailbox, lane, cursor ?? pos])).digest("hex").slice(0, 24);
     addDisplay.run(target.id, value, connection, agent, info.time ?? 0, JSON.stringify({ ...info, key }));
     addEntry.run(target.id, value, connection, agent, conversation ?? "", seq ?? 0, bell ? 1 : 0);
+    if (info.kind === "need" && info.about === "peer_match" && intentId && peerIntentId) {
+      addEntryMatch.run(target.id, value, connection, agent, intentId, peerIntentId);
+    }
     added++;
   }
   addTotal(db, connection, agent, added);
@@ -186,6 +204,7 @@ function acknowledge(db: DatabaseSync, connection: string, agent: string, mailbo
   const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("DELETE FROM display WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("DELETE FROM entry WHERE bucket=? AND pos <= ?").run(target.id, accepted);
+  db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("UPDATE bucket SET accepted=? WHERE id=?").run(accepted, target.id);
   addTotal(db, connection, agent, -Number(changes));
 }
@@ -235,6 +254,40 @@ export function indexHandled(
         const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(id, value);
         db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(id, value);
         db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(id, value);
+        db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(id, value);
+        removed += Number(changes);
+      }
+    }
+    addTotal(db, connection, who, -removed);
+    return removed;
+  });
+}
+
+/**
+ * Matches already shown in an Intent post/edit/read answer (`peer_matches`): suppress the matching `peer_match` inbox news item
+ * for the same connection and Agent without acknowledging it on the server, so it stays readable in the inbox.
+ */
+export function indexHandledMatches(
+  dir: string,
+  connection: string,
+  agent: string | undefined,
+  matches: { intentId: string; peerIntentId: string }[],
+): number {
+  if (!matches.length) return 0;
+  return write(dir, (db) => {
+    const who = agent ?? "";
+    const now = Date.now();
+    db.prepare("DELETE FROM handled_match WHERE at < ?").run(now - HANDLED_MATCH_TTL);
+    const mark = db.prepare("INSERT OR REPLACE INTO handled_match VALUES (?, ?, ?, ?, ?)");
+    const find = db.prepare("SELECT bucket, pos FROM entry_match WHERE connection=? AND agent=? AND intent_id=? AND peer_intent_id=?");
+    let removed = 0;
+    for (const { intentId, peerIntentId } of matches) {
+      mark.run(connection, who, intentId, peerIntentId, now);
+      for (const row of find.all(connection, who, intentId, peerIntentId) as { bucket: number; pos: string }[]) {
+        const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
         removed += Number(changes);
       }
     }
@@ -349,6 +402,7 @@ export function pruneNonActionable(dir: string): void {
       db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
       db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
       db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+      db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
       touched.add(JSON.stringify([row.connection, row.agent]));
     }
     for (const key of touched) {
@@ -367,6 +421,7 @@ export function clearIndexConnection(dir: string, connection: string): void {
     db.prepare("DELETE FROM bucket WHERE connection=?").run(connection);
     db.prepare("DELETE FROM handled WHERE connection=?").run(connection);
     db.prepare("DELETE FROM handled_news WHERE connection=?").run(connection);
+    db.prepare("DELETE FROM handled_match WHERE connection=?").run(connection);
     db.prepare("DELETE FROM total WHERE connection=?").run(connection);
     db.prepare("DELETE FROM bell_ingest WHERE connection=?").run(connection);
   });
