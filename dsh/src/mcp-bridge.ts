@@ -60,6 +60,7 @@ interface BridgeOptions {
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
   agentFor(session: string | undefined): { id: string; name?: string } | undefined;
   requiresAgentChoice(): boolean;
+  wakeStatus?(): string;
   onToolResult(result: CallToolResult, acting: string | undefined, name: string, args: Record<string, unknown>, connection: string): Promise<void>;
 }
 
@@ -247,8 +248,7 @@ export class McpBridge {
             return await this.execute(client, tool, args, execution.agent?.session.id, execution.signal);
           } catch (error) {
             const key = error instanceof NeedwingError ? error.copyKey : "unavailable";
-            throw new Error(this.options.copy(key === "unsupported" ? "unsupportedModel" : key,
-              error instanceof NeedwingError ? error.details : undefined));
+            throw new Error(this.options.copy(key, error instanceof NeedwingError ? error.details : undefined));
           }
         },
       });
@@ -271,14 +271,14 @@ export class McpBridge {
   private addInstructions(instructions?: string): void {
     const binding = this.options.copy("sessionBinding");
     const serverText = instructions && Buffer.byteLength(instructions) <= 32_768 ? instructions : undefined;
-    const text = [binding, serverText].filter(Boolean).join("\n\n");
     const systemPrompt = this.ctx.get("systemPrompt") as undefined | {
       getSectionOrder(group: "MCP_SERVERS"): number;
       section(spec: { name: string; order: number; interpolate: false; text: () => string }): () => void;
     };
     if (systemPrompt) this.disposeInstructions = systemPrompt.section({
       name: "mcp:needwing", order: systemPrompt.getSectionOrder("MCP_SERVERS"),
-      interpolate: false, text: () => text,
+      interpolate: false,
+      text: () => [binding, this.options.wakeStatus?.(), serverText].filter(Boolean).join("\n\n"),
     });
   }
 

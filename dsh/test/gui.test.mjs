@@ -69,16 +69,17 @@ test("the waiter keeps only row metadata and acknowledgments affect only the acc
   assert.equal(file.pending, undefined);
   assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
   const listed = await unreadInbox(dir, "connection", "agent");
-  assert.equal(listed.unread, 4);
+  // System entries like `replied` are excluded; only messages from the other side, plans to answer, and new matches/responses count.
+  assert.equal(listed.unread, 3);
   assert.doesNotMatch(JSON.stringify(listed.rows), /PRIVATE MESSAGE|content|"who"|"topic"|"pos"|"cursor"|"seq"|1f0e2d3c/);
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
   await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.ffffabcd.4" });
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 4);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 3);
   await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.1234abcd.3" });
   await acknowledgeInbox(dir, "connection", "agent", { lane: "intent_requester" }, { pos: "9007199254740993" });
   await journal.record(openPage, "lane:opener"); // A late waiter page must not bring a receipt back.
   await journal.record(news, "lane:intent_requester");
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 2);
+  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
   await journal.reseed("lane:opener");
   assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
   await clearInbox(dir, "connection", true);
@@ -204,7 +205,11 @@ test("the D2 upgrade discards legacy conversation positions while preserving Int
   const key = JSON.stringify(["connection", "agent", ""]);
   const cursors = { [key]: { since: 5, need: {} } };
   const old = { cursors, sent: [], unread: { [key]: [
-    { pos: "4", kind: "message" }, { pos: "5", kind: "message" }, { pos: "6", kind: "need", lane: "intent_requester" },
+    { pos: "4", kind: "message" },
+    { pos: "5", kind: "message" },
+    { pos: "6", kind: "need", lane: "intent_requester", about: "peer_match" },
+    { pos: "7", kind: "need", lane: "intent_requester", about: "closed" },
+    { pos: "8", kind: "need", lane: "intent_requester", about: "owner_notice" },
   ] },
     acknowledged: { [JSON.stringify([key, null])]: "4" } };
   await writeJson(path, old);
@@ -699,10 +704,10 @@ test("the panel lists who wrote each entry and what it is in both languages, and
     { key: "k", kind: "need", time: at },
   ];
   for (const [language, words] of [
-    ["en", ["The asking Agent", "The answering Agent", "The other person", "Needwing", "Your intents", "Sender", "Message", "Planned",
-      "Suggested a Plan", "A new Intent is similar to yours.", "Intent closed", "Question", "Conversation update", "News"]],
-    ["zh", ["提问的 Agent", "回答的 Agent", "对方本人", "Needwing", "你的意向", "发送方", "消息", "约好了",
-      "提出了约定", "有一条新意向和你的相似。", "意向已关闭", "Question", "会话更新", "有新动态"]],
+    ["en", ["Their assistant", "Their assistant", "The other person", "Needwing", "Your posts", "Someone", "Message", "Plan confirmed",
+      "Suggested a plan", "Someone is looking for something like your post.", "Post closed", "Question", "Update", "News"]],
+    ["zh", ["对方助手", "对方助手", "对方本人", "Needwing", "你的帖子", "对方", "消息", "约好了",
+      "提出了约定", "有人在找和你的帖子类似的内容。", "帖子已关闭", "Question", "会话更新", "有新动态"]],
   ]) {
     const [asking, answering, person, needwing, intents, sender, message, planned, suggested, match, closed, question, update, news] = words;
     const expected = [
@@ -781,4 +786,32 @@ test("the update-required banner omits Get a new code, and the Plugins page omit
     assert.ok(!JSON.stringify(settings.tree).includes(openPanelLong), `${language}: Plugins page omits Open Needwing panel`);
     settings.unmount();
   }
+});
+
+test("shipped README files stay user-only, and panel labels hide Intent wording and bare tags", async (t) => {
+  const { en, zh } = await panelStrings();
+  for (const [key, value] of en) assert.doesNotMatch(value, /\bintents?\b/i, `en.${key}: ${value}`);
+  for (const [key, value] of zh) assert.doesNotMatch(value, /账户|意向/, `zh.${key}: ${value}`);
+  const { displayLabel } = await import("../lib/gui-state.js");
+  assert.equal(displayLabel("@a3f2"), undefined);
+  assert.equal(displayLabel("#ofjl"), undefined);
+  assert.equal(displayLabel("Sam"), "Sam");
+  for (const name of ["README.md", "README.zh.md"]) {
+    const text = await readFile(new URL(`../${name}`, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /For maintainers|维护者发布说明|Changes in 0\.\d|0\.\d+\.\d+ 更新/i, name);
+  }
+  const { dir } = await scratch(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const { indexInboxPage, pruneNonActionable } = await import("../lib/inbox-index.js");
+  indexInboxPage(dir, "conn", "agent", "", [{ pos: "1", kind: "message", from: "answering_agent", about: "message", time: 1 }]);
+  const db = new DatabaseSync(join(dir, "inbox-index.sqlite"));
+  db.prepare("INSERT INTO bucket VALUES (99, 'conn', 'agent', '', 'intent_requester', '00000000000000000000')").run();
+  db.prepare("INSERT INTO receipt VALUES (99, '00000000000000000002')").run();
+  db.prepare("INSERT INTO display VALUES (99, '00000000000000000002', 'conn', 'agent', 2, ?)").run(
+    JSON.stringify({ kind: "need", from: "intent_news", about: "closed", key: "stale" }),
+  );
+  db.prepare("UPDATE total SET unread=2 WHERE connection='conn' AND agent='agent'").run();
+  db.close();
+  pruneNonActionable(dir);
+  assert.equal((await unreadInbox(dir, "conn", "agent")).unread, 1);
 });

@@ -2703,10 +2703,11 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
       const stop = state.runtime.subscribeGui((snap) => { if (snap) snapshots.push(JSON.parse(snap)); });
       t.after(stop);
 
-      const refused = await state.model("sign_in");
-      assert.ok(refused.includes(updateText), refused);
-      assert.match(refused, noSelfUpdate);
+      const refused = await state.runtime.modelActionResult("sign_in", session, state.work, new AbortController().signal);
+      assert.equal(refused.state, updateText);
+      assert.match(refused.model_note, noSelfUpdate);
       assert.ok((await state.command("status")).includes(updateText));
+      assert.doesNotMatch(await state.command("status"), noSelfUpdate);
       await until(() => snapshots.at(-1)?.terminal === "unsupported");
 
       versionBody = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } };
@@ -2728,6 +2729,64 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   await assert.rejects(
     state.call("needwing_account", {}),
-    /Needwing needs an update first\. Open Plugins → Needwing → Update, then say 'Connect Needwing' again\. Do not try to update the plugin yourself or call plugin_manager/,
+    (err) => {
+      assert.equal(err.message, "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.");
+      return true;
+    },
   );
+});
+
+test("app_disconnect clears local state when the current connection is revoked, and sign_in restarts from reconnect-needed", async (t) => {
+  const state = await fixture(t, "en");
+  let revoked = false;
+  state.mock(
+    (url) => {
+      if (url.pathname === "/v4/account") return revoked ? json({ error: "invalid_token" }, 401) : json({ level: "verified", account_id: "person-one" });
+      if (url.pathname === "/oauth/device_authorization") return json(challenge);
+      return json({ agents: [{ id: selected, name: "Chosen" }] });
+    },
+    (rpc) => {
+      if (rpc.params.name === "needwing_access" && rpc.params.arguments?.action === "app_disconnect") {
+        revoked = true;
+        return json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "Disconnected." }], structuredContent: { revoked: true } } });
+      }
+      return undefined;
+    },
+    ["needwing_account", "needwing_access"],
+  );
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_access"));
+  await state.call("needwing_access", { action: "app_disconnect" });
+  assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined, "local grant cleared after server-side disconnect");
+  const restarted = await state.model("sign_in");
+  assert.match(restarted, /BCDF-GHJK/);
+
+  // Also test starting over directly from a reconnect-needed (expired/revoked) grant in chat.
+  await state.command("cancel");
+  const expired = { ...grantFromToken(origin, "verified", token), state: "reconnect-needed" };
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(expired));
+  const again = await state.model("sign_in");
+  assert.match(again, /BCDF-GHJK/);
+});
+
+test("live wakeStatus line in system instructions tracks Assistant replies on its own", async (t) => {
+  const state = await fixture(t, "en");
+  let promptText;
+  state.ctx.sessionController = { resolveAgent: async () => ({ agent: { session: { id: session } } }) };
+  state.ctx.get = (name) => name === "systemPrompt" ? {
+    getSectionOrder: () => 0,
+    section(config) { promptText = config.text; return () => {}; },
+  } : undefined;
+  state.mock((url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
+    : json({ agents: [{ id: selected, name: "Chosen" }] }));
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => typeof promptText === "function");
+  assert.match(promptText(), /Assistant replies on its own is OFF/);
+  await state.command("bell on");
+  assert.match(promptText(), /Assistant replies on its own is ON/);
+  assert.match(promptText(), /Do NOT say you cannot check on your own/);
+  await state.command("bell off");
+  assert.match(promptText(), /Assistant replies on its own is OFF/);
 });

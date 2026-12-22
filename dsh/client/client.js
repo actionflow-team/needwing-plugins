@@ -47,16 +47,16 @@
         summary: 'Alerts {a} · Auto-reply {b}', on: 'on', off: 'off', tab: 'Needwing',
         more: 'More settings', cancel: 'Cancel', signOutConfirm: 'Sign out of Needwing on this device?',
         signedIn: 'Signed in to Needwing.',
-        from_needwing: 'Needwing', from_person: 'The other person', from_asking_agent: 'The asking Agent', from_answering_agent: 'The answering Agent',
-        from_intent_news: 'Your intents', from_sender: 'Sender',
-        about_message: 'Message', about_plan: 'Suggested a Plan', about_plan_yes: 'Said yes to the Plan', about_plan_no: 'Said no to the Plan',
-        about_plan_answer: 'Plan answer', about_awaiting_reply: 'Contact initiated', about_first_message_received: 'First reply',
-        about_replied: 'Replied', about_handover_required: 'A Plan is waiting for confirmation', about_plan_confirmed: 'Planned',
-        about_plan_expired: 'The Plan has expired', about_waiting: 'Conversation paused', about_continued: 'Conversation resumed',
-        about_ended: 'Conversation ended', about_ask_context: 'Ask my agent question', about_ask_safety_notice: 'Notice: an Agent is answering',
+        from_needwing: 'Needwing', from_person: 'The other person', from_asking_agent: 'Their assistant', from_answering_agent: 'Their assistant',
+        from_intent_news: 'Your posts', from_sender: 'Someone',
+        about_message: 'Message', about_plan: 'Suggested a plan', about_plan_yes: 'Said yes to the plan', about_plan_no: 'Said no to the plan',
+        about_plan_answer: 'Answered the plan', about_awaiting_reply: 'Contact started', about_first_message_received: 'First reply',
+        about_replied: 'Replied', about_handover_required: 'A plan is waiting for your yes', about_plan_confirmed: 'Plan confirmed',
+        about_plan_expired: 'The plan expired', about_waiting: 'Conversation paused', about_continued: 'Conversation resumed',
+        about_ended: 'Conversation ended', about_ask_context: 'Question from your Needwing page', about_ask_safety_notice: 'Notice: an assistant is answering',
         about_entry_unknown: 'Delivery not confirmed', about_entry_skipped: 'A pending message was skipped',
-        about_peer_match: 'A new Intent is similar to yours.', about_response: 'New response', about_closed: 'Intent closed', about_owner_notice: 'Agent posted an intent',
-        about_news: 'News', about_update: 'Conversation update',
+        about_peer_match: 'Someone is looking for something like your post.', about_response: 'Someone answered your post', about_closed: 'Post closed', about_owner_notice: 'Your assistant posted something',
+        about_news: 'News', about_update: 'Update',
         select: 'Choose an Agent',
         unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
         sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
@@ -99,15 +99,15 @@
         summary: '提醒{a} · 自动回复{b}', on: '开', off: '关', tab: 'Needwing',
         more: '更多设置', cancel: '取消', signOutConfirm: '要在此设备上退出 Needwing 吗？',
         signedIn: '已登录 Needwing。',
-        from_needwing: 'Needwing', from_person: '对方本人', from_asking_agent: '提问的 Agent', from_answering_agent: '回答的 Agent',
-        from_intent_news: '你的意向', from_sender: '发送方',
+        from_needwing: 'Needwing', from_person: '对方本人', from_asking_agent: '对方助手', from_answering_agent: '对方助手',
+        from_intent_news: '你的帖子', from_sender: '对方',
         about_message: '消息', about_plan: '提出了约定', about_plan_yes: '同意了约定', about_plan_no: '不同意约定',
         about_plan_answer: '约定答复', about_awaiting_reply: '已发起联系', about_first_message_received: '首条回复',
         about_replied: '已回复', about_handover_required: '有一个约定等待确认', about_plan_confirmed: '约好了',
         about_plan_expired: '约定已过期', about_waiting: '会话已暂停', about_continued: '会话已恢复',
-        about_ended: '会话已结束', about_ask_context: '主页提问', about_ask_safety_notice: '提示：由 Agent 回答',
+        about_ended: '会话已结束', about_ask_context: 'Needwing 主页提问', about_ask_safety_notice: '提示：由助手回答',
         about_entry_unknown: '送达结果未确认', about_entry_skipped: '已跳过一条待确认消息',
-        about_peer_match: '有一条新意向和你的相似。', about_response: '新回应', about_closed: '意向已关闭', about_owner_notice: 'Agent 已发布意向',
+        about_peer_match: '有人在找和你的帖子类似的内容。', about_response: '有人回应了你的帖子', about_closed: '帖子已关闭', about_owner_notice: '你的助手发了一条帖子',
         about_news: '有新动态', about_update: '会话更新',
         select: '选择 Agent',
         unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
@@ -551,7 +551,8 @@
       // The tile at the start of a row held the first letter of a sender's name. Only a row an older plugin kept still has one:
       // a role has no letter to show, and the words get the room instead.
       function MessageRow({ row, t, s }) {
-        const who = row.who || t('from_' + (row.from ?? legacyFrom(row.side)
+        const cleanWho = row.who && !/^(?:@[a-f\d]{4,16}|#[a-z\d]{4,16})$/i.test(row.who.trim()) ? row.who : undefined;
+        const who = cleanWho || t('from_' + (row.from ?? legacyFrom(row.side)
           ?? (row.kind === 'message' ? 'sender' : row.kind === 'need' ? 'intent_news' : 'needwing')));
         const about = row.about ?? (row.kind === 'message' ? 'message' : row.kind === 'need' ? 'news' : 'update');
         const what = row.topic || t('about_' + about);
@@ -559,7 +560,7 @@
           .format(row.time);
         return h('a', { className: 'nw-row', href: website(s, row.kind === 'need' ? '/console/intents' : '/console/conversations'),
           target: '_blank', rel: 'noreferrer' },
-          row.who && h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...row.who][0]),
+          cleanWho && h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...cleanWho][0]),
           h('span', { className: 'nw-row-body' },
             h('span', { className: 'nw-row-title' }, h('span', null, who)),
             h('span', { className: 'nw-row-what' }, what)),

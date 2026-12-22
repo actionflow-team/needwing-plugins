@@ -64,7 +64,7 @@ export interface InboxRow {
 export function displayLabel(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const label = value.trim().replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 120);
-  return label && !/^@[a-f\d]{4,16}$/i.test(label) ? label : undefined;
+  return label && !/^(?:@[a-f\d]{4,16}|#[a-z\d]{4,16})$/i.test(label) ? label : undefined;
 }
 
 function sourceOf(entry: Record<string, unknown>): RowSource | undefined {

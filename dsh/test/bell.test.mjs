@@ -75,7 +75,10 @@ test("one durable write saves a cursor and a pending, content-free bell before a
   const restarted = fixture.make();
   restarted.resume();
   await until(async () => (await fixture.file()).sent.length === 1);
-  assert.equal(fixture.messages[0].content[0].text, "[Needwing] 3 new messages. Please read them and tell me in plain words.");
+  assert.equal(
+    fixture.messages[0].content[0].text,
+    "[Needwing] 3 new messages. Call mcp__needwing__needwing_inbox with lane=\"opener\" and omit agent. Tell me in plain words what happened. Then call mcp__needwing__needwing_inbox_ack for the entries you showed. Use only Needwing MCP tools for this turn; do not search the disk or run shell commands.",
+  );
   assert.deepEqual(fixture.messages[0].source, { kind: "needwing", form: "notice", summary: "Needwing: 3 new messages" });
   assert.equal((await fixture.file()).pending, undefined);
   await restarted.stop();
@@ -382,4 +385,58 @@ test("an inbox read counts as reading what it returned", async (t) => {
   await journal.record(turn([reply(2, 3)]));
   assert.equal(await handledInbox(fixture.dir, target.connection, target.agent, { action: "briefing" }, { items: [{ conversation_id: "conversation-1", seq: 3 }] }), 0);
   assert.equal((await unreadOf(fixture)).unread, 1);
+});
+
+test("own actions, system entries, and already-read matches never count or ring; actionable news names what happened and its lane", async (t) => {
+  const fixture = await setup(t);
+  const journal = fixture.make();
+  const nonActionable = {
+    cursor: { intent_requester: "10" }, count: 2, more: false,
+    rows: [
+      { pos: "9", lane: "intent_requester", kind: "need", from: "intent_news", about: "owner_notice" },
+      { pos: "10", lane: "intent_requester", kind: "need", from: "intent_news", about: "closed" },
+    ],
+  };
+  const systemOnly = {
+    cursor: cursor(5), count: 2, more: false,
+    rows: [
+      { pos: "4", kind: "update", from: "needwing", about: "replied" },
+      { pos: "5", kind: "update", side: "provider", from: "answering_agent", about: "plan_yes" },
+    ],
+  };
+  await journal.record(nonActionable, "lane:intent_requester");
+  await journal.record(systemOnly, "lane:opener");
+  assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+  assert.equal(fixture.messages.length, 0);
+
+  // A match already read in the assistant's turn must not count or ring again.
+  await handledInbox(
+    fixture.dir, target.connection, target.agent,
+    { lane: "intent_requester" },
+    { items: [{ lane: "intent_requester", pos: "11" }] },
+  );
+  await journal.record({
+    cursor: { intent_requester: "11" }, count: 1, more: false,
+    rows: [{ pos: "11", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match" }],
+  }, "lane:intent_requester");
+  assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+  assert.equal(fixture.messages.length, 0);
+
+  // An unseen response and plan from someone else DO count and ring with explicit lane + no disk search.
+  await journal.record({
+    cursor: { intent_requester: "12" }, count: 1, more: false,
+    rows: [{ pos: "12", lane: "intent_requester", kind: "need", from: "intent_news", about: "response" }],
+  }, "lane:intent_requester");
+  await until(() => fixture.messages.length === 1);
+  assert.equal(fixture.messages[0].source.summary, "Needwing: someone answered your post");
+  assert.match(fixture.messages[0].content[0].text, /lane="intent_requester"/);
+  assert.match(fixture.messages[0].content[0].text, /do not search the disk or run shell commands/);
+
+  await journal.record({
+    cursor: cursor(6), count: 1, more: false,
+    rows: [{ pos: "6", kind: "update", side: "provider", from: "answering_agent", about: "plan" }],
+  }, "lane:opener");
+  await until(() => fixture.messages.length === 2);
+  assert.equal(fixture.messages[1].source.summary, "Needwing: 1 plan to answer");
+  assert.match(fixture.messages[1].content[0].text, /lane="opener"/);
 });

@@ -7,7 +7,7 @@ import { object } from "./connect.js";
 import { conversationCursor, type InboxRow } from "./gui-state.js";
 import {
   clearIndexConnection, clearIndexMailbox, InboxProjection, indexAcknowledgment, indexBellDelivered, indexedBellCount, indexedBellUnread,
-  indexHandled, indexInboxPage, migrateInboxIndex, retireLegacyConversationBuckets,
+  indexHandled, indexInboxPage, migrateInboxIndex, pruneNonActionable, retireLegacyConversationBuckets, type BellUnreadDetails,
 } from "./inbox-index.js";
 import type { Copy } from "./copy.js";
 import { readJson, writeJson } from "./state.js";
@@ -35,6 +35,7 @@ interface Delivery {
   count: number;
   /** The newest indexed row this bell covers; a read or acknowledgment that clears all of them drops the bell. */
   upto?: number;
+  details?: Pick<BellUnreadDetails, "lanes" | "messages" | "plans" | "matches" | "responses">;
   messageId?: UserMessage["id"];
 }
 
@@ -211,7 +212,12 @@ export class BellJournal {
       if (!pending.delivery) {
         if (pending.queue <= 0) return;
         const unread = indexedBellUnread(this.dir, target.connection);
-        pending.delivery = { target, count: Math.max(1, Math.min(pending.queue, unread.count)), upto: unread.upto };
+        pending.delivery = {
+          target,
+          count: Math.max(1, Math.min(pending.queue, unread.count)),
+          upto: unread.upto,
+          details: pickBellDetails(unread),
+        };
         pending.queue = 0;
         await this.save(file);
       }
@@ -235,7 +241,8 @@ export class BellJournal {
       const now = this.clock();
       file.sent = file.sent.filter(({ at }) => at > now - HOUR);
       const { agent } = resolution;
-      if (!delivery.messageId && delivery.upto !== undefined && indexedBellUnread(this.dir, target.connection, delivery.upto).count <= 0) {
+      const unread = !delivery.messageId ? indexedBellUnread(this.dir, target.connection) : undefined;
+      if (!delivery.messageId && unread && delivery.upto !== undefined && indexedBellUnread(this.dir, target.connection, delivery.upto).count <= 0) {
         // Read while this bell waited for the turn to end.
         delete pending.delivery;
         if (!pending.queue) delete file.pending;
@@ -245,10 +252,12 @@ export class BellJournal {
       }
       // Keep a single pending bell in the journal until the session can start it.
       // A fenced pending bell therefore never sits in the host's next-turn queue.
-      const count = { count: delivery.count };
-      const notice = delivery.count === 1
-        ? { text: this.copy("bellOne"), summary: this.copy("bellOneSummary") }
-        : { text: this.copy("bell", count), summary: this.copy("bellSummary", count) };
+      const details = delivery.messageId ? delivery.details : pickBellDetails(unread!);
+      if (!delivery.messageId && unread) {
+        delivery.upto = unread.upto;
+        delivery.details = details;
+      }
+      const notice = formatBellNotice(this.copy, delivery.count, details);
       const flushed = await enqueueFollowup(this.ctx, agent, notice, delivery.messageId, async (id) => {
         if (!delivery.messageId) {
           delivery.messageId = id;
@@ -346,6 +355,7 @@ export async function migrateUnreadInbox(dir: string): Promise<void> {
     await writeJson(path, journal, true);
   }
   retireLegacyConversationBuckets(dir);
+  pruneNonActionable(dir);
 }
 
 export async function unreadInbox(dir: string, connection: string, agent?: string) {
@@ -363,19 +373,76 @@ export async function handledInbox(
 ): Promise<number> {
   const structured = object(result);
   const reads: { conversation: string; seq: number }[] = [];
+  const news: { lane: string; pos: string }[] = [];
   const add = (conversation: unknown, seq: unknown) => {
     if (typeof conversation === "string" && /^[\w-]{1,64}$/.test(conversation)
       && typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0) reads.push({ conversation, seq });
+  };
+  const addNews = (item: unknown) => {
+    const entry = object(item);
+    if (entry.lane === "intent_requester" && typeof entry.pos === "string" && /^[1-9]\d{0,18}$/.test(entry.pos)) {
+      news.push({ lane: "intent_requester", pos: entry.pos });
+    }
   };
   if (args.action === "conversation") {
     const id = typeof args.conversation_id === "string" ? args.conversation_id : object(structured.conversation).id;
     for (const entry of Array.isArray(structured.entries) ? structured.entries.slice(0, 500) : []) add(id, object(entry).seq);
   } else if (args.action === undefined || args.action === "new" || args.action === "headlines") {
+    const isNewsLane = args.lane === "intent_requester" || structured.lane === "intent_requester";
     for (const item of Array.isArray(structured.items) ? structured.items.slice(0, 500) : []) {
-      add(object(item).conversation_id, object(item).seq);
+      if (isNewsLane) addNews(item);
+      else add(object(item).conversation_id, object(item).seq);
+    }
+    for (const item of Array.isArray(object(structured.intent_news).items) ? (object(structured.intent_news).items as unknown[]).slice(0, 500) : []) {
+      addNews(item);
     }
   }
-  return indexHandled(dir, connection, agent, reads);
+  return indexHandled(dir, connection, agent, reads, news);
+}
+
+function pickBellDetails(
+  unread: BellUnreadDetails,
+): Pick<BellUnreadDetails, "lanes" | "messages" | "plans" | "matches" | "responses"> | undefined {
+  if (!unread.count) return undefined;
+  return {
+    lanes: unread.lanes,
+    messages: unread.messages,
+    plans: unread.plans,
+    matches: unread.matches,
+    responses: unread.responses,
+  };
+}
+
+function formatBellNotice(
+  copy: Copy,
+  count: number,
+  details?: Pick<BellUnreadDetails, "lanes" | "messages" | "plans" | "matches" | "responses">,
+): { text: string; summary: string } {
+  if (!details || !details.lanes.length) {
+    return count === 1
+      ? { text: copy("bellOne"), summary: copy("bellOneSummary") }
+      : { text: copy("bell", { count }), summary: copy("bellSummary", { count }) };
+  }
+  const { lanes, messages, plans, matches, responses } = details;
+  const parts: string[] = [];
+  if (messages === 1) parts.push(copy("bellPartMessageOne"));
+  else if (messages > 1) parts.push(copy("bellPartMessageMany", { count: messages }));
+  if (plans === 1) parts.push(copy("bellPartPlanOne"));
+  else if (plans > 1) parts.push(copy("bellPartPlanMany", { count: plans }));
+  if (responses === 1) parts.push(copy("bellPartResponseOne"));
+  else if (responses > 1) parts.push(copy("bellPartResponseMany", { count: responses }));
+  if (matches === 1) parts.push(copy("bellPartMatchOne"));
+  else if (matches > 1) parts.push(copy("bellPartMatchMany", { count: matches }));
+  const what = parts.length ? parts.join(copy("bellListSep")) : String(count);
+  const summary = copy("bellSummaryWhat", { what });
+  const readStep = lanes.length === 1
+    ? copy("bellReadLane", { lane: lanes[0]! })
+    : copy("bellReadLanes", { lanes: lanes.join(", ") });
+  const ackStep = lanes.includes("intent_requester") ? copy("bellAckNews") : copy("bellAckConversations");
+  return {
+    summary,
+    text: copy("bellPrompt", { what, readStep, ackStep }),
+  };
 }
 
 /** Called under the grant lock when the server accepts an acknowledgment. */
