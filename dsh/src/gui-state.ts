@@ -169,7 +169,7 @@ export function guiAuth(
   const operation = pending?.operation;
   const active = operation;
   const terminal = notice === "expired" || notice === "denied" || notice === "accountMismatch" || notice === "cancelled"
-    ? notice : undefined;
+    || notice === "unsupported" ? notice : undefined;
   const usable = state === "limited" || state === "verified" || state === "owner";
   // A stored trial connection (`trialEnded`) is fixed like a lost one: the person signs in again, with an account.
   const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" || state === "trialEnded" ? state : undefined;

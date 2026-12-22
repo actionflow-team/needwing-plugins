@@ -16,7 +16,7 @@ import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./
 import { GRANT_KEY, asGrant, connectionId, grantRecord, installedGrant, isAgentAccount, type GrantPayload } from "./grant.js";
 import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
-import { checkServiceVersion, pluginVersion, serviceSupported } from "./http.js";
+import { checkServiceVersion, pluginVersion } from "./http.js";
 import { WaiterLease } from "./lease.js";
 import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
@@ -192,7 +192,8 @@ export class NeedwingRuntime {
       });
     } catch (error) {
       const refusal = error instanceof NeedwingError ? error : undefined;
-      return this.copy(refusal?.copyKey ?? "unavailable", refusal?.details);
+      const key = refusal?.copyKey ?? "unavailable";
+      return this.copy(key === "unsupported" ? "unsupportedModel" : key, refusal?.details);
     }
   }
 
@@ -853,7 +854,14 @@ export class NeedwingRuntime {
 
   private async checkService(signal: AbortSignal): Promise<void> {
     if (this.bridge.hasCollision()) throw new NeedwingError("collision");
-    if (!await serviceSupported(this.origin, signal)) throw new NeedwingError("unsupported");
+    const versionStatus = await checkServiceVersion(this.origin, signal);
+    if (versionStatus === "ok") {
+      if (this.notice === "unsupported") this.notice = undefined;
+      if (this.issue === "unsupported") this.issue = undefined;
+      return;
+    }
+    if (versionStatus === "plugin_old") this.notice = "unsupported";
+    throw new NeedwingError("unsupported");
   }
 
   private async safeSession(cwd?: string): Promise<void> {
@@ -1331,7 +1339,10 @@ export class NeedwingRuntime {
     if (!line || !INTENT_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
     const versionStatus = await checkServiceVersion(this.origin, signal);
     if (versionStatus === "service_old") throw new NeedwingError("mailboxUnsupportedService");
-    if (versionStatus === "plugin_old") throw new NeedwingError("unsupported");
+    if (versionStatus === "plugin_old") {
+      this.notice = "unsupported";
+      throw new NeedwingError("unsupported");
+    }
     const connection = this.settings?.connection;
     if (!connection || !this.bridge.hasTool(mcpPublicName("needwing_intent_edit"), connection)
       || (confirmed && !hasStrippedChars && !this.bridge.hasTool(mcpPublicName("needwing_publish"), connection))) {

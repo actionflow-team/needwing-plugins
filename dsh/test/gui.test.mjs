@@ -31,6 +31,7 @@ test("maps pending, expired, connected and reconnect states without private auth
   assert.equal(expired.terminal, "expired");
   assert.equal(expired.signIn, undefined);
   assert.equal(guiAuth(origin, "signedOut", undefined, "denied").terminal, "denied");
+  assert.equal(guiAuth(origin, "signedOut", undefined, "unsupported").terminal, "unsupported");
   assert.equal(guiAuth(origin, "verified").auth, "connected");
   assert.equal(guiAuth(origin, "reconnectNeeded").problem, "reconnectNeeded");
   assert.equal(guiAuth(origin, "verified", "scopeInsufficient").auth, "problem");
@@ -734,5 +735,50 @@ test("the panel lists who wrote each entry and what it is in both languages, and
       assert.match(tree, /"dateTime":"2026-01-02T03:04:00.000Z"/);
     }
     panel.unmount();
+  }
+});
+
+test("the update-required banner omits Get a new code, and the Plugins page omits Open Needwing panel", async () => {
+  for (const [language, connect, updateText, newCode, closeText, openPanelLong] of [
+    ["en", "Connect Needwing", "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.", "Get a new code", "Close", "Open Needwing panel"],
+    ["zh", "连接 Needwing", "Needwing 需要先更新。打开「插件」→ Needwing → 更新，然后再说「连接 Needwing」。", "重新生成代码", "关闭", "打开 Needwing 面板"],
+  ]) {
+    const client = await shippedClient({
+      language,
+      fetch: () => Promise.resolve(Response.json({ error: "unsupported" }, { status: 409 })),
+    });
+    client.publish({ auth: "signed_out", online: true });
+    const entry = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+    const overlay = client.mount("shell.overlay", {});
+    const connectBtn = findElement(entry.tree, (node) => node.props?.onClick && node.children.includes(connect));
+    await connectBtn.props.onClick();
+    const dialog = client.mount(overlay.tree.children[0].type, {});
+    const dialogText = JSON.stringify(dialog.tree);
+    assert.ok(dialogText.includes(updateText), `${language}: dialog shows update steps`);
+    assert.ok(!dialogText.includes(newCode), `${language}: dialog omits Get a new code`);
+    assert.ok(dialogText.includes(closeText), `${language}: dialog offers Close`);
+    entry.unmount();
+    dialog.unmount();
+    overlay.unmount();
+
+    client.publish({ auth: "signed_out", online: true, terminal: "unsupported" });
+    const card = client.mount("tool.call.toolview", {
+      phase: "result",
+      sessionId: "chat",
+      block: { call: { argsRaw: '{"action":"sign_in"}' } },
+    });
+    const cardText = JSON.stringify(card.tree);
+    assert.ok(cardText.includes(updateText), `${language}: card shows update steps`);
+    assert.ok(!cardText.includes(newCode), `${language}: card omits Get a new code`);
+    card.unmount();
+
+    client.publish({ auth: "connected", online: true, issue: "unsupported", account: "a***@b***.com", agent: "Assistant" });
+    const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
+    assert.ok(JSON.stringify(panel.tree).includes(updateText), `${language}: panel shows update steps`);
+    panel.unmount();
+
+    const settings = client.mount("plugins.bundle.config", { view: "panel" });
+    assert.ok(!JSON.stringify(settings.tree).includes(openPanelLong), `${language}: Plugins page omits Open Needwing panel`);
+    settings.unmount();
   }
 });

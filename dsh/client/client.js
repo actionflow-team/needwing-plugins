@@ -43,7 +43,7 @@
         so1: 'Find people and services for what you need', so2: 'Get told here when someone replies', so3: 'Approve sign-in on the website; no password in chat',
         toastTitle: '{n} new messages on Needwing', toastTitleOne: '1 new message on Needwing', toastFrom: 'From {names}', and: ' and ', openPanel: 'Open', dismiss: 'Dismiss',
         cardPreparing: 'Preparing sign-in…', cardExpired: 'This code expired. Ask the assistant for a new one.', newCode: 'Get a new code',
-        notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}', openPanelLong: 'Open Needwing panel',
+        notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}',
         summary: 'Alerts {a} · Auto-reply {b}', on: 'on', off: 'off', tab: 'Needwing',
         more: 'More settings', cancel: 'Cancel', signOutConfirm: 'Sign out of Needwing on this device?',
         signedIn: 'Signed in to Needwing.',
@@ -60,7 +60,7 @@
         select: 'Choose an Agent',
         unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
         sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
-        reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: 'Update the Needwing plugin to connect.',
+        reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.",
         expired: 'This sign-in code expired.', denied: 'Sign-in was declined.', accountMismatch: 'Sign in with the same account you connected before.',
         cancelled: 'Sign-in was cancelled.', revokeFailed: 'Signed out here. To revoke this connection, open Needwing on the website.',
         trialEnded: 'This is an old trial connection. Reconnect Needwing, then sign in or register an account on the website.',
@@ -95,7 +95,7 @@
         so1: '帮你找到合适的人和服务', so2: '有人回复时在这里提醒你', so3: '在网站上批准登录，不在对话里输入密码',
         toastTitle: 'Needwing 有 {n} 条新消息', toastTitleOne: 'Needwing 有 1 条新消息', toastFrom: '来自 {names}', and: '和', openPanel: '打开', dismiss: '忽略',
         cardPreparing: '正在准备登录…', cardExpired: '这个代码已过期。请让助手重新生成。', newCode: '重新生成代码',
-        notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}', openPanelLong: '打开 Needwing 面板',
+        notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}',
         summary: '提醒{a} · 自动回复{b}', on: '开', off: '关', tab: 'Needwing',
         more: '更多设置', cancel: '取消', signOutConfirm: '要在此设备上退出 Needwing 吗？',
         signedIn: '已登录 Needwing。',
@@ -112,7 +112,7 @@
         select: '选择 Agent',
         unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
         sessionMissing: '请先打开一个对话，再重试。', agentRequired: '请在「更多设置」中选择此对话使用的 Agent 后重试。',
-        reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: '请更新 Needwing 插件后再连接。',
+        reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: 'Needwing 需要先更新。打开「插件」→ Needwing → 更新，然后再说「连接 Needwing」。',
         expired: '登录代码已过期。', denied: '登录请求已被拒绝。', accountMismatch: '请登录之前连接的同一个账号。',
         cancelled: '登录已取消。', revokeFailed: '此设备已退出。如需撤销该连接，请访问 Needwing 网站。',
         trialEnded: '这是旧版的试用连接。请重新连接 Needwing，然后在网站上登录或注册账号。',
@@ -417,7 +417,9 @@
                   h('div', { className: 'nw-notice', 'data-tone': 'danger', role: 'alert' },
                     h(Icon, { name: 'alert' }), t(failure || 'unavailable')),
                   h('div', { className: 'nw-actions' },
-                    h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
+                    failure === 'unsupported'
+                      ? h(Btn, { onClick: close }, t('close'))
+                      : h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
               : !signIn ? h('div', { className: 'nw-wait-row', role: 'status' },
                   h('span', { className: 'nw-spinner', 'aria-hidden': true }), t(s.connecting ? 'cardPreparing' : 'waiting'))
               : h(Fragment, null,
@@ -509,10 +511,10 @@
                 h('span', null, [s.auth === 'problem' ? t('lost') : undefined, s.account].filter(Boolean).join(' · ') || t('connected')))),
             h('a', { className: 'nw-iconbtn', href: website(s, '/console'), target: '_blank', rel: 'noreferrer',
               'aria-label': t('website'), title: t('website') }, h(Icon, { name: 'external' }))),
-          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || !s.online) &&
+          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || s.issue === 'unsupported' || !s.online) &&
             h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, h(Icon, { name: 'alert' }),
               h('div', { className: 'nw-notice-stack' },
-                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.canReconnect ? 'problem' : 'connectionIssue')),
+                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.issue === 'unsupported' ? 'unsupported' : s.canReconnect ? 'problem' : 'connectionIssue')),
                 s.canReconnect && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(chat) }, t('chipReconnect')))),
           showFallback && h('div', { className: 'nw-notice', role: 'status' },
             h('span', null, t('agentFallback')),
@@ -684,9 +686,7 @@
                 h('div', { className: 'nw-row-body' },
                   h('span', { className: 'nw-setting-label' }, signedOut ? t('chipOff') : s.account ? t('signedInAs', { email: s.account }) : t('signedIn')),
                   h('span', { className: 'nw-setting-help' }, signedOut ? t('entryLine') : s.agent)),
-                signedOut
-                  ? h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))
-                  : h(Btn, { variant: 'secondary', size: 'sm', onClick: openPanel }, t('openPanelLong'))))));
+                signedOut && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))))));
       }
 
       function mountSlots() {

@@ -107,6 +107,8 @@ Keep a quick inbox preview read-only. When checking messages or answering a new-
 
 If a notice asks for a fresh sign-in link, call \`needwing_connect\` with \`action: "sign_in"\` and show it right away. If the person already created an account, they can sign in with it.
 
+If Needwing says the plugin needs an update first, show that message as written and do not try to update the plugin yourself or call \`plugin_manager\`.
+
 `;
 
 function registerSkill(ctx: Context): () => void {
@@ -121,7 +123,8 @@ function registerSkill(ctx: Context): () => void {
   }
   const candidate: SkillCandidate = {
     name, description, path, source: "bundled", provider: "needwing", rank: BUNDLED_SKILL_RANK, locator: path,
-    invocation: { modelInvocable: true, userInvocable: true },
+    // Exclude the skill from the human slash-command surface so /needwing (such as /needwing disconnect) runs the command instead of injecting skill text.
+    invocation: { modelInvocable: true, userInvocable: false },
     resourceBase: { kind: "directory", path: dir },
   };
   return ctx.skills.registerProvider(() => ({

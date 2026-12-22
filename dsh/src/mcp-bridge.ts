@@ -246,8 +246,9 @@ export class McpBridge {
           try {
             return await this.execute(client, tool, args, execution.agent?.session.id, execution.signal);
           } catch (error) {
-            throw new Error(error instanceof NeedwingError
-              ? this.options.copy(error.copyKey, error.details) : this.options.copy("unavailable"));
+            const key = error instanceof NeedwingError ? error.copyKey : "unavailable";
+            throw new Error(this.options.copy(key === "unsupported" ? "unsupportedModel" : key,
+              error instanceof NeedwingError ? error.details : undefined));
           }
         },
       });
