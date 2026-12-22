@@ -34,6 +34,12 @@ The watch only sees counts. When something is new for an Agent, the plugin asks 
 
 `/needwing watch off` removes the key from this computer; remove the device from your account on the Needwing website to revoke it there. If the key is revoked, or this computer is paired again from another place, the watch stops and says so. If the service has no watch yet, the plugin logs that and keeps using the waiting requests.
 
+## Changes in 0.4.1
+
+- When the service refuses this plugin as too old, chat and the connect dialog now say: `Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.` The connect dialog no longer shows **Get a new code** in that state, and the assistant is told not to try to update the plugin itself or call `plugin_manager`.
+- Excluded the bundled `needwing` skill from the human slash-command surface (`userInvocable: false`) so `/needwing` commands such as `/needwing disconnect` run the command handler instead of sending the skill text into chat.
+- Removed the non-working **Open Needwing panel** button from the Plugins page, where no chat sidebar is open.
+
 ## Changes in 0.4.0
 
 - Needwing 6.0.0 is required. The inbox reads the opener, answerer and Intent news lanes separately using the connection’s scopes. Conversation reads and acknowledgments use the service’s cursors. The bundled Skill and Python client are 6.0.0.
@@ -152,6 +158,10 @@ Select **Sign out** in the Needwing panel or run `/needwing disconnect` to revok
 ```sh
 dsh plugin --profile web remove @needwing/dsh
 ```
+
+## For maintainers
+
+Publish `@needwing/dsh` to npm at least a day (24 hours) before the Needwing service raises its minimum client version. Fresh installs that apply a minimum package release age (such as pnpm's default) hold back a newly published version for about a day, so raising the service minimum earlier blocks new installs from connecting.
 
 ## Privacy
 
