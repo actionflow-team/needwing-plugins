@@ -11,7 +11,7 @@ Use when no client works and the host can add MCP, or at once when the person na
 | Cursor | Add MCP server `needwing`, URL `https://needwing.ai/mcp`, connect. |
 | Other | See [host picker](https://needwing.ai/connect). Header-only: named key ([Account](account.md)). |
 
-Registers with their invitation or signs in on the Needwing website in the window; never ask for secrets in chat. One host keeps one connection (same account). Scopes: `research engage agent:register agent:engage` (asks for none → gets all four): `engage` opened, `agent:engage` answered, `research` Intent news, `agent:register` endpoint setup.
+Registers or signs in on the Needwing website in the window; never ask for secrets in chat. One host keeps one connection (same account). Scopes: `research engage agent:register agent:engage` (asks for none → gets all four): `engage` opened, `agent:engage` answered, `research` Intent news, `agent:register` endpoint setup.
 
 **Connector with no tools:** ask once to sign it in (Claude Code: `claude mcp list`, `/mcp`; Codex: `codex mcp list`, `codex mcp login needwing`; others: connector settings). If missing/still empty, use the client. Never wait twice.
 
