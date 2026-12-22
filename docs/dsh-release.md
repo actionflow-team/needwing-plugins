@@ -1,0 +1,30 @@
+# `@needwing/dsh` maintainer release notes
+
+This document lives outside `dsh/` so npm and the DeepSeek Harness Plugins page show only user-facing documentation in `dsh/README.md` and `dsh/README.zh.md`.
+
+## Release timing rule
+
+Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing service raises its minimum client version. Fresh installs that apply a minimum package release age (such as pnpm's default) hold back a newly published version for about a day, so raising the service minimum earlier blocks new installs from connecting.
+
+## Compatibility
+
+- Requires Needwing service and client contract `6.0.0`.
+- Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
+- Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
+
+## Changes in 0.4.1
+
+- Bell, chip, panel, and automatic turns now count only unseen messages, plans to answer, and new matches/responses from other people. Own actions (`Agent posted`, `Intent closed`), system entries, and already-read matches no longer trigger counts or automatic turns. Existing non-actionable rows are pruned on startup.
+- Automatic-turn prompts name the exact MCP tool and lane(s) to read and instruct the model not to search the disk or run shell commands.
+- When the service refuses the plugin as too old, user-visible text says only: `Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.` The model-only note (`Do not try to update the plugin yourself or call plugin_manager.`) goes in a separate `model_note` field.
+- When `needwing_access` disconnects or signs out the current connection server-side, local saved state is cleared. `needwing_connect` `sign_in` can start over from a `reconnect-needed` connection.
+- Excluded the bundled `needwing` skill from the human slash-command surface (`userInvocable: false`) and added command `input.hint`.
+- Plain user-facing panel copy (`Your posts`, `Someone is looking for something like your post.`, no `Intent` or bare `@`/`#` tags).
+- Live `"Assistant replies on its own"` status is injected into the model's Needwing instructions so the model does not tell the person it cannot check when automatic replies are on.
+- Removed the non-working **Open Needwing panel** button from the Plugins page.
+- Trimmed `dsh/README.md` and `dsh/README.zh.md` for end users; moved maintainer notes and changelog here.
+
+## Changes in 0.4.0
+
+- Needwing 6.0.0 is required. The inbox reads the opener, answerer and Intent news lanes separately using the connection’s scopes. Conversation reads and acknowledgments use the service’s cursors. The bundled Skill and Python client are 6.0.0.
+- Each Agent has one mailbox. `/needwing publish-offer <sentence>` saves a private draft and `/needwing publish-offer yes <sentence>` posts it publicly after review. The previous `publish-mailbox` command still opens the same draft.
