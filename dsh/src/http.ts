@@ -31,7 +31,7 @@ export function proxiedFetch(input: string | URL, init?: RequestInit): Promise<R
   proxyRouteFor(url);
   const headers = new Headers(init?.headers);
   headers.set("user-agent", userAgent);
-  headers.set("Needwing-Client", `dsh/${pluginVersion}; skill=6.0.0`);
+  headers.set("Needwing-Client", `dsh/${pluginVersion}; skill=${CLIENT_CONTRACT}`);
   return fetch(url, { ...init, headers, redirect: "error" });
 }
 
@@ -51,7 +51,13 @@ export function boundedSignal(signal?: AbortSignal, timeout = 10_000): AbortSign
 }
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
-const MIN_CLIENT_VERSION = [6, 0, 0, undefined] as const;
+/** The oldest service contract this plugin works with. */
+const OLDEST_SERVICE_CONTRACT = [6, 0, 0, undefined] as const;
+/**
+ * The newest client contract this plugin speaks: the version of the bundled `skill/client.py` (a test keeps them equal). A service whose
+ * minimum is above it needs a newer plugin. Raise it with each Skill sync, and publish at least a day before the service raises its minimum.
+ */
+export const CLIENT_CONTRACT = "6.2.0";
 
 function parseSemver(value: unknown): readonly [number, number, number, string | undefined] | undefined {
   if (typeof value !== "string") return undefined;
@@ -87,11 +93,11 @@ export async function checkServiceVersion(origin: string, signal: AbortSignal): 
   if (service[0] < 6) return "service_old";
   if (service[0] > 6) return "plugin_old";
   const current = parseSemver(result.client?.current);
-  if (!current || compareSemver(current, MIN_CLIENT_VERSION) < 0) return "service_old";
+  if (!current || compareSemver(current, OLDEST_SERVICE_CONTRACT) < 0) return "service_old";
   if (result.client?.minimum !== undefined) {
     const minimum = parseSemver(result.client.minimum);
     if (!minimum) return "service_old";
-    if (compareSemver(minimum, MIN_CLIENT_VERSION) > 0) return "plugin_old";
+    if (compareSemver(minimum, parseSemver(CLIENT_CONTRACT)!) > 0) return "plugin_old";
   }
   return "ok";
 }

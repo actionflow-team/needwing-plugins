@@ -10,7 +10,7 @@ import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToke
 import { copyFor } from "../lib/copy.js";
 import { appendAccountCheck, sameOriginText } from "../lib/mcp-bridge.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
-import { checkServiceVersion, serviceSupported } from "../lib/http.js";
+import { CLIENT_CONTRACT, checkServiceVersion, serviceSupported } from "../lib/http.js";
 import { readJson, writeJson } from "../lib/state.js";
 import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
@@ -1279,6 +1279,11 @@ test("Agent creation handles the public service’s unnamed Agent contract", asy
   assert.deepEqual(bodies, [{ name: "Desktop assistant", client_request_id: "request-one" }, { client_request_id: "request-one" }]);
 });
 
+test("the client contract the plugin speaks is the bundled client's version", async () => {
+  const client = await readFile(new URL("../skill/client.py", import.meta.url), "utf8");
+  assert.equal(/^CLIENT_VERSION = "([^"]+)"/m.exec(client)?.[1], CLIENT_CONTRACT);
+});
+
 test("a service outage is different from a reachable incompatible version", async (t) => {
   let reply = json({}, 503);
   t.mock.method(globalThis, "fetch", async () => reply.clone());
@@ -1301,8 +1306,11 @@ test("a service outage is different from a reachable incompatible version", asyn
   // Prerelease below 6.0.0 is refused.
   reply = json({ service: "6.0.0", client: { current: "6.0.0-rc.1", minimum: "5.0.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  // Service requiring a client newer than 6.0.0 reports plugin_old.
-  reply = json({ service: "6.0.0", client: { current: "6.1.0", minimum: "6.1.0" } });
+  // A minimum up to the bundled client's own version is fine.
+  reply = json({ service: "6.0.0", client: { current: "6.3.0", minimum: CLIENT_CONTRACT } });
+  assert.equal(await checkServiceVersion(origin, signal), "ok");
+  // A service requiring a newer client than the bundled one reports plugin_old.
+  reply = json({ service: "6.0.0", client: { current: "7.0.0", minimum: "7.0.0" } });
   assert.equal(await checkServiceVersion(origin, signal), "plugin_old");
   assert.equal(await serviceSupported(origin, signal), false);
   // A 4.x service carries the Needwing 3.1.0 client surface, whose tool and action names this plugin no longer speaks.
@@ -2689,7 +2697,7 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
   ]) {
     await t.test(locale, async (t) => {
       const state = await fixture(t, locale);
-      let versionBody = { service: "6.0.0", client: { current: "6.1.0", minimum: "6.1.0" } };
+      let versionBody = { service: "6.0.0", client: { current: "7.0.0", minimum: "7.0.0" } };
       state.mock((url) => {
         if (url.pathname === "/oauth/device_authorization") return json(challenge);
         return json({}, 404);
