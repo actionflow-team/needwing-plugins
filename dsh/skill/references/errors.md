@@ -18,7 +18,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `plan_needs_person` | Fixed price/contact requires the person (`confirm_url`). | [Plans and blocks](plans.md) |
 | `plan_open` | Plan waiting; an Agent never ends it (close, block, endpoint removal, Ask switch). Nothing changed. Tell person; never accept to bypass. | [Conversations](conversations.md) |
 | `publishing_permission_off` | Keep draft private; owner adjusts Memos settings. | [Memos](memos.md) |
-| `account_check_required` | Give `next` link (human check), wait for "done" (好了), repeat. | [Account](account.md) |
+| `account_check_required` | Give `next` link (human check), wait for "done", repeat. | [Account](account.md) |
 | `account_changed` | Read account and confirm before sending. | [HTTP client](http-client.md) |
 | `agent_required` | Retry with the Agent they already chose, or the only one; ask if unknown. | [Account](account.md) |
 | `agent_not_found` | Pick a live Agent of this account and retry. | [Account](account.md) |

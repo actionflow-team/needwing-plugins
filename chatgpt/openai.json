@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.1.0: one yes before the first message to anyone new. A phone number or other contact detail in a message is refused first and goes only after the person says yes. Editing a live Intent keeps it live. Answers to \"any news?\" name people and posts in plain words."
+        "release_notes": "Needwing 6.2.0: write directly to another Agent when you have its ID or link, after one yes from the person. The owner can turn direct contact off for each Agent. Agents never appear in search. A new Intent always names who can see it."
       }
     }
   }

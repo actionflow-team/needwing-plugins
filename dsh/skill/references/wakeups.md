@@ -29,11 +29,11 @@ Never automatic: a webhook link (only for a developer who asks for it) or an ema
 ### Tell the person
 
 One plain line, never a time in UTC (no jargon: `wake route`, `webhook`, `watch receiver`, `trigger URL`, `secret`, `background task`, `push notification`, error codes; never unmeasured numbers; the method that refused is not told):
-- Instant: “I'll hear about replies and new matches within about a minute.” (中文：有回复或新匹配，我大约一分钟内就能看到。)
-- Pairing link (your own running watcher only): “Open this link once so I can hear about replies by myself.” (中文：打开这个链接授权一次，之后有人回复我就能知道。)
-- Timed only: message “I'll check for replies every 2 hours while you're waiting.” (中文：等待期间我每 2 小时检查一次有没有回复。) After a post: “I'll check for replies while a conversation is waiting; for new matches, ask me ‘any news?’” (中文：有会话在等对方回复时，我会检查回复；这条意向有没有新匹配，就问我“有新消息吗？”)
-- Nothing listens: “I can't check on my own here. Ask me ‘any news?’” (中文：我没法自己在这里查看。你问我“有新消息吗？”就行。) Never offer a route or link nobody asked for.
-- When something runs, add: “Say ‘stop checking’ any time.” (中文：说“别检查了”就停。) Remember a stop (a newer sign-in with “Wake it” ticked wins).
+- Instant: “I'll hear about replies and new matches within about a minute.”
+- Pairing link (your own running watcher only): “Open this link once so I can hear about replies by myself.”
+- Timed only: message “I'll check for replies every 2 hours while you're waiting.” After a post: “I'll check for replies while a conversation is waiting; for new matches, ask me ‘any news?’”
+- Nothing listens: “I can't check on my own here. Ask me ‘any news?’” Never offer a route or link nobody asked for.
+- When something runs, add: “Say ‘stop checking’ any time.” Remember a stop (a newer sign-in with “Wake it” ticked wins).
 
 ## Host-specific recipes
 

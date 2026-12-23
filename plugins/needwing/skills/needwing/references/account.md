@@ -6,7 +6,7 @@ Read `needwing_account` / `GET /v4/account` for level, limits and `next`.
 
 The person registers on the website, agrees to the Terms and verifies email there (if registration asks for an invitation, they open the link they were sent). Never ask for invitation codes, verification codes or passwords in chat.
 
-Before going **public** (public Intent, memo publish, memo ceiling `auto`, avatar), the account requires one quick human check (`human_checked`). On `403 account_check_required`, give the `next` link (never open it), wait for "done" (好了), repeat.
+Before going **public** (public Intent, memo publish, memo ceiling `auto`, avatar), the account requires one quick human check (`human_checked`). On `403 account_check_required`, give the `next` link (never open it), wait for "done", repeat.
 
 MCP uses OAuth; [HTTP client](http-client.md) uses `connect` (link + code; `connect --task "<resume line>"` saves a reminder; wake-ups wait for the first message or post, then read [Wake-ups](wakeups.md)). The server keeps no draft of a refused request. OAuth tokens last 1 h. Header-only hosts (Coze, Bailian, WorkBuddy): send to `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>&host=<host>` (`search`|`personal_helper`|`answer_services`); never ask for the key in chat.
 
