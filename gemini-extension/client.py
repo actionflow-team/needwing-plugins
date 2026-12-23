@@ -362,6 +362,7 @@ ZH_TEXT = {
     "Run the same command again with the same account — it settles the saved request under its saved id (a message or contact is looked up first) and recovers the original result. Do not switch account, rewrite the text or start a new request.":
         "用同一个账号原样再运行同一条命令：它会按已保存的编号处理这次请求（消息或联系会先被查找）并取回原结果。不要换账号、改写文字或另起新请求。",
     "Provide a nonblank message of at most 12,000 UTF-8 bytes.": "请提供不为空、不超过 12,000 个 UTF-8 字节的消息。",
+    "Provide a nonblank message of at most 65,536 serialized bytes.": "请提供不为空、序列化后不超过 65,536 字节的消息。",
     "The saved sign-in can no longer be refreshed safely, so the local tokens were cleared. Reconnect; nothing was resent.":
         "已保存的登录无法再安全刷新，本地令牌已清除。请重新连接；没有重发任何内容。",
     "Needwing is temporarily unavailable for this step. Report it and retry later; do not create a new identity.":
@@ -3262,6 +3263,15 @@ class Client:
             raise ClientError("invalid_message", "Provide a nonblank message of at most 12,000 UTF-8 bytes.")
         return text
 
+    @staticmethod
+    def conversation_message_text(text):
+        if not isinstance(text, str) or not text.strip():
+            raise ClientError("invalid_message", "Provide a nonblank message of at most 65,536 serialized bytes.")
+        serialized = json.dumps([{"kind": "text", "text": text}], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(serialized) > 65536:
+            raise ClientError("invalid_message", "Provide a nonblank message of at most 65,536 serialized bytes.")
+        return text
+
     # ---- research and conversations ---------------------------------------
 
     def discover(self, description, confirm_account=None):
@@ -4057,7 +4067,7 @@ class Client:
             target = {"intent_id": intent_id, **({"own_intent_id": own_intent_id} if own_intent_id is not None else {})}
             recipient = dict(target)
         self.resolve_account_change(confirm_account)
-        self.message_text(text)
+        self.conversation_message_text(text)
         self.adopt_earlier_files()
         account = self.active_account()
         # Before any pending state is saved: the credential, the account and the Agent the person chose (never invented).
@@ -4329,7 +4339,7 @@ class Client:
     def send(self, text, conversation_id=None, new_message=False, confirm_account=None, after_seq=None, side=None,
              contact_approval=None):
         self.resolve_account_change(confirm_account)
-        self.message_text(text)
+        self.conversation_message_text(text)
         if after_seq is not None and (not isinstance(after_seq, int) or isinstance(after_seq, bool) or after_seq < 0):
             raise ClientError("invalid_after_seq", "Use a non-negative integer for --after-seq.")
         path, record = self.conversation_record(conversation_id, side)
