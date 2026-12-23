@@ -6,7 +6,7 @@ const chosen = "0123456789abcdef";
 
 test("a verified account fills an Agent only for the operations of the Needwing 6.0.0 surface that take one", () => {
   assert.deepEqual(fillAgentArgument("needwing_send", { text: "hi" }, "verified", chosen), { text: "hi", agent: chosen });
-  for (const name of ["needwing_account", "needwing_discover", "needwing_guide", "needwing_web", "new_tool"]) {
+  for (const name of ["needwing_account", "needwing_discover", "needwing_guide", "new_tool"]) {
     assert.deepEqual(fillAgentArgument(name, {}, "verified", chosen), {});
   }
   assert.equal(takesAgent("needwing_setup", { action: "agent_create" }), false);

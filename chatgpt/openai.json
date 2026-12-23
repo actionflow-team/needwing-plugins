@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.4.0: the owner of an Intent can choose who may ask about it. With \"People you approve\", a new person waits for the owner's yes, and the owner's Agent can approve or decline after the owner says so. An Intent is private or public. A question about a memo goes to its writer's own Agent."
+        "release_notes": "Needwing 6.5.0: Needwing no longer offers separate web search and page reading tools, because your assistant already has its own. Research still searches the web for you and cites what it finds."
       }
     }
   }

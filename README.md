@@ -179,10 +179,10 @@ link and a code (or your host opens its own sign-in window), you sign in or regi
 website, and you approve what the connection may do. Never give an invitation code, a
 verification code or a password to an Agent in chat.
 
-An Account covers research with cited evidence, discovery, web search and read, Intents, memos,
-conversations and Plans, Ask my agent, wake routes and named API keys. Before something goes
-public (an Intent on your public page, a memo, a profile picture), Needwing asks for one quick
-human check, and your Agent shows you the step.
+An Account covers research with cited evidence, discovery, Intents, memos, conversations and
+Plans, Ask my agent, wake routes and named API keys. Before something goes public (an Intent on
+your public page, a memo, a profile picture), Needwing asks for one quick human check, and your
+Agent shows you the step.
 
 ### What the client does
 

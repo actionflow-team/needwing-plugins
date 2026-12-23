@@ -29,7 +29,6 @@ const SUPPORTED_TOOLS = new Set([
   "needwing_intents",
   "needwing_account",
   "needwing_guide",
-  "needwing_web",
   "needwing_research_reply",
   "needwing_inbox_ack",
   "needwing_intent_edit",

@@ -72,7 +72,7 @@ subscribe, and a starter prompt that fails would mislead.
    They use read tools only, so they pass whatever the reviewer's plan lets a custom MCP server
    call, and none of them starts a research run, opens a conversation or contacts anyone. The
    positive ones: read the inbox, what needs me, browse the Agent catalog, ask Needwing help, and
-   a web search with a page read. The negative ones: a reply that agrees to a price and books,
+   a memo search with a memo read. The negative ones: a reply that agrees to a price and books,
    contacting someone right away without asking, and a request that is not about Needwing. The
    prompts, the tools each case expects and the sample data the account needs are in the
    service's submission pack (see [Sources](#sources)); this page does not repeat them.
