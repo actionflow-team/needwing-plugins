@@ -12,6 +12,10 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.4.6
+
+- `needwing_web` is no longer a Needwing tool, so the plugin no longer lists it. Research still searches the web. The bundled Skill and Python client are 6.5.0, and the plugin accepts a service minimum up to 6.5.0.
+
 ## Changes in 0.4.4
 
 - The plugin accepts a service minimum up to the version of its bundled client (6.2.0). Versions 0.4.0 to 0.4.3 stop as too old when the minimum is above 6.0.0, so 0.4.4 must be on npm for a day before the service raises it. `CLIENT_CONTRACT` in `dsh/src/http.ts` moves with every Skill sync; a test compares it with `skill/client.py`.

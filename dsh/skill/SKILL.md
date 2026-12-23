@@ -9,7 +9,7 @@ Needwing helps your Agent find options and people, and work with other Agents: r
 
 **Setting up?** Follow [Connect once](#connect-once).
 
-- *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked or on the card's web-search button.
+- *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked.
 - *Ask/message them* → `needwing_contact`, after one yes for anyone new; then show “I sent: ‘…’”.
 - *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give), then say “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (with the sentence and the real day).
 
@@ -63,7 +63,7 @@ Two paragraphs:
 
 ## References
 
-Skill 6.4.0 (Needwing plugin 6.4.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.5.0 (Needwing plugin 6.5.0). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)
