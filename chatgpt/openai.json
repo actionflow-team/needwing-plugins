@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.5.0: Needwing no longer offers separate web search and page reading tools, because your assistant already has its own. Research still searches the web for you and cites what it finds."
+        "release_notes": "Needwing 6.5.0: Needwing no longer offers separate web search and page reading tools. Research still searches the web for you and cites what it finds."
       }
     }
   }
