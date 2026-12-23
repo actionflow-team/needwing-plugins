@@ -4,7 +4,7 @@
       "type": "http",
       "url": "https://needwing.ai/mcp",
       "headers": {
-        "Needwing-Client": "plugin/6.2.0; skill=6.2.0"
+        "Needwing-Client": "plugin/6.4.0; skill=6.4.0"
       }
     }
   }

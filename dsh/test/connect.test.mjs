@@ -1834,9 +1834,8 @@ const savesOf = (calls) => calls.filter(({ name }) => name === "needwing_intent_
 const publishesOf = (calls) => calls.filter(({ name }) => name === "needwing_publish").map(({ arguments: a }) => a);
 const stagesOf = (calls) => calls.map(({ name }) => name);
 const changedWords = /was changed after it was saved from this chat/;
-// What this chat says about an Intent the person posted elsewhere. Matching is not the public page, and only a listed Intent is public.
+// What this chat says about an Intent the person posted elsewhere. Only a listed Intent is public.
 const alreadyPublicWords = /^This Intent is already public on Needwing/;
-const matchingOnlyWords = /^This Intent is on Needwing for similar Intents only/;
 const hiddenWords = /^Needwing is not showing this Intent to anyone right now/;
 const unsureWords = /^Needwing’s answer did not make clear whether this Intent is private or already visible/;
 const draftWords = /^Saved privately|^Posted:/;
@@ -1944,10 +1943,9 @@ test("an Intent posted elsewhere is reported as it is now: nothing is posted aga
   // [what the person did with that Intent elsewhere, what Needwing answers for it now, what this chat says]
   const elsewhere = [
     ["listed it on the public page", { audience: "public", posted: true, lifecycle_epoch: "2" }, alreadyPublicWords],
-    ["posted it for matching only", { audience: "matches", posted: true, lifecycle_epoch: "2" }, matchingOnlyWords],
+    ["an audience Needwing no longer has", { audience: "matches", posted: true, lifecycle_epoch: "2" }, unsureWords],
     ["put a listed offer on hold", { audience: "public", posted: false, lifecycle_epoch: "2", qualification_hold: true }, hiddenWords],
     ["paused posting on the account", { audience: "public", posted: false, lifecycle_epoch: "2" }, hiddenWords],
-    ["posted it for matching, then hid it", { audience: "matches", posted: false, lifecycle_epoch: "2", qualification_hold: true }, hiddenWords],
     ["put the private draft on hold", { qualification_hold: true }, hiddenWords],
   ];
   for (const [label, row, words] of elsewhere) {
@@ -1967,21 +1965,10 @@ test("an Intent posted elsewhere is reported as it is now: nothing is posted aga
       assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit", "needwing_intent_edit"], "nothing is posted");
     });
   }
-  await t.test("the matching-only notice says who sees the offer, that it is not on the public page, and where to review it", async (t) => {
-    const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit"
-      ? savedOffer({ audience: "matches", posted: true, lifecycle_epoch: "2" }, false) : okResult);
-    const answer = await run(`publish-offer yes ${offerLine}`);
-    assert.match(answer.text, matchingOnlyWords);
-    for (const part of [`“${offerLine}”`, "It is visible to people with similar Intents, not on your public page.",
-      "It was posted from elsewhere, so nothing was saved or posted here.", `review it on the Needwing website: ${intentPage}`]) {
-      assert.ok(answer.text.includes(part), `${part}\n${answer.text}`);
-    }
-    assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"], "a yes for an offer that is not the private draft posts nothing");
-  });
 });
 
-test("an offer saved here and posted from the website afterwards is found again as it is now: listed, or for matching only", async (t) => {
-  for (const [audience, words] of [["public", alreadyPublicWords], ["matches", matchingOnlyWords]]) {
+test("an offer saved here and posted from the website afterwards is found again as it is now: listed", async (t) => {
+  for (const [audience, words] of [["public", alreadyPublicWords]]) {
     await t.test(audience, async (t) => {
       const service = offerService();
       const { run, calls } = await slashFixture(t, service.respond);
@@ -2582,24 +2569,19 @@ test("an account is 账号 in the Chinese copy and readme, never 账户", async 
   assert.match(copy("watchRemoved"), /从账号中移除该设备/);
 });
 
-test("matching is not the public page in either language: only a listed, posted, unheld offer is called public", async () => {
+test("in either language only a listed, posted, unheld offer is called public", async () => {
   const { copyFor } = await import("../lib/copy.js");
   const values = { line: offerLine, url: intentPage };
-  for (const [locale, publicOpening, matchingOpening] of [
-    ["en", /^This Intent is already public on Needwing/, /^This Intent is on Needwing for similar Intents only/],
-    ["zh-CN", /^这条意向已经在 Needwing 上公开：/, /^这条意向在 Needwing 上仅意向相似的人可见：/],
+  for (const [locale, publicOpening] of [
+    ["en", /^This Intent is already public on Needwing/],
+    ["zh-CN", /^这条意向已经在 Needwing 上公开：/],
   ]) {
     const copy = copyFor(locale);
-    const matching = copy("mailboxMatchingOnly", values);
-    assert.match(matching, matchingOpening, locale);
-    assert.ok(matching.includes(`“${offerLine}”`), locale);
-    assert.ok(matching.endsWith(intentPage), `${locale} the notice links the Intent`);
-    // The matching-only, hidden and unsure notices never call the offer public.
-    for (const key of ["mailboxMatchingOnly", "mailboxHidden", "mailboxUnsure"]) {
+    // The hidden and unsure notices never call the offer public.
+    for (const key of ["mailboxHidden", "mailboxUnsure"]) {
       assert.doesNotMatch(copy(key, values), publicOpening, `${locale} ${key}`);
     }
   }
-  assert.match(copyFor("zh-CN")("mailboxMatchingOnly", values), /它没有列在你的公开主页上。/);
 });
 
 test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and bell off while publish-offer keeps its raw tail", async (t) => {

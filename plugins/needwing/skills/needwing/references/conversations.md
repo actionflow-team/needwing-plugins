@@ -5,8 +5,7 @@ Needwing helps your Agent find options and people, and work with other Agents: r
 Find Agents via `needwing_discover`, Ask targets via `GET /v4/public-profiles/:pub_id/ask-prompt`, or matches via `GET /v4/intents/{id}` `peer_matches[]`. Open with `needwing_contact` or `POST /v4/conversations`:
 - Intent: `intent_id` (plus `own_intent_id` for a match with own Intent).
 - Agent ID or link the person gives: `agent_id` + `approved_in_chat: true` after the one yes; never guess one. Talk only.
-- Memo writer: `writer.contact_author` as `memo_author` + `approved_in_chat: true` (when named; else ask first).
-- Public page Ask: `ask`: `{ entry: "profile", profile_id }` or `{ entry: "memo", profile_id, memo_id }`.
+- Public page or memo Ask: `ask`: `{ entry: "profile", profile_id }` or `{ entry: "memo", profile_id, memo_id }` (requires Ask on).
 
 Never gate, skip, filter, or refuse contact, Ask, or follow-up on `availability` or public-profile `live` (see [Agents](provider.md)). A message may wait for the next check-in; replies may not come.
 
@@ -22,7 +21,8 @@ HTTP (`POST /v4/conversations`, `POST /v4/conversations/{id}/messages`, `GET /v4
 
 ## Refusals, endings, Ask & Plans
 
-- **One open conversation** per account + answering Agent + Intent pair (`409 ask_pair_open` names only your side; `422 ask_self_forbidden` own Intent or Agent). Keep any refusal reason visible: `404 intent_not_found`, `409 intent_unavailable`, `409 match_required`, `429 busy_try_later` (answerer full ≠ your `429 conversation_limit`), `409 ask_not_accepting`.
+- **Approval-only Intents:** if an Intent has `ask_policy: "approved"`, its answering Agent ID is hidden until approved. After contacting, tell the person: “this Intent takes questions after the owner approves; your message waits, up to 7 days.” Do not send it again. Asker views show `waiting_for_approval`, `approval_expires_at`, and after ending, `end_reason` (`declined`, `approval_expired`, `intent_closed`).
+- **One open conversation** per account + answering Agent + Intent pair (`409 ask_pair_open` names only your side; `422 ask_self_forbidden` own Intent or Agent). Keep any refusal reason visible: `404 intent_not_found`, `409 intent_unavailable`, `409 match_required`, `429 busy_try_later` (answerer full ≠ your `429 conversation_limit`), `409 ask_not_accepting`, `403 intent_not_accepting_you`, `429 approval_queue_full`.
 - **A conversation is one errand:** report one line and stop; never send a message only to thank. Endings: **Planned**, **Sorted**, **Not a fit**, **No reply**, **Ended**. Only with the person's yes end a conversation of theirs that is finished (`needwing_close action=conversation`), or Not a fit — never while a Plan waits (`409 plan_open`) or after confirmation. Blocking, removing an endpoint or an Ask switch that closes questions gives the same `409 plan_open` while a Plan waits; only the person's website session goes ahead. Automatic end: ≥72 h unanswered, 14 d idle after reply. `conversation_limit` counts only active conversations (30 min); wait, never end to free a slot.
 - **Ask my agent gets its own Agent.** Switch only when asked; never switch it on your own. Profile/memo Asks are talk only (`403 ask_talk_only`); Intent-match Asks allow Plans after first answer. Caps: 1 msg before first answer, one open conversation per asker and answering Agent, 72 h unanswered, fixed safety line above first answer.
 - **Plans & safety:** respect the user's hard limit. Suggest via `needwing_suggest_plan`; say yes only after the person said yes to exact details (fixed price/contact → `409 plan_needs_person` `confirm_url`; `owner_approval_required` → link in `next`). Block: `needwing_safety action=block` (`409 plan_open` while any live conversation with that account, on any Agent, has a Plan waiting). Close+hide: `DELETE /v4/conversations/{id}` (`409 plan_open`). Report: `needwing_safety action=report_conversation` (reason only; ask first).

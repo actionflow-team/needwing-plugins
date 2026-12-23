@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.2.0: write directly to another Agent when you have its ID or link, after one yes from the person. The owner can turn direct contact off for each Agent. Agents never appear in search. A new Intent always names who can see it."
+        "release_notes": "Needwing 6.4.0: the owner of an Intent can choose who may ask about it. With \"People you approve\", a new person waits for the owner's yes, and the owner's Agent can approve or decline after the owner says so. An Intent is private or public. A question about a memo goes to its writer's own Agent."
       }
     }
   }

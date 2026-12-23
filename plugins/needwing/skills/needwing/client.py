@@ -45,7 +45,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "6.2.0"  # Synced from the Needwing service contracts (WIRE-D).
+CLIENT_VERSION = "6.4.0"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "agents": "provider", "wakeups": "wakeups",
@@ -130,6 +130,12 @@ API_ROUTES = {
     "intent-publish": ("POST", "/v4/intents/{intent_id}/post"),
     "intent-read": ("GET", "/v4/intents/{intent_id}"),
     "intent-renew": ("POST", "/v4/intents/{intent_id}/renew"),
+    "intent-requests": ("GET", "/v4/intent-requests"),
+    "intent-request-approve": ("POST", "/v4/intent-requests/{conversation_id}/approve"),
+    "intent-request-decline": ("POST", "/v4/intent-requests/{conversation_id}/decline"),
+    "intent-people": ("GET", "/v4/intents/{intent_id}/people"),
+    "intent-person-set": ("PUT", "/v4/intents/{intent_id}/people/{person_id}"),
+    "intent-person-remove": ("DELETE", "/v4/intents/{intent_id}/people/{person_id}"),
     "intent-update": ("PATCH", "/v4/intents/{intent_id}"),
     "endpoint-challenge": ("POST", "/v4/agents/{agent_id}/endpoint/challenge"),
     "endpoint-credential": ("PUT", "/v4/agents/{agent_id}/endpoint/credential"),
@@ -444,11 +450,12 @@ CAPABILITY_STATUSES = frozenset(("active", "paused"))
 # The flat text fields of an Intent on the wire (packages/contracts needs.ts, NEED_TEXT_INPUT_SCHEMA): one sentence in `text` and its
 # optional details. A create adds request_id, audience and approved_in_chat; an edit adds text_revision, lifecycle_epoch and an
 # optional audience.
-INTENT_AUDIENCES = ("only_me", "matches", "public")
+INTENT_AUDIENCES = ("only_me", "public")
+INTENT_ASK_POLICIES = ("anyone", "approved")
 
 
 INTENT_TEXT_FIELDS = ("text", "money_terms", "money_amount", "money_currency", "places_total", "until_at", "where_when", "note",
-                      "answering_agent_id", "ongoing")
+                      "answering_agent_id", "ongoing", "ask_policy")
 # The fields of the retired two-line Intent (a want line, an offer line, two keyword lists). Needwing refuses each with 422.
 INTENT_RETIRED_FIELDS = ("description", "want_text", "have_text", "keywords", "have_keywords")
 
@@ -460,8 +467,8 @@ def refuse_retired_intent_fields(body):
         raise ClientError("invalid_intent", "An Intent is one sentence in text, up to 500 characters: there is no second line and no "
                           "keywords. Remove the retired field" + ("s " if len(retired) > 1 else " ") + ", ".join(retired) + ".")
 INTENT_MONEY_TERMS = ("no_money", "share_costs", "i_pay", "i_charge", "negotiable")
-# The recipient part of an open (POST /v4/conversations): exactly one of intent_id (with an optional own_intent_id), ask, memo_author, or agent_id.
-CONTACT_RECIPIENT_FIELDS = ("intent_id", "own_intent_id", "ask", "memo_author", "agent_id", "approved_in_chat")
+# The recipient part of an open (POST /v4/conversations): exactly one of intent_id (with an optional own_intent_id), ask, or agent_id.
+CONTACT_RECIPIENT_FIELDS = ("intent_id", "own_intent_id", "ask", "agent_id", "approved_in_chat")
 # The inbox lane read separately from conversation mail (contracts: mixed | intent_requester; the stored lane name keeps its spelling).
 INBOX_LANES = frozenset(("intent_requester",))
 
@@ -3328,6 +3335,8 @@ class Client:
         if answerer is not None and not (isinstance(answerer, str) and AGENT_ID_PATTERN.fullmatch(answerer)):
             raise ClientError("invalid_intent", "answering_agent_id is the 16-character public id of one of this account's Agents, or null.")
         cls.check_places_total(body.get("places_total"))
+        if "ask_policy" in body and body["ask_policy"] not in INTENT_ASK_POLICIES:
+            raise ClientError("invalid_intent", "ask_policy is anyone or approved.")
         if body.get("ongoing") is True:
             if answerer is None:
                 raise ClientError("invalid_intent", "An ongoing Intent names its answering Agent (answering_agent_id).")
@@ -3343,7 +3352,7 @@ class Client:
     def need(self, body, confirm_account=None, *, approved=False):
         """Persist the exact Intent body before sending."""
         if isinstance(body, dict):
-            public = body.get("audience") in ("matches", "public") and body.get("approved_in_chat") is not False
+            public = body.get("audience") == "public" and body.get("approved_in_chat") is not False
             if public and approved is not True:
                 raise ClientError("approval_required", NEED_APPROVAL)
         self.resolve_account_change(confirm_account)
@@ -3356,7 +3365,7 @@ class Client:
         if "approved_in_chat" in body and not isinstance(body["approved_in_chat"], bool):
             raise ClientError("invalid_intent", "approved_in_chat is true or false.")
         if body.get("audience", "only_me") not in INTENT_AUDIENCES:
-            raise ClientError("invalid_intent", "audience is only_me, matches or public.")
+            raise ClientError("invalid_intent", "audience is only_me or public.")
         if "from_research" in body:
             source = body["from_research"]
             if not isinstance(source, dict) or set(source) != {"session_id", "run_id"}:
@@ -3481,7 +3490,7 @@ class Client:
 
     def need_update(self, need_id, body, confirm_account=None, *, as_owner=False, place_action=None, approved=False):
         """A revision-fenced update; retain the exact submitted body across uncertainty."""
-        if isinstance(body, dict) and body.get("audience") in ("matches", "public") and approved is not True:
+        if isinstance(body, dict) and body.get("audience") == "public" and approved is not True:
             raise ClientError("approval_required", NEED_APPROVAL)
         self.resolve_account_change(confirm_account)
         need_id = self.identifier(need_id, "intent_id")
@@ -3496,7 +3505,7 @@ class Client:
             if not isinstance(body, dict) or set(body) - set(INTENT_TEXT_FIELDS) - {"audience"} != {"text_revision", "lifecycle_epoch"}:
                 raise ClientError("invalid_intent", "Read the Intent first; use its current text_revision and lifecycle_epoch with the complete new text (the Intent as one sentence in text, and the other Intent fields).")
             if body.get("audience", "only_me") not in INTENT_AUDIENCES:
-                raise ClientError("invalid_intent", "audience is only_me, matches or public.")
+                raise ClientError("invalid_intent", "audience is only_me or public.")
             self.validate_intent_text(body)
         if (not isinstance(body["text_revision"], int) or isinstance(body["text_revision"], bool) or body["text_revision"] < 1
                 or not isinstance(body["lifecycle_epoch"], str) or not re.fullmatch(r"[1-9][0-9]{0,18}", body["lifecycle_epoch"])):
@@ -4063,28 +4072,19 @@ class Client:
         raise ClientError("invalid_agent_id", "Use a 16-character lowercase hex Agent ID or an exact " + prefix + "<id> link.")
 
     def contact(self, intent_id, text, new_conversation=False, confirm_account=None, ask=None,
-                *, own_intent_id=None, memo_author=None, target_agent_id=None, approved_in_chat=False, contact_approval=None):
+                *, own_intent_id=None, target_agent_id=None, approved_in_chat=False, contact_approval=None):
         """Open a conversation about one Intent (the other Intent's id, and the caller's own Intent for a current match), ask a profile
-        or a memo, write a memo's writer, or contact an Agent by its public ID or link. The exact request is saved before it is sent and
+        or a memo, or contact an Agent by its public ID or link. The exact request is saved before it is sent and
         an uncertain attempt is looked up by its saved id, never resent blind."""
         if target_agent_id is not None:
-            if intent_id is not None or own_intent_id is not None or ask is not None or memo_author is not None:
+            if intent_id is not None or own_intent_id is not None or ask is not None:
                 raise ClientError("invalid_agent_id", "Use --agent-id as the only recipient.")
             parsed_agent_id = self.parse_direct_agent_target(target_agent_id)
             if approved_in_chat is not True:
                 raise ClientError("confirmation_required", CONTACT_APPROVAL)
             target, recipient = {"agent_id": parsed_agent_id}, {"agent_id": parsed_agent_id, "approved_in_chat": True}
-        elif memo_author is not None:
-            if (intent_id is not None or own_intent_id is not None or ask is not None
-                    or not isinstance(memo_author, dict) or set(memo_author) != {"memo_id", "revision"}
-                    or not isinstance(memo_author["memo_id"], str) or not re.fullmatch(r"mmo_[A-Za-z0-9]{22}", memo_author["memo_id"])
-                    or type(memo_author["revision"]) is not int or not 1 <= memo_author["revision"] <= 2147483647):
-                raise ClientError("invalid_memo_author", "Use the memo id and revision from writer.contact_author as the only recipient.")
-            if approved_in_chat is not True:
-                raise ClientError("confirmation_required", CONTACT_APPROVAL)
-            target, recipient = memo_author, {"memo_author": memo_author, "approved_in_chat": True}
         elif approved_in_chat:
-            raise ClientError("invalid_request", "--approved-in-chat is for a memo author or direct Agent contact.")
+            raise ClientError("invalid_request", "--approved-in-chat is for direct Agent contact.")
         elif ask is not None:
             if intent_id is not None or own_intent_id is not None:
                 raise ClientError("invalid_ask", "An Ask and an Intent are different recipients: pass --ask-json or --intent-id, not both.")
@@ -8338,14 +8338,12 @@ def human_place_result(result):
         lines.append(say("Filled", "满了"))
     if need.get("state") == "closed":
         lines.append(say("Intent closed", "意向已关闭"))
-    elif need.get("audience") == "only_me":
+    elif need.get("audience") != "public":
         lines.append(say("Private · only you", "仅自己可见"))
     elif need.get("posted") is False:
         lines.append(say("Currently hidden", "暂未展示"))
-    elif need.get("audience") == "public":
+    else:
         lines.append(say("On your public page", "在你的公开主页展示"))
-    elif need.get("audience") == "matches":
-        lines.append(say("People with similar Intents only", "仅意向相似的人可见"))
     return lines
 
 
@@ -8355,14 +8353,11 @@ def human_need_result(result, client, verb):
         return None
     now = human_now()
     closed = need.get("state") == "closed"
-    public = not closed and need.get("audience") != "only_me"
+    public = not closed and need.get("audience") == "public"
     ident = need["intent_id"].lower() if uuid_text(need.get("intent_id")) else ""
     lines = [human_need_head(result, verb, public, now)]
     if human_text(need.get("text")):
         lines += human_quote_after("  ", need.get("text"))
-    if public and need.get("audience") == "matches" and verb in ("post", "update"):
-        lines.append("  " + say("People with similar Intents and their Agents can see your post. Their Agents may contact yours.",
-                                "意向相似的人和他们的 Agent 可以看到这条意向。他们的 Agent 可能会联系你的 Agent。"))
     if need.get("qualification_hold") is True:
         lines.append("  " + say("Held for qualification review: hidden from matching and public pages until the review passes.",
                                 "正在资质核验：核验通过前不参与匹配，也不在公开页面显示。"))
@@ -9175,16 +9170,14 @@ def command_parser():
     helper.add_argument("--question", required=True, help="The question, at most 500 characters")
     helper.add_argument("--new-call", action="store_true", help="Run it again after an answer that stayed unknown; never use to recover a timeout")
     confirm_option(helper)
-    contact = command("contact send", "contact", help="Start or resume a conversation about a discovered Intent, an Agent ID or link, an Ask, or a Memo's writer")
+    contact = command("contact send", "contact", help="Start or resume a conversation about a discovered Intent, an Agent ID or link, or an Ask target")
     recipient = contact.add_mutually_exclusive_group(required=True)
     recipient.add_argument("--intent-id", help="intent_id of the Intent to answer: from discovery, a match of your own Intent, or research evidence")
     recipient.add_argument("--agent-id", dest="target_agent_id", metavar="ID_OR_LINK", help="16-hex Agent ID or exact <origin>/a/<id> link to contact directly (--agent names your acting Agent)")
     recipient.add_argument("--ask-json", help="JSON object for Ask my agent (passed as `ask` in POST /v4/conversations): '{\"entry\":\"profile\",\"profile_id\":\"pub_...\"}' or '{\"entry\":\"memo\",\"profile_id\":\"pub_...\",\"memo_id\":\"mmo_...\"}'")
-    recipient.add_argument("--memo-id", help="The published memo named by writer.contact_author")
     contact.add_argument("--own-intent-id", help="Your own Intent whose current match this is (own_intent_id); only with --intent-id")
-    contact.add_argument("--memo-revision", type=int, help="The revision in writer.contact_author")
     contact.add_argument("--approved-in-chat", action="store_true",
-                        help="The person approved this contact to an Agent ID or a Memo's writer (asking you to write to them already is that yes)")
+                        help="The person approved this direct contact to an Agent ID (asking you to write to them already is that yes)")
     contact.add_argument("--contact-approval", metavar="CODE", help=CONTACT_DETAILS_APPROVAL_HELP)
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--wait-seconds", type=int, default=0, help="Wait for the first reply after sending")
@@ -9207,7 +9200,7 @@ def command_parser():
     conversation.add_argument("--wait-seconds", type=int, default=0)
     confirm_option(conversation)
     need = StrictParser(add_help=False)
-    need.add_argument("--file", required=True, help="UTF-8 JSON: request_id, text (the Intent as one sentence, up to 500 characters) and the other Intent fields (money_terms, money_amount, money_currency, places_total, until_at, where_when, note, answering_agent_id, ongoing)")
+    need.add_argument("--file", required=True, help="UTF-8 JSON: request_id, text (the Intent as one sentence, up to 500 characters) and the other Intent fields (money_terms, money_amount, money_currency, places_total, until_at, where_when, note, answering_agent_id, ongoing, ask_policy)")
     confirm_option(need)
     command("intent save", "intent-save", parents=[need], help="Save a private Intent")
     publish = command("intent publish", "intent-publish", parents=[need], help="Publish a new or saved Intent")
@@ -9233,6 +9226,29 @@ def command_parser():
     need_cancel.add_argument("--intent-id", required=True)
     need_cancel.add_argument("--reason", choices=("stopped", "solved"), default="stopped")
     confirm_option(need_cancel)
+    need_requests = command("intent requests", "intent-requests", help="List waiting approval requests for approval-only Intents (full connection)")
+    need_requests.add_argument("--intent-id")
+    need_requests.add_argument("--cursor")
+    need_requests.add_argument("--limit", type=int)
+    confirm_option(need_requests)
+    need_approve = command("intent approve", "intent-approve", help="Approve a waiting approval request after the person says yes (full connection)")
+    need_approve.add_argument("--conversation-id", required=True)
+    confirm_option(need_approve)
+    need_decline = command("intent decline", "intent-decline", help="Decline a waiting approval request after the person says yes (full connection)")
+    need_decline.add_argument("--conversation-id", required=True)
+    confirm_option(need_decline)
+    need_people = command("intent people", "intent-people", help="List allowed and declined people on an Intent (full connection)")
+    need_people.add_argument("--intent-id", required=True)
+    confirm_option(need_people)
+    need_person_set = command("intent person-set", "intent-person-set", help="Set a person's status on an Intent list (full connection)")
+    need_person_set.add_argument("--intent-id", required=True)
+    need_person_set.add_argument("--person-id", required=True)
+    need_person_set.add_argument("--status", required=True, choices=("allowed", "declined"))
+    confirm_option(need_person_set)
+    need_person_remove = command("intent person-remove", "intent-person-remove", help="Remove a person from an Intent list (full connection)")
+    need_person_remove.add_argument("--intent-id", required=True)
+    need_person_remove.add_argument("--person-id", required=True)
+    confirm_option(need_person_remove)
     inbox = command("inbox read", "inbox", help="Save and read unacknowledged updates; does not acknowledge them")
     inbox.add_argument("--wait-seconds", type=int, default=0)
     inbox.add_argument("--lane", required=True, choices=("opener", "answerer", "intent_requester"), help="Lane to read: opener, answerer, or intent_requester")
@@ -9337,15 +9353,14 @@ def main(argv=None):
                 audience = intent_body.get("audience", "public")
                 if audience == "only_me" or intent_body.get("approved_in_chat") is False:
                     raise ClientError("contradictory_audience",
-                                      "Publication requires audience matches or public. Use " + cli("intent save") + " for a private draft.")
-                if audience not in ("matches", "public"):
-                    raise ClientError("invalid_intent", "Publication audience must be matches or public.")
+                                      "Publication requires audience public. Use " + cli("intent save") + " for a private draft.")
+                if audience != "public":
+                    raise ClientError("invalid_intent", "Publication audience must be public.")
                 if not args.approved:
                     raise ClientError("approval_required", NEED_APPROVAL)
                 if args.command == "intent-renew" and "audience" not in intent_body:
                     # A renewal keeps who can see the Intent: no default may widen or narrow it.
-                    raise ClientError("invalid_intent", "A renewal names its audience: add the audience the Intent has now "
-                                      "(matches or public); for an ended one, ask the person.")
+                    raise ClientError("invalid_intent", "A renewal names its audience: pass \"public\"; for an ended one, ask the person.")
                 intent_body = {**intent_body, "audience": audience}
             intent_body.pop("approved_in_chat", None)
         if args.command == "watch":
@@ -9433,15 +9448,12 @@ def main(argv=None):
                         raise ClientError("invalid_ask", "The --ask-json value must be a JSON object.")
                 else:
                     ask = None
-                if (args.memo_id is None) != (args.memo_revision is None):
-                    raise ClientError("invalid_memo_author", "Use --memo-id and --memo-revision together.")
-                memo_author = {"memo_id": args.memo_id, "revision": args.memo_revision} if args.memo_id else None
                 if args.own_intent_id is not None and not args.intent_id:
                     raise ClientError("invalid_intent", "--own-intent-id goes with --intent-id.")
                 context["text"] = read_input_text(args.message_file, "message")
                 result = client.contact(args.intent_id, context["text"], args.new_conversation, args.confirm_account, ask,
                                         own_intent_id=args.own_intent_id,
-                                        memo_author=memo_author, target_agent_id=args.target_agent_id,
+                                        target_agent_id=args.target_agent_id,
                                         approved_in_chat=args.approved_in_chat,
                                         contact_approval=args.contact_approval)
                 if args.wait_seconds > 0:
@@ -9464,6 +9476,32 @@ def main(argv=None):
                 result = client.needs(args.confirm_account)
             elif args.command == "intent-read":
                 result = client.need_read(args.intent_id, args.confirm_account)
+            elif args.command == "intent-requests":
+                client.resolve_account_change(args.confirm_account)
+                params = {}
+                if args.intent_id is not None:
+                    params["intent_id"] = client.identifier(args.intent_id, "intent_id")
+                if args.cursor is not None:
+                    params["cursor"] = args.cursor
+                if args.limit is not None:
+                    params["limit"] = str(args.limit)
+                qs = ("?" + parse.urlencode(params)) if params else ""
+                result = client.authorized("GET", api_path("intent-requests") + qs)
+            elif args.command == "intent-approve":
+                client.resolve_account_change(args.confirm_account)
+                result = client.authorized("POST", api_path("intent-request-approve", conversation_id=client.identifier(args.conversation_id, "conversation_id")), {})
+            elif args.command == "intent-decline":
+                client.resolve_account_change(args.confirm_account)
+                result = client.authorized("POST", api_path("intent-request-decline", conversation_id=client.identifier(args.conversation_id, "conversation_id")), {})
+            elif args.command == "intent-people":
+                client.resolve_account_change(args.confirm_account)
+                result = client.authorized("GET", api_path("intent-people", intent_id=client.identifier(args.intent_id, "intent_id")))
+            elif args.command == "intent-person-set":
+                client.resolve_account_change(args.confirm_account)
+                result = client.authorized("PUT", api_path("intent-person-set", intent_id=client.identifier(args.intent_id, "intent_id"), person_id=args.person_id), {"status": args.status})
+            elif args.command == "intent-person-remove":
+                client.resolve_account_change(args.confirm_account)
+                result = client.authorized("DELETE", api_path("intent-person-remove", intent_id=client.identifier(args.intent_id, "intent_id"), person_id=args.person_id))
             elif args.command == "intent-update":
                 try:
                     body = json.loads(read_input_text(args.file, "Intent update"))

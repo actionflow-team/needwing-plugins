@@ -1367,7 +1367,7 @@ export class NeedwingRuntime {
    * A `yes` publishes only what this command saved and the person read. The request id follows the Agent and the sentence, and Needwing
    * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed Intent only while it
    * is exactly as first saved (`intentRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
-   * elsewhere is reported as it is, and never widened from here: listed on the public page, posted for similar Intents only, or not
+   * elsewhere is reported as it is, and never widened from here: listed on the public page, or not
    * shown right now. A closed one leads to the sentence's next Intent, whose id follows the closed one (`intentRequestId`), so a retry
    * after a human check or a lost answer finds the same Intent. The post names text revision 1 and lifecycle epoch 1, the values of an
    * unchanged Intent, and Needwing refuses them if the Intent changed in between.
@@ -1416,7 +1416,6 @@ export class NeedwingRuntime {
     // From here on nothing is posted: the Intent is not the private draft this chat saved, or its visibility is not known.
     if (found.kind === "unknown") return this.copy("mailboxUnsure", { url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "hidden") return this.copy("mailboxHidden", { url: this.intentPage(found.intent.intent_id) });
-    if (found.kind === "matching") return this.copy("mailboxMatchingOnly", { line, url: this.intentPage(found.intent.intent_id) });
     if (found.kind === "public") return this.copy("mailboxAlreadyPosted", { line });
     // Removed control/format characters change what was entered; require a fresh review of the cleaned sentence before posting.
     if (!confirmed || hasStrippedChars) return this.copy("mailboxSaved", { line });
@@ -1479,7 +1478,7 @@ function intentRequestId(agent: string, line: string, generation: number): strin
 }
 
 type IntentRow = {
-  kind: "draft" | "public" | "matching" | "hidden" | "unknown" | "closed" | "changed";
+  kind: "draft" | "public" | "hidden" | "unknown" | "closed" | "changed";
   intent: Record<string, unknown>;
 };
 
@@ -1488,8 +1487,8 @@ type IntentRow = {
  * with the row and refuses a replay of the same id for any other request, so the row of this id was saved from this sentence by
  * this Agent; `text_revision` 1 and `intent.text === line` then confirm its text is still that of the first save (every edit raises it).
  *
- * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `matches` posted for similar Intents
- * only, `public` also listed on the person's public page), `posted` (shown by Needwing right now) and `qualification_hold` (hidden).
+ * How visible the row is comes from three fields and nothing else: `audience` (`only_me` private, `public` listed on the
+ * person's public page), `posted` (shown by Needwing right now) and `qualification_hold` (hidden).
  *
  * - `closed`: closed, so the sentence needs its next Intent.
  * - `changed`: not the first save as this chat made it (another state, text, answering Agent, text revision, or no creation flag).
@@ -1498,7 +1497,6 @@ type IntentRow = {
  * - `draft`: private and never changed: open, same text, this Agent answers, text revision 1, lifecycle epoch 1 (a post, a place change
  *   or moderation raises it), `only_me`, not posted, not on hold. This, and only this, is what the person's `yes` publishes.
  * - `public`: `public`, posted and not on hold: listed on the public page.
- * - `matching`: `matches`, posted and not on hold: visible to people with similar Intents, the public page does not list it. Never widened here.
  * - `hidden`: posted for an audience but not shown right now (on hold, or listing paused), or a private draft on hold.
  */
 function intentRow(result: CallToolResult, agent: string, line: string): IntentRow {
@@ -1511,7 +1509,7 @@ function intentRow(result: CallToolResult, agent: string, line: string): IntentR
     return { kind: "changed", intent };
   }
   const { audience, posted, qualification_hold: hold } = intent;
-  if ((audience !== "only_me" && audience !== "matches" && audience !== "public") || typeof posted !== "boolean" || typeof hold !== "boolean"
+  if ((audience !== "only_me" && audience !== "public") || typeof posted !== "boolean" || typeof hold !== "boolean"
     || audience === "only_me" && posted || body.created === true && audience !== "only_me") {
     return { kind: "unknown", intent };
   }
@@ -1520,7 +1518,7 @@ function intentRow(result: CallToolResult, agent: string, line: string): IntentR
     return { kind: hold ? "hidden" : "draft", intent };
   }
   if (!posted || hold) return { kind: "hidden", intent };
-  return { kind: audience === "public" ? "public" : "matching", intent };
+  return { kind: "public", intent };
 }
 
 type PublishOutcome = "public" | "pending" | "unknown";
