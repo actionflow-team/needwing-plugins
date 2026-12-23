@@ -1367,7 +1367,7 @@ export class NeedwingRuntime {
    * A `yes` publishes only what this command saved and the person read. The request id follows the Agent and the sentence, and Needwing
    * checks the original request on a replay, but it answers with the row as it is now: so the row is the reviewed Intent only while it
    * is exactly as first saved (`intentRow`). An Intent edited elsewhere is refused with a link to review it. One that was posted
-   * elsewhere is reported as it is, and never widened from here: listed on the public page, posted for similar Intents only, or not
+   * elsewhere is reported as it is, and never widened from here: listed on the public page, or not
    * shown right now. A closed one leads to the sentence's next Intent, whose id follows the closed one (`intentRequestId`), so a retry
    * after a human check or a lost answer finds the same Intent. The post names text revision 1 and lifecycle epoch 1, the values of an
    * unchanged Intent, and Needwing refuses them if the Intent changed in between.
