@@ -63,7 +63,7 @@ Two paragraphs:
 
 ## References
 
-Skill 6.2.0 (Needwing plugin 6.2.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.4.0 (Needwing plugin 6.4.0). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)
