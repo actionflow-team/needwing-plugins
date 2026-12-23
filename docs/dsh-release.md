@@ -12,6 +12,10 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.4.8
+
+- The bundled Skill and Python client are 6.6.0, and the plugin accepts a service minimum up to 6.6.0. A public post is checked before it is saved: `publish-offer` shows the service's own words when a post is refused, and says it is not shown yet when staff check it.
+
 ## Changes in 0.4.7
 
 - The panel, the sign-in messages and both READMEs no longer say that a new account needs an invitation: the website may ask for one. No other change; the bundled Skill and client stay 6.5.0.

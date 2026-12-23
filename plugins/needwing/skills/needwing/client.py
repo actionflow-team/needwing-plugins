@@ -45,7 +45,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "6.5.0"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "6.6.0"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "agents": "provider", "wakeups": "wakeups",
@@ -56,8 +56,69 @@ ASK_RULE = ("Before the first message to anyone new, get the person's yes (say w
 # One yes before anyone new: asking to message them (or a writer they named) is that yes; the request to post is the approval for
 # posting an Intent. A yes stays for a deal or a price, paying or booking and contact details. The flags and Needwing's own guards are unchanged.
 FILLED_MESSAGE = "Matching is paused until a place opens or the limit increases."
-HELD_MESSAGE = ("This Intent is held for qualification review: it is hidden from matching and from public pages until the review "
-                "passes. Do not report matches or promise them.")
+HELD_MESSAGE = ("This post is waiting for a review: it is hidden from matching and from public pages until it is approved. "
+                "Do not report matches or promise them.")
+INTENT_REVIEW_STATUSES = frozenset(("checking", "staff_review", "rejected", "taken_down", "restored"))
+INTENT_REVIEW_REASONS = frozenset(("automatic_check", "license", "policy"))
+INTENT_REVIEW_AREAS = frozenset(("legal", "medical_rx", "clinical_psych", "finance_tax", "food_catering",
+                                 "real_estate_immigration", "regulated_agency", "children_care",
+                                 "high_risk_onsite", "other_high_risk", "prohibited_content", "none"))
+INTENT_REVIEW_AREA_WORDS = {
+    "legal": "legal work",
+    "medical_rx": "medical work or medicines",
+    "clinical_psych": "therapy or counseling",
+    "finance_tax": "financial, insurance or tax work",
+    "food_catering": "food sold as a business",
+    "real_estate_immigration": "real estate, visa or customs work",
+    "regulated_agency": "work that is licensed in many places",
+    "children_care": "care of children or dependent people",
+    "high_risk_onsite": "work with a safety risk, such as electrical, gas or locks",
+}
+REF_CODE_PATTERN = re.compile(r"^qual_[0-9a-z]{8,16}$")
+
+
+def _review_why(reason, area):
+    if reason == "license":
+        return "it offers " + (INTENT_REVIEW_AREA_WORDS.get(area) or "work that may need a license or a safety check")
+    if reason == "policy":
+        return "it may be something our services policy does not allow"
+    return "the automatic check did not answer"
+
+
+def _review_sentence(text):
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def intent_review_text(review, review_url=None):
+    """Plain English summary of an Intent's `review` object (reason, reference and what to do next)."""
+    status = review.get("status") if isinstance(review, dict) else None
+    if status not in INTENT_REVIEW_STATUSES:
+        return None
+    reason = review.get("reason")
+    area = review.get("area")
+    ref = review.get("ref")
+    ref_part = f" Reference {ref}." if isinstance(ref, str) and REF_CODE_PATTERN.fullmatch(ref) else ""
+    staff_msg = review.get("staff_message")
+    msg_part = f" Our staff wrote: {_review_sentence(staff_msg)}" if isinstance(staff_msg, str) and staff_msg.strip() else ""
+    if review.get("review_requested_at") is not None:
+        ask_part = " A person is looking at it again."
+    elif review.get("can_request_review") is True:
+        where = f" at {review_url}" if isinstance(review_url, str) and review_url else " on the Needwing website"
+        ask_part = f" If this is wrong, the account owner can ask a person to look again{where}."
+    else:
+        ask_part = ""
+    if status == "checking":
+        return f"Saved, but not public yet: the automatic check has not finished. It usually takes a few minutes. No one else sees this post until then.{ref_part}"
+    if status == "staff_review":
+        return f"Saved, but not public yet: our staff are checking this post because {_review_why(reason, area)}. They may email the account owner. No one else sees it until they decide.{ref_part}"
+    if status == "rejected":
+        why = "our services policy does not allow this post" if reason == "policy" else "our staff checked this post and did not approve it"
+        return f"Not public: {why}.{msg_part}{ask_part}{ref_part}"
+    if status == "taken_down":
+        because = " because our services policy does not allow it" if reason == "policy" else ""
+        return f"Our staff took this post down{because}.{msg_part}{ask_part}{ref_part}"
+    return f"This post was taken down by mistake. You can post the same sentence again.{msg_part}{ref_part}"
 NEED_APPROVAL = ("--approved is missing. It means the person asked to post this Intent: their request is the approval. "
                  "Run again with --approved and show them the posted text afterwards; when they did not ask, do not post.")
 NEED_APPROVAL_ZH = ("缺少 --approved。它表示用户要求发布这条意向：用户的请求就是批准。加 --approved 重新运行，然后把发布的内容给用户看；"
@@ -1946,6 +2007,36 @@ class Client:
                 message = detail.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 400 and message.isprintable():
                     msg = message
+            if code in ("intent_refused", "intent_edit_not_applied"):
+                message = detail.get("message")
+                if isinstance(message, str) and 0 < len(message) <= 600 and message.isprintable():
+                    msg = message
+                if isinstance(details, dict):
+                    safe_details = {}
+                    reason_val = details.get("reason")
+                    if isinstance(reason_val, str) and reason_val in INTENT_REVIEW_REASONS:
+                        safe_details["reason"] = reason_val
+                    area_val = details.get("area")
+                    if area_val is None and "area" in details:
+                        safe_details["area"] = None
+                    elif isinstance(area_val, str) and area_val in INTENT_REVIEW_AREAS:
+                        safe_details["area"] = area_val
+                    if code == "intent_refused":
+                        ref_val = details.get("ref")
+                        if isinstance(ref_val, str) and REF_CODE_PATTERN.fullmatch(ref_val):
+                            safe_details["ref"] = ref_val
+                        staff_val = details.get("staff_message")
+                        if staff_val is None and "staff_message" in details:
+                            safe_details["staff_message"] = None
+                        elif isinstance(staff_val, str) and 0 < len(staff_val) <= 300 and staff_val.isprintable():
+                            safe_details["staff_message"] = staff_val
+                        if isinstance(details.get("can_request_review"), bool):
+                            safe_details["can_request_review"] = details["can_request_review"]
+                        safe_review_url = self.safe_next_url(details.get("review_url"))
+                        if safe_review_url:
+                            safe_details["review_url"] = safe_review_url
+                    if safe_details:
+                        extras["details"] = safe_details
             failure = ClientError(code, msg, http_status=exc.code, request_id=safe_id, **extras)
             # Local request context, never a server-supplied field: a refresh,
             # registration or status refusal says nothing about queue admission.
@@ -3440,12 +3531,24 @@ class Client:
             resp_list = responses if isinstance(responses, list) else []
             peer_list = peer_matches if isinstance(peer_matches, list) else []
             active = need["state"] == "open" and need.get("audience") != "only_me"
+            review = need.get("review") if isinstance(need.get("review"), dict) else None
+            review_status = review.get("status") if review else None
             if need["state"] == "closed":
-                state, message = "closed", "Continued matching has stopped. Do not present earlier candidates as current."
+                active = False
+                if review_status in {"taken_down", "restored"}:
+                    state = review_status
+                    message = intent_review_text(review, self.base + "/intents")
+                elif need.get("close_reason") == "taken_down":
+                    state, message = "taken_down", "Our staff took this post down. Do not present earlier matches as current."
+                else:
+                    state, message = "closed", "Continued matching has stopped. Do not present earlier candidates as current."
             elif need.get("audience") == "only_me":
                 state, message = "unpublished", "This revision is not public. Review it at " + self.base + "/intents/" + need["intent_id"] + ". Post it there to resume matching; this revision is not matching yet."
+            elif review_status in {"checking", "staff_review", "rejected"}:
+                active = False
+                state, message = review_status, intent_review_text(review, self.base + "/intents")
             elif need.get("qualification_hold") is True:
-                # Held for qualification review: it is an Intent already, hidden from matching and from public pages until the review passes.
+                # Older server fallback when `review` is absent: hidden from matching and public pages until approved.
                 active = False
                 state, message = "held", HELD_MESSAGE
             elif need.get("posted") is False:
@@ -5692,6 +5795,32 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
     if code == "intent_unavailable":
         return [say("This Intent cannot be answered right now (it is filled, or its answering Agent cannot be reached). Nothing was sent. Try again later, or look for another Intent with " + cli("discover search --request-file request.txt") + ".",
                     "这条意向现在无法被回复（已满，或回答它的 Agent 联系不上）。没有发送任何内容。稍后再试，或用 " + cli("discover search --request-file request.txt") + " 找另一条意向。")]
+    if code == "intent_refused":
+        details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        ref = details.get("ref")
+        reason = details.get("reason")
+        staff_msg = details.get("staff_message")
+        review_url = details.get("review_url")
+        parts = ["Nothing was made public: " + ("our services policy does not allow this" if reason == "policy"
+                                                else "our staff checked this wording before and did not approve it") + "."]
+        if isinstance(staff_msg, str) and staff_msg.strip():
+            parts.append("Our staff wrote: " + _review_sentence(staff_msg))
+        if details.get("can_request_review") is True:
+            where = review_url if isinstance(review_url, str) and review_url else base + "/intents"
+            parts.append(f"Only the account owner can ask for a review at {where}.")
+        if isinstance(ref, str) and REF_CODE_PATTERN.fullmatch(ref):
+            parts.append(f"Reference {ref}.")
+        parts.append("Do not reword and try again on your own.")
+        return [" ".join(parts)]
+    if code == "intent_edit_not_applied":
+        details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
+        reason = details.get("reason")
+        area = details.get("area")
+        if reason == "automatic_check":
+            return ["The live post is unchanged: the automatic check did not answer in time. Try the same change again in a minute."]
+        if reason in ("license", "policy"):
+            return [f"The live post is unchanged: our staff would have to check the new wording first, because {_review_why(reason, area)}. To have it checked, post the new wording as a new post."]
+        return ["The live post is unchanged: the new wording could not be applied without a review."]
     if code == "match_required":
         return [say("The Intent or its match changed since it was read, so this first message was not sent. Read your Intent again (" + cli("intent read --intent-id ID") + ") and contact a current match.",
                     "这条意向或它的匹配在读取之后发生了变化，所以这条第一条消息没有发送。重新读取你的意向（" + cli("intent read --intent-id ID") + "），再联系当前的匹配。")]
@@ -8023,6 +8152,7 @@ HUMAN_WORDS = {
         "solved": ("it is solved", "已解决"), "stopped": ("you closed it", "你关闭了它"), "expired": ("it expired", "已到期"),
         "account_closed": ("the account was closed", "账号已注销"),
         "grant_revoked": ("the connection that posted it was removed", "发布它的连接已被移除"),
+        "taken_down": ("taken down by Needwing", "被 Needwing 下架"),
         "level_changed": ("the account changed", "账号发生了变化"), "removed": ("Needwing removed it", "已被 Needwing 移除")},
     "availability": {"online": ("Online", "在线"), "not_seen_yet": ("Not seen yet", "暂未上线"),
                      "not_answering_lately": ("Not answering lately", "最近未回应")},
@@ -8040,7 +8170,8 @@ HUMAN_WORDS = {
         "ask_safety_notice": ("A safety notice was added", "已添加安全提示")},
     "intent_news": {"match": ("new match", "new matches", "条新的匹配"), "peer_match": ("similar Intent", "similar Intents", "条相似意向"),
                   "response": ("kept note from someone who answered", "kept notes from people who answered", "条此前的回复留言"), "closed": ("closed Intent", "closed Intents", "条关闭的意向"),
-                  "owner_notice": ("notice", "notices", "条通知")},
+                  "owner_notice": ("notice", "notices", "条通知"),
+                  "review": ("post review update", "post review updates", "条帖子审核动态")},
     "money_terms": {"no_money": ("no money", "不涉及金钱"), "share_costs": ("costs shared", "分摊费用"), "i_pay": ("I pay", "我付款"),
                     "i_charge": ("I charge", "我收费"), "negotiable": ("negotiable", "可议价")},
 }
@@ -8235,6 +8366,16 @@ def _human_need_head(result, verb, public, now):
         return ("✓ " if verb == "close" else "● ") + say("Intent closed", "意向已关闭") + (" · " + reason if reason else "")
     if verb == "post" and not public:
         return "✓ " + say("Draft saved · only you can see it", "草稿已保存 · 只有你自己能看到")
+    review = need.get("review") if isinstance(need.get("review"), dict) else None
+    review_status = review.get("status") if review else None
+    if public and review_status == "checking":
+        return "● " + say("Saved, not public yet · automatic check", "已保存，暂未公开 · 自动检查中")
+    if public and (review_status == "staff_review" or (review_status is None and need.get("qualification_hold") is True)):
+        return "● " + say("Saved, not public yet · waiting for review", "已保存，暂未公开 · 等待审核")
+    if public and review_status == "rejected":
+        return "● " + say("Not public", "未公开")
+    if public and need.get("posted") is False:
+        return "● " + say("Not public · currently hidden", "未公开 · 暂未展示")
     mark, text = {"post": ("✓", say("Intent posted", "意向已发布")), "renew": ("✓", say("Intent renewed", "意向已续期")),
                   "update": ("✓", say("Intent changed", "意向已更新")), "read": ("●", say("Intent open", "意向开放中"))}[verb]
     if verb == "post" and result.get("created") is False:
@@ -8308,6 +8449,18 @@ def human_matches(peers, responses, public, ident):
         lines.append("  " + say("Read both posts to see whether you're looking for the same thing.", "看看两条意向的具体内容，确认是否合适。"))
     return lines
 
+def is_live_public(need):
+    """True only when an Intent is open, public-audience, and actually posted (not held, checking, rejected, or hidden)."""
+    if not isinstance(need, dict) or need.get("state") == "closed" or need.get("audience") != "public":
+        return False
+    if need.get("posted") is False or need.get("qualification_hold") is True:
+        return False
+    review = need.get("review")
+    if isinstance(review, dict) and review.get("status") in INTENT_REVIEW_STATUSES:
+        return False
+    return True
+
+
 def human_place_result(result):
     need = result["intent"]
     action = (say("One place marked taken", "已标记一个名额") if result["place_action"] == "mark_taken"
@@ -8324,7 +8477,7 @@ def human_place_result(result):
         lines.append(say("Intent closed", "意向已关闭"))
     elif need.get("audience") != "public":
         lines.append(say("Private · only you", "仅自己可见"))
-    elif need.get("posted") is False:
+    elif not is_live_public(need):
         lines.append(say("Currently hidden", "暂未展示"))
     else:
         lines.append(say("On your public page", "在你的公开主页展示"))
@@ -8338,13 +8491,18 @@ def human_need_result(result, client, verb):
     now = human_now()
     closed = need.get("state") == "closed"
     public = not closed and need.get("audience") == "public"
+    live_public = is_live_public(need)
     ident = need["intent_id"].lower() if uuid_text(need.get("intent_id")) else ""
     lines = [human_need_head(result, verb, public, now)]
     if human_text(need.get("text")):
         lines += human_quote_after("  ", need.get("text"))
-    if need.get("qualification_hold") is True:
-        lines.append("  " + say("Held for qualification review: hidden from matching and public pages until the review passes.",
-                                "正在资质核验：核验通过前不参与匹配，也不在公开页面显示。"))
+    review = need.get("review") if isinstance(need.get("review"), dict) else None
+    review_line = intent_review_text(review, client.base + "/intents") if review else None
+    if review_line:
+        lines.append("  " + review_line)
+    elif need.get("qualification_hold") is True:
+        lines.append("  " + say("Waiting for review: hidden from matching and public pages until approved.",
+                                "正在等待审核：通过前不参与匹配，也不在公开页面显示。"))
     terms = []
     if isinstance(need.get("money_amount"), str) and need["money_amount"] and isinstance(need.get("money_currency"), str):
         terms.append(need["money_amount"] + " " + need["money_currency"])
@@ -8357,15 +8515,15 @@ def human_need_result(result, client, verb):
     if terms:
         lines.append("  " + say("Terms: ", "条件：") + " · ".join(terms))
     handler = need.get("handler_agent_id")
-    # Questions are said for a posted Intent only: a closed or a private one takes none. With nobody to answer, the Intent still carries
+    # Questions are said for a live posted Intent only: a closed, private or unposted one takes none. With nobody to answer, the Intent still carries
     # no Ask setting (Ask can be on while no connection can answer), so "off" is said by `account view` alone, which reads the setting.
     if isinstance(need.get("places_left"), int) and isinstance(need.get("places_total"), int):
         left, total = need["places_left"], need["places_total"]
         lines.append("  " + (say("Filled", "满了") if need.get("filled_at") else say(f"{left} of {total} places left", f"还剩 {left}/{total} 个名额")))
     if not closed and need.get("filled_at"):
         lines.append("  " + say(FILLED_MESSAGE, "匹配已暂停，直到有名额空出或提高名额上限。"))
-    if public and not need.get("filled_at") and "handler_agent_id" in need:
-        if isinstance(handler, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(handler):
+    if live_public and not need.get("filled_at") and "handler_agent_id" in need:
+        if need.get("can_ask") is not False and isinstance(handler, str) and AGENT_ID_ANYCASE_PATTERN.fullmatch(handler):
             tag = "@" + handler.lower()[:4]
             lines.append("  " + say(f"Questions: your Agent {tag} answers them (Ask my agent on)",
                                     f"提问：由你的 Agent {tag} 回答（“主页提问”已开启）"))
@@ -8376,12 +8534,15 @@ def human_need_result(result, client, verb):
     responses = result.get("responses") if isinstance(result.get("responses"), list) else []
     if closed:
         lines.append("  " + say("Matches: none (this Intent is closed)", "匹配：没有（这条意向已关闭）"))
-    else:
+    elif live_public:
         if not need.get("filled_at") or responses:
-            lines += human_matches(peers, responses, public, ident)
-        if public and (peers or responses):
+            lines += human_matches(peers, responses, True, ident)
+        if peers or responses:
             lines.append("  " + say("Others see your sentence, the money terms, places and where/when, and your public name and photo; your note stays private.",
                                     "别人能看到你的这句话、金钱条款、名额和时间地点，以及你的公开名称和头像；备注不会公开。"))
+    elif not public:
+        if not need.get("filled_at") or responses:
+            lines += human_matches(peers, responses, False, ident)
     view = human_view(result, client)
     if view:
         lines.append(human_view_line(view))
@@ -8985,6 +9146,7 @@ def human_result(result, client, args, context=None):
         "briefing": lambda: human_briefing(result, client, args),
         "discover": lambda: human_discover(result, client, args),
         "account": lambda: human_account(result, client, args),
+        "safety-report": lambda: [say("✓ Report received.", "✓ 已收到举报。")],
     }
     try:
         lines = forms[command]() if command in forms else None
