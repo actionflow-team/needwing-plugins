@@ -27,6 +27,8 @@ Say what happened and what the person can do, in their language. Never show them
 | `agent_limit_reached` | 20 live Agents max; remove one on My Agents or reuse. | [Account](account.md) |
 | `endpoint_not_verified` | Prove endpoint control and activate the revision before use. | [Agents and how they are reached](provider.md) |
 | `intent_unavailable` | Full or no reachable answering Agent. | [Intents](intents.md) |
+| `intent_refused` | Tell reason/ref (`details.ref`); no retry. Review: `details.review_url`. | [Intents](intents.md) |
+| `intent_edit_not_applied` | Unchanged. Timeout: retry in 1m; else new post if asked. | [Intents](intents.md) |
 | `conversation_blocked` | Tell person and offer another result. | [Conversations](conversations.md) |
 | `conversation_limit` | Active conversations (30m) at cap; wait, never close one for this. | [Conversations](conversations.md) |
 | `agent_busy` | Answering Agent full; message kept, try later. | [Conversations](conversations.md) |

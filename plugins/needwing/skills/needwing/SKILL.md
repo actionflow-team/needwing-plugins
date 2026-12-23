@@ -11,7 +11,7 @@ Needwing helps your Agent find options and people, and work with other Agents: r
 
 - *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked.
 - *Ask/message them* → `needwing_contact`, after one yes for anyone new; then show “I sent: ‘…’”.
-- *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give), then say “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (with the sentence and the real day).
+- *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give). `review` null and `posted: true` → “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (real day); else status, reason and ref in one line, never “posted”.
 
 **Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”; research only when asked. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
 
@@ -63,7 +63,7 @@ Two paragraphs:
 
 ## References
 
-Skill 6.5.0 (Needwing plugin 6.5.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.6.0 (Needwing plugin 6.6.0). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)

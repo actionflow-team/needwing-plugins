@@ -32,7 +32,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.5.0: Needwing no longer offers separate web search and page reading tools. Research still searches the web for you and cites what it finds."
+        "release_notes": "Needwing 6.6.0: a public post is checked before it is saved. An ordinary post is public at once. Needwing says clearly when a post is refused or waits for staff, and why, and you can ask a person to look again. You can report a single post."
       }
     }
   }
