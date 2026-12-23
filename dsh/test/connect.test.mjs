@@ -764,12 +764,17 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.deepEqual([...state.tools.keys()], ["needwing_connect"]);
   const status = await state.tools.get("needwing_connect").execute({}, {});
   assert.match(status.state, /signed out/);
+  const listed = await provider.list();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].name, "needwing");
+  assert.deepEqual(listed[0].invocation, { modelInvocable: true, userInvocable: false });
   const skill = await provider.get("needwing");
   const raw = await readFile(new URL("../skill/SKILL.md", import.meta.url), "utf8");
   const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, "");
   assert.ok(skill.content.endsWith(body));
   const preamble = skill.content.slice(0, -body.length);
   assert.match(preamble, /`needwing_connect` with `action: "sign_in"`/);
+  assert.match(preamble, /do not try to update the plugin yourself or call `plugin_manager`/);
   assert.match(preamble, /Invitations and email codes are entered on the Needwing website, never in chat: never ask for them, and never for a password/);
   assert.match(preamble, /If the person pastes one, leave it unused, call `sign_in` and show the link it returns/);
   // The trial sign-up is retired: the preamble sends nobody to its commands, to a trial, or to a service-side sign-up.
@@ -2675,4 +2680,169 @@ test("publish-offer preserves the entire sentence after U+3000/U+00A0 and refuse
       assert.deepEqual(publishesOf(calls()), [], "zero publish calls");
     });
   }
+});
+
+test("a plugin refused as too old tells chat, status and tools the update steps without self-updating", async (t) => {
+  for (const [locale, updateText, noSelfUpdate] of [
+    ["en", "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.", /Do not try to update the plugin yourself or call plugin_manager/],
+    ["zh-CN", "Needwing 需要先更新。打开「插件」→ Needwing → 更新，然后再说「连接 Needwing」。", /不要自己更新插件，也不要调用 plugin_manager/],
+  ]) {
+    await t.test(locale, async (t) => {
+      const state = await fixture(t, locale);
+      let versionBody = { service: "6.0.0", client: { current: "6.1.0", minimum: "6.1.0" } };
+      state.mock((url) => {
+        if (url.pathname === "/oauth/device_authorization") return json(challenge);
+        return json({}, 404);
+      }, undefined, toolNames, undefined);
+      const baseFetch = globalThis.fetch;
+      t.mock.method(globalThis, "fetch", async (url, init) => {
+        if (url.pathname === "/v4/connect/version") return json(versionBody);
+        return baseFetch(url, init);
+      });
+      const snapshots = [];
+      const stop = state.runtime.subscribeGui((snap) => { if (snap) snapshots.push(JSON.parse(snap)); });
+      t.after(stop);
+
+      const refused = await state.runtime.modelActionResult("sign_in", session, state.work, new AbortController().signal);
+      assert.equal(refused.state, updateText);
+      assert.match(refused.model_note, noSelfUpdate);
+      assert.ok((await state.command("status")).includes(updateText));
+      assert.doesNotMatch(await state.command("status"), noSelfUpdate);
+      await until(() => snapshots.at(-1)?.terminal === "unsupported");
+
+      versionBody = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } };
+      const started = await state.model("sign_in");
+      assert.match(started, /BCDF-GHJK/);
+      await until(() => snapshots.at(-1)?.terminal === undefined);
+    });
+  }
+
+  const state = await fixture(t, "en");
+  state.mock(
+    (url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
+      : json({ agents: [{ id: selected, name: "Chosen" }] }),
+    () => json({ error: "upgrade_required" }, 426),
+    ["needwing_account"],
+  );
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_account"));
+  await assert.rejects(
+    state.call("needwing_account", {}),
+    (err) => {
+      assert.equal(err.message, "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.");
+      return true;
+    },
+  );
+});
+
+test("app_disconnect clears local state when the current connection is revoked, and sign_in restarts from reconnect-needed", async (t) => {
+  const state = await fixture(t, "en");
+  let revoked = false;
+  state.mock(
+    (url) => {
+      if (url.pathname === "/v4/account") return revoked ? json({ error: "invalid_token" }, 401) : json({ level: "verified", account_id: "person-one" });
+      if (url.pathname === "/oauth/device_authorization") return json(challenge);
+      return json({ agents: [{ id: selected, name: "Chosen" }] });
+    },
+    (rpc) => {
+      if (rpc.params.name === "needwing_access" && rpc.params.arguments?.action === "app_disconnect") {
+        revoked = true;
+        return json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: "Disconnected." }], structuredContent: { revoked: true } } });
+      }
+      return undefined;
+    },
+    ["needwing_account", "needwing_access"],
+  );
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_access"));
+  await state.call("needwing_access", { action: "app_disconnect" });
+  assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined, "local grant cleared after server-side disconnect");
+  const restarted = await state.model("sign_in");
+  assert.match(restarted, /BCDF-GHJK/);
+
+  // Also test starting over directly from a reconnect-needed (expired/revoked) grant in chat.
+  await state.command("cancel");
+  const expired = { ...grantFromToken(origin, "verified", token), state: "reconnect-needed" };
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(expired));
+  const again = await state.model("sign_in");
+  assert.match(again, /BCDF-GHJK/);
+});
+
+test("live wakeStatus line in system instructions tracks Assistant replies on its own", async (t) => {
+  const state = await fixture(t, "en");
+  let promptText;
+  state.ctx.sessionController = { resolveAgent: async () => ({ agent: { session: { id: session } } }) };
+  state.ctx.get = (name) => name === "systemPrompt" ? {
+    getSectionOrder: () => 0,
+    section(config) { promptText = config.text; return () => {}; },
+  } : undefined;
+  state.mock((url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
+    : json({ agents: [{ id: selected, name: "Chosen" }] }));
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
+  await state.command("agent " + selected);
+  await until(() => typeof promptText === "function");
+  assert.match(promptText(), /Assistant replies on its own is OFF/);
+  await state.command("bell on");
+  assert.match(promptText(), /Assistant replies on its own is ON/);
+  assert.match(promptText(), /Do NOT say you cannot check on your own/);
+  await state.command("bell off");
+  assert.match(promptText(), /Assistant replies on its own is OFF/);
+});
+
+test("onToolResult records peer_matches from Intent post/edit/read answers and suppresses duplicate inbox news", async (t) => {
+  const { unreadInbox, BellJournal } = await import("../lib/bell.js");
+  const { parsePage } = await import("../lib/waiter.js");
+  const { connectionId } = await import("../lib/grant.js");
+  const ownId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const peerSeen = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const peerNew = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const state = await fixture(t, "en");
+  state.mock(
+    (url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
+      : json({ agents: [{ id: selected, name: "Chosen" }] }),
+    (rpc) => {
+      if (rpc.params.name === "needwing_intent_edit") {
+        return json({
+          jsonrpc: "2.0", id: rpc.id,
+          result: {
+            content: [{ type: "text", text: "Posted." }],
+            structuredContent: {
+              created: true,
+              intent: { intent_id: ownId, state: "open", audience: "matches", posted: true, qualification_hold: false },
+              peer_matches: [{ intent_id: peerSeen, text: "Weekend tennis" }],
+            },
+          },
+        });
+      }
+      return undefined;
+    },
+    ["needwing_account", "needwing_intent_edit"],
+  );
+  const grant = grantFromToken(origin, "verified", token);
+  const conn = connectionId(grant);
+  await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
+  await state.command("agent " + selected);
+  await until(() => state.tools.has("mcp__needwing__needwing_intent_edit"));
+
+  await state.call("needwing_intent_edit", { action: "save", text: "Looking for weekend tennis" });
+
+  const journal = new BellJournal(state.ctx, state.dir, copyFor("en"),
+    { connection: conn, agent: selected, generation: "gen-1", session },
+    { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} });
+  t.after(() => journal.stop());
+  await journal.record(parsePage({
+    intent_news: {
+      items: [
+        { lane: "intent_requester", pos: "51", event_key: "k1", kind: "peer_match", intent_id: ownId, peer_intent_id: peerSeen, created_at: "2026-12-22T18:00:00Z" },
+        { lane: "intent_requester", pos: "52", event_key: "k2", kind: "peer_match", intent_id: ownId, peer_intent_id: peerNew, created_at: "2026-12-22T18:01:00Z" },
+      ],
+      next_cursor: { intent_requester: "52" },
+    },
+  }, "intent_requester"), "lane:intent_requester");
+
+  const unread = await unreadInbox(state.dir, conn, selected);
+  assert.equal(unread.unread, 1, "already-shown peerSeen is suppressed; peerNew still counts");
+  assert.doesNotMatch(JSON.stringify(unread.rows), /intentId|peerIntentId|aaaaaaaa|bbbbbbbb|cccccccc/);
 });

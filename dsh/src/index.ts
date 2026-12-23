@@ -44,7 +44,11 @@ export function apply(ctx: Context, config?: PluginConfig): void {
       description: runtime.copy("toolDescription"),
       parameters: { action: { type: "string", enum: connectActions, default: "status" } },
       output: {
-        schema: { type: "object", properties: { state: { type: "string" } }, additionalProperties: false },
+        schema: {
+          type: "object",
+          properties: { state: { type: "string" }, model_note: { type: "string" } },
+          additionalProperties: false,
+        },
         render(_args, value) { return [{ type: "text", text: value.state ?? runtime.statusText() }]; },
       },
       timeoutMs: 90_000,
@@ -55,12 +59,13 @@ export function apply(ctx: Context, config?: PluginConfig): void {
         );
         const renewal = Boolean(lastPrompt && lastPrompt.type === "user/message"
           && lastPrompt.data.source.kind === "needwing" && lastPrompt.data.source.renewSignIn);
-        return { state: await runtime.modelAction(action, session?.id, session?.header?.cwd, execution.signal, renewal, execution.agent) };
+        return runtime.modelActionResult(action, session?.id, session?.header?.cwd, execution.signal, renewal, execution.agent);
       },
     }));
     const command = {
       name: "needwing",
       description: runtime.copy("description"),
+      input: { hint: "connect | status | agents | session | bell on | bell off | disconnect" },
       recordInput: false,
       async handler(invocation) {
         try {
@@ -101,11 +106,13 @@ Invitations and email codes are entered on the Needwing website, never in chat: 
 
 After connecting in chat, the plugin picks one Agent for chats without their own choice. Check messages with the Needwing inbox tool and leave the Agent argument empty. Ask the person to choose only if the plugin says a choice is needed, and use the exact command it gives you. Never create an Agent unless the person asks. These instructions apply wherever the guide below discusses connecting or choosing an Agent.
 
-Reply to Needwing notices in the person's language. When setup succeeds, confirm briefly from the notice and suggest one thing to try, such as “find someone nearby to play badminton with” or “what can Needwing do for me?”. Wait for the person to ask before checking messages or looking up the account. When reporting setup or status, leave out the Agent unless status gives a name the person chose for this chat. When automatic replies are enabled, explain that they start one model turn per alert, up to six per hour, while DeepSeek Harness is open. Browser alerts otherwise show a notice and a chip without a model turn. When checking messages, summarize them in plain words. Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID. Mention tool names only if the person asks.
+Reply to Needwing notices in the person's language. When setup succeeds, confirm briefly from the notice and suggest one thing to try, such as “find someone nearby to play badminton with” or “what can Needwing do for me?”. Wait for the person to ask before checking messages or looking up the account. When reporting setup or status, leave out the Agent unless status gives a name the person chose for this chat. Follow the live “Assistant replies on its own” state in your Needwing instructions or status before saying whether you can check on your own; when it is on, explain that new messages start one model turn per alert (up to six per hour) while DeepSeek Harness is open, and never say you cannot check or ask the person to turn it on. Never promise to send a follow-up message automatically when someone replies. Browser alerts otherwise show a notice and a chip without a model turn. When checking messages, summarize them in plain words. Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID. Mention tool names only if the person asks.
 
 Keep a quick inbox preview read-only. When checking messages or answering a new-message alert, give the person a visible summary first. Then acknowledge only the contiguous inbox entries you presented, using the acknowledgment tool's receipt instructions. Say the entries were marked as read only after the acknowledgment tool confirms success. You can also acknowledge entries the person explicitly asks you to mark as read. Stop after one refusal and leave the rest unread.
 
 If a notice asks for a fresh sign-in link, call \`needwing_connect\` with \`action: "sign_in"\` and show it right away. If the person already created an account, they can sign in with it.
+
+If Needwing says the plugin needs an update first, show only the user-facing message (never repeat any \`model_note\` field to the person), and do not try to update the plugin yourself or call \`plugin_manager\`.
 
 `;
 
@@ -121,7 +128,8 @@ function registerSkill(ctx: Context): () => void {
   }
   const candidate: SkillCandidate = {
     name, description, path, source: "bundled", provider: "needwing", rank: BUNDLED_SKILL_RANK, locator: path,
-    invocation: { modelInvocable: true, userInvocable: true },
+    // Exclude the skill from the human slash-command surface so /needwing (such as /needwing disconnect) runs the command instead of injecting skill text.
+    invocation: { modelInvocable: true, userInvocable: false },
     resourceBase: { kind: "directory", path: dir },
   };
   return ctx.skills.registerProvider(() => ({

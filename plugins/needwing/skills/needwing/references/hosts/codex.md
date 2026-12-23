@@ -10,6 +10,6 @@ See [Wake-ups](../wakeups.md) for setup order and tell lines.
 - **Tell the person:**
   - Running + `last_wake.result: ok` + `watcher.transport: queue`, no `paused`/`deferred`: “I'll hear about replies and new matches within about 10 seconds while Codex is open, and when you reopen this chat otherwise.”
   - Unconfirmed wake, fallback transport, or any `paused`: promise no timing. `deferred`: say “when you reopen this chat”, never “about 10 seconds”.
-  - Before running watcher: “I'll check when you ask me.” (+ approve “Hooks need review” and start a new Codex session if none after a new session, or `python3 needwing.py watch run --detach --exec codex-queue --session ID` in their own terminal).
+  - Before running watcher: “I can't check on my own here. Ask me ‘any news?’” (+ approve “Hooks need review” and start a new Codex session if none after a new session, or `python3 needwing.py watch run --detach --exec codex-queue --session ID` in their own terminal).
   - After `wake_watch`: “Wake-ups for `<device>` are approved and start when this turn ends; say 'stop checking' any time.” (“set up” only once running).
 - **Receiver:** `CODEX_THREAD_ID`/`CODEX_SANDBOX` auto-selects Codex; hook receivers are `hook-codex-<id>`.

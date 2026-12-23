@@ -45,16 +45,16 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "6.0.0"  # Synced from the Needwing service contracts (WIRE-D).
+CLIENT_VERSION = "6.1.0"  # Synced from the Needwing service contracts (WIRE-D).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "agents": "provider", "wakeups": "wakeups",
                 "account": "account", "memos": "memos", "errors": "errors"}
-ASK_RULE = ("Clarify the request, then go ahead: the person's request is the approval. Ask before agreeing to terms or a price, "
-            "sharing contact details, paying or booking, or contacting someone outside the clarified request. "
-            "Memo drafts stay private. Publication follows the account owner's confirmation setting.")
-# Act, then tell: the person's request is the approval for posting an Intent or contacting a writer they named. A yes stays for a deal or
-# a price, paying or booking, contact details, and a contact outside the request. The flags and Needwing's own guards are unchanged.
+ASK_RULE = ("Before the first message to anyone new, get the person's yes (say who, by what they wrote, and what you will send); "
+            "if they already asked you to message them, that is the yes. Ask also before agreeing to terms or a price, sharing "
+            "contact details, paying or booking. Memo drafts stay private. Publication follows the account owner's confirmation setting.")
+# One yes before anyone new: asking to message them (or a writer they named) is that yes; the request to post is the approval for
+# posting an Intent. A yes stays for a deal or a price, paying or booking and contact details. The flags and Needwing's own guards are unchanged.
 FILLED_MESSAGE = "Matching is paused until a place opens or the limit increases."
 HELD_MESSAGE = ("This Intent is held for qualification review: it is hidden from matching and from public pages until the review "
                 "passes. Do not report matches or promise them.")
@@ -565,6 +565,10 @@ def not_connected_error():
                       "全新安装时，" + cli("auth connect") + " 会启动同样的登录流程。不要为了换一个身份而删除已保存的状态。")])
 
 
+CONTACT_DETAILS_APPROVAL_HELP = ("The code from a contact_details_need_approval refusal: pass it only after the person said yes to "
+                                 "sending that exact detail to that receiver")
+
+
 class ClientError(Exception):
     def __init__(self, code, message, **details):
         self.payload = {"code": code, "message": message, **details}
@@ -723,8 +727,11 @@ def agent_label(agent):
 
 def single_agent_line(agent):
     """Said in the result when the account's only live Agent acted without a saved choice."""
-    return say("Acting as your Agent " + agent_label(agent) + ": it is the account's only Agent.",
-               "以你的 Agent " + agent_label(agent) + " 身份执行：它是这个账号唯一的 Agent。")
+    name = agent["name"]  # an unnamed Agent has only its id's tag (the server may send it as the name), which the person never needs
+    if name.lower() == "@" + agent["id"][:4].lower():
+        name = ""
+    return say("Used your only Agent" + (", " + name if name else "") + ".",
+               "已用你唯一的 Agent " + (name + " " if name else "") + "执行。")
 
 
 WAKE_CHOICES = frozenset(("on", "off"))  # What the person ticked for "Wake it" on an approval page (contracts `WakeChoice`).
@@ -1153,15 +1160,16 @@ class Client:
             label = agent_label(agent)
             message = reason or say("This account has one Agent, and no Agent was chosen. Nothing was sent.",
                                     "这个账号有一个 Agent，尚未选定。没有发送任何内容。")
-            lines = [say("This account's only Agent is " + label + ". Leave out the Agent selector to act as it, or name that Agent.",
-                         "这个账号唯一的 Agent 是 " + label + "。不带 Agent 选择参数就以它执行，或指定这个 Agent。")]
+            lines = [say("This account has only one Agent. Leave out the Agent selector to act as it, or name that Agent.",
+                         "这个账号只有一个 Agent。不带 Agent 选择参数就以它执行，或指定这个 Agent。")]
         elif candidates:
             message = reason or say("This account has several Agents, and no Agent was chosen. Nothing was sent.",
                                     "这个账号有多个 Agent，尚未选定。没有发送任何内容。")
-            lines = [say("Show a short list of the Agents (id and name) and ask which one should act.",
-                         "列出这些 Agent 的编号和名称，问用户用哪一个。"),
-                     say("After the person chooses, run " + use + " to remember their choice for this state directory.",
-                         "用户选定后，运行 " + use + " 为这个状态目录记住选择。")]
+            lines = [say("If the person already chose an Agent (on the approval page: connection.agent in " + cli("account view") + "; or in this chat), "
+                         "run " + use + " with it, without asking.",
+                         "如果用户已经选过 Agent（在批准页面上：" + cli("account view") + " 里的 connection.agent；或在本次对话中），直接用它运行 " + use + "，不要再问。"),
+                     say("Otherwise ask which one should act, by name (never say ids), then run " + use + " to remember it for this state directory.",
+                         "否则按名称问用户用哪一个（不要说编号），然后运行 " + use + " 为这个状态目录记住选择。")]
         else:
             message = reason or say("This account has no Agent yet. Nothing was sent.",
                                     "这个账号还没有 Agent。没有发送任何内容。")
@@ -1906,6 +1914,13 @@ class Client:
             if code == "account_check_required":
                 guidance.append(say("Show the person the link. When they say “done”, run the same command again.",
                                     "把链接给用户。等用户说「好了」后，再运行同一条命令。"))
+            if code == "contact_details_need_approval":
+                # The refusal is the instruction: which detail, who would get it, and the code that sends it after their yes.
+                value = details.get("contact_approval") if isinstance(details, dict) else None
+                if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+                    extras["contact_approval"] = value
+                    guidance.append(say("Nothing was sent. Ask the person the question in the message and wait. Only after their yes, run the same command again with --contact-approval " + value,
+                                        "什么都没有发出。向用户提出消息里的那个问题并等待回答。只有在用户同意后，才加上 --contact-approval " + value + " 重新运行同一条命令。"))
             if guidance:
                 extras["guidance"] = guidance
             if confirmed_inactive is not None:
@@ -1914,6 +1929,10 @@ class Client:
                 # A gateway or server failure after the request left may follow an accepted write.
                 extras["guidance"] = list(UNCERTAIN_WRITE_GUIDANCE)
             msg = "Needwing rejected the request; the saved identity and submission were retained."
+            if code == "contact_details_need_approval":
+                message = detail.get("message")
+                if isinstance(message, str) and 0 < len(message) <= 2000:
+                    msg = "".join(char for char in message if char.isprintable())
             if code == "account_check_required":
                 message = detail.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 400 and message.isprintable():
@@ -2326,22 +2345,22 @@ class Client:
         sandbox = sandboxed_shell()
         if sandbox and watch != "refused":
             return [say("This shell is a sandbox (" + sandbox + ") that ends background processes when a command returns, so a watcher started from it would not survive. Do not start " +
-                        cli("watch run --detach") + " here and do not say replies will wake you. Say plainly “I'll check when you ask me”, and follow the Reply check lines only if this host has its own scheduler. "
+                        cli("watch run --detach") + " here and do not say replies will wake you. Say plainly “I can't check on my own here. Ask me ‘any news?’”, and follow the Reply check lines only if this host has its own scheduler. "
                         "The person can approve the Needwing plugin's hooks and start a new session (Codex: “Hooks need review”, then “Trust all and continue”), or start the watcher in their own terminal.",
                         "这个 shell 在沙盒里（" + sandbox + "），命令结束时会结束后台进程，所以从这里启动的监视活不下来。不要在这里运行 " + cli("watch run --detach") +
-                        "，也不要说有回复会唤醒你。如实说“你问我的时候我再去查”；只有宿主有自己的定时器时才按“回复检查”几行执行。用户可以批准 Needwing 插件的钩子并开启新会话（Codex：“Hooks need review”，再选“Trust all and continue”），或在自己的终端里启动监视。")]
+                        "，也不要说有回复会唤醒你。如实说“我没法自己在这里查看。你问我‘有新消息吗？’就行。”；只有宿主有自己的定时器时才按“回复检查”几行执行。用户可以批准 Needwing 插件的钩子并开启新会话（Codex：“Hooks need review”，再选“Trust all and continue”），或在自己的终端里启动监视。")]
         first = say("Watcher first: when none is set up, and this host can run a background command on this computer, start the watcher below instead of the host scheduler; it hears about replies within about a minute and needs no model. The lines that start with “Reply check” are the fallback, for a host that cannot run it or when it does not start.",
                     "监视优先：还没有设置唤醒、且这个宿主能在这台电脑上运行后台命令时，用下面的监视，而不是宿主定时器；它大约一分钟内就能知道有回复，且不需要模型。以“回复检查”开头的几行是备用方案：宿主不能运行它，或它没能启动时才用。")
         if watch == "stored":
             return [first,
-                    say("This sign-in saved a watch key on this computer (owner-only, never shown). Start it now without asking: " +
+                    say("This sign-in saved a watch key on this computer (owner-only, never shown). After the first message or post, start it without asking: " +
                         cli("watch run --detach --exec PRESET --session ID") + " with the preset for this host (" + presets +
                         "; --session is the host session to resume, not needed for openclaw-event). Hermes: run " +
                         cli("watch gate") + " as a background terminal command with notify_on_complete (not cron: cron delivers to a file); when it ends, read its last stdout line: "
                         "read its last stdout line and branch on `reason`: `reason` `waiting` means read the inbox first (pass --wake-id only when one was printed), acknowledge, then run it again; `reason` `timeout` means it only timed out, run it again; any other `reason` means do not run it again, say why. Claude Code with the Needwing plugin: its hook runs " + cli("watch hook") +
                         ", so start nothing; it starts listening when this turn ends. Say the instant line (“while this chat is open”) in this turn only when " + cli("watch status") +
                         " shows `hook_arms_at_turn_end: true` (or `running: true`), without waiting for `wake status`; when it shows neither, promise nothing and say you will check when asked. On every other host say the instant line only after `wake status` lists the watch receiver as running; a host with no preset for it follows the Reply check lines.",
-                        "这次登录已把监视密钥保存在这台电脑上（仅本人可读，不会显示）。现在不用询问就启动它：" + cli("watch run --detach --exec 预设 --session ID") +
+                        "这次登录已把监视密钥保存在这台电脑上（仅本人可读，不会显示）。第一条消息或第一条意向之后，不用询问就启动它：" + cli("watch run --detach --exec 预设 --session ID") +
                         "，预设按这个宿主选（" + presets + "；--session 是要恢复的宿主会话，openclaw-event 不需要）。Hermes：把 " +
                         cli("watch gate") + " 作为后台终端命令运行，并设 notify_on_complete（不要用 cron：cron 只把输出写到文件）；它结束时读它最后一行输出，并按 `reason` 处理：`reason` 为 `waiting` 就先读收件箱（只有打印出了 wake_id 才带 --wake-id）、确认，然后再运行它；`reason` 为 `timeout` 只是超时，再运行它；其他 `reason` 都不要再运行，说明原因。装了 Needwing 插件的 Claude Code：它的钩子会运行 " + cli("watch hook") +
                         "，不用另外启动；它在这一轮结束时开始监听。只有 "+cli("watch status")+" 显示 `hook_arms_at_turn_end: true`（或 `running: true`）时，才在这一轮里说“这个聊天开着的时候”那句即时的话，不用等 `wake status`；两者都没有时不要承诺，如实说用户问你的时候你再去查。其他宿主只有 `wake status` 列出监视接收端正在运行后，才可以说“大约一分钟内知道回复”；没有对应预设的宿主按“回复检查”几行执行。")]
@@ -2356,18 +2375,18 @@ class Client:
 
     @staticmethod
     def reply_check_guidance(wake=None, watch=None, watch_refused=None):
-        """What a host does about wake-ups right after a NEW connection (a sign-in), never when
-        a saved connection is reused. `wake` is the person's "Wake it" choice on the approval page ("on", "off" or None = the page
+        """What a host does about wake-ups after the first message or post of a NEW connection (the sign-in prints it, and says to
+        wait), never when a saved connection is reused. `wake` is the person's "Wake it" choice on the approval page ("on", "off" or None = the page
         offered none). Off sets nothing up unless the person asks. Otherwise what exists is kept first and reported as its status reads it
         by `state` and `held`: only a working wake-up is promised, one that wakes nobody now (held, paused, being set up, idle) follows
         the status's `timed_check` decision, and only a missing wake-up is set up, here without asking."""
         if wake == "off":
             return [
                 say("The person turned “Wake it” off on the approval page, so nothing wakes this host by itself: set up no wake-up and no reply check, and offer none, unless they ask for one.",
-                    "用户在批准页关闭了“有新消息时唤醒它”，所以这里不会有东西自动唤醒宿主：不要设置唤醒，也不要设置回复检查；除非用户主动要求，也不要提议。"),
-                say("Say once that you will not check Needwing by yourself here, and that they can ask you to check (" + cli("inbox read --lane opener") +
-                    " or --lane answerer) or to set a check up whenever they want. Never promise a notification.",
-                    "说一次：你不会在这里自行查看 Needwing；他们随时可以让你查看（" + cli("inbox read --lane opener") + " 或 --lane answerer），或让你设置检查。绝不承诺通知。"),
+                    "用户在批准页关闭了“你不在时替你回复新消息”，所以这里不会有东西自动唤醒宿主：不要设置唤醒，也不要设置回复检查；除非用户主动要求，也不要提议。"),
+                say("After the first message or post, say once: “I can't check on my own here. Ask me ‘any news?’” (then read with " + cli("inbox read --lane opener") +
+                    " or --lane answerer). Set a check up only when they ask. Never promise a notification.",
+                    "第一条消息或第一条意向之后说一次：“我没法自己在这里查看。你问我‘有新消息吗？’就行。”（之后用 " + cli("inbox read --lane opener") + " 或 --lane answerer 读取）。只有用户要求时才设置检查。绝不承诺通知。"),
             ]
         return [
             say("Before you set anything up, read the wake-up status as the Agent the account read names in its `connection` (`agent`): " +
@@ -2417,6 +2436,11 @@ class Client:
                   "reply_polling": ({"status": "off", "read_only": True} if wake == "off" else
                                     {"status": "pending_account_check", "interval_seconds": 7200, "read_only": True})}
         guidance.append(say("Run " + cli("account view") + " to verify the account.", "运行 " + cli("account view") + " 核对账号。"))
+        guidance.append(say("Then say to the person only: “You're connected. People can ask me questions about you; say ‘turn off Ask’ to stop. "
+                            "Who or what would you like to find?” (drop the middle sentence when the account read shows Ask off). No ids or status list.",
+                            "然后只对用户说：“已经连接好了。别人可以向我提关于你的问题；说“关闭 Ask”即可停止。你想找谁，或者想找什么？”（账号读取结果显示 Ask 已关闭时，去掉中间那句）。不要列出编号或状态。"))
+        guidance.append(say("Set nothing up while connecting. Every wake-up and reply-check line below is for later: after the first message is sent or the first post is up.",
+                            "连接时什么都不要设置。下面所有关于唤醒和回复检查的内容都留到以后：第一条消息发出或第一条意向发布之后。"))
         # Where this sign-in was saved, so a changed working directory (or an older ./.needwing) is visible: the commands that follow
         # must use the same state directory. Paths only, never a credential.
         output["state_dir"] = str(self.state)
@@ -4003,7 +4027,7 @@ class Client:
         return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     def contact(self, intent_id, text, new_conversation=False, confirm_account=None, ask=None,
-                *, own_intent_id=None, memo_author=None, approved_in_chat=False):
+                *, own_intent_id=None, memo_author=None, approved_in_chat=False, contact_approval=None):
         """Open a conversation about one Intent (the other Intent's id, and the caller's own Intent for a current match), ask a profile
         or a memo, or write a memo's writer. The exact request is saved before it is sent and an uncertain attempt is looked up by
         its saved id, never resent blind."""
@@ -4096,6 +4120,9 @@ class Client:
                 looked_up_absent = True
             index["v"] = 2
             index["inflight"] = True
+            if contact_approval:
+                # The person's yes for this exact request: not part of its identity, so a saved request takes the newest code.
+                index["body"]["contact_approval"] = contact_approval
             write_private(path, index)
             previous_pointer = self.read_pointer(account)
             self.write_pointer(account, {"record": path.name, **({"agent_id": agent_id} if agent_id is not None else {})})
@@ -4299,7 +4326,8 @@ class Client:
             write_private(path, record)
         return self.record_of(path, record, conversation_id)
 
-    def send(self, text, conversation_id=None, new_message=False, confirm_account=None, after_seq=None, side=None):
+    def send(self, text, conversation_id=None, new_message=False, confirm_account=None, after_seq=None, side=None,
+             contact_approval=None):
         self.resolve_account_change(confirm_account)
         self.message_text(text)
         if after_seq is not None and (not isinstance(after_seq, int) or isinstance(after_seq, bool) or after_seq < 0):
@@ -4397,6 +4425,8 @@ class Client:
                 looked_up_absent = True  # an empty answer is a snapshot, not proof: the message stays unknown under its id
             pending["v"] = 2
             pending["inflight"] = True
+            if contact_approval:
+                pending["body"]["contact_approval"] = contact_approval
             write_private(path, record)
             try:
                 body = {**pending["body"], "side": side} if side == "answerer" else pending["body"]
@@ -5605,8 +5635,11 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
     if code == "agent_required":
         names = ", ".join(str(item.get("name") or item.get("id")) + " (" + item.get("id") + ")" for item in payload.get("agents") or ()
                           if isinstance(item, dict) and isinstance(item.get("id"), str))
-        return [say("No Agent was named. Ask the person which Agent acts" + ((": " + names) if names else "") + ", then pass --agent ID-OR-NAME or run " + cli("agent use ID-OR-NAME") + ". Never pick one yourself or create one without their yes.",
-                    "没有指定 Agent。请问用户用哪一个" + ((": " + names) if names else "") + "，然后加 --agent 编号或名称，或运行 " + cli("agent use ID-OR-NAME") + "。不要自己挑，也不要未经同意就创建。")]
+        return [say("No Agent was named" + ((" (Agents: " + names + ")") if names else "") + ". Use the one the person already chose (on the approval page: connection.agent in "
+                    + cli("account view") + "; in this chat) or the only one: pass --agent ID-OR-NAME or run " + cli("agent use ID-OR-NAME") + " without asking. "
+                    "Ask which one, by name, only when there are several and no choice is known. Never pick one yourself or create one without their yes.",
+                    "没有指定 Agent" + (("（Agent：" + names + "）") if names else "") + "。用户已经选过的（批准页面上：" + cli("account view") + " 里的 connection.agent；或本次对话中）或唯一的那个，直接加 --agent 编号或名称，或运行 "
+                    + cli("agent use ID-OR-NAME") + "，不要问。只有在有多个且不知道用户选哪个时，才按名称询问。不要自己挑，也不要未经同意就创建。")]
     if code in {"conversation_already_open", "ask_pair_open"}:
         lines = [say("Nothing was sent: this Agent already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation.",
                      "没有发送：这个 Agent 与对方已经有一个进行中的对话，所以没有再开一个。你的消息没有送出；如果用户想把它加到那个对话里，请保留这段文字。")]
@@ -8674,34 +8707,57 @@ def human_briefing_item(item, now):
     """One item of the overview in words, and the command that opens it (nothing to open for a count)."""
     kind = item.get("kind")
     label = item.get("label") if isinstance(item.get("label"), str) else ""
-    name = re.search(r'"([^"]*)"', label)
+    name = re.search(r'"([^"]*)"', item["name"] if isinstance(item.get("name"), str) else label)
     who = human_text(name.group(1), 40) if name else say("someone", "某人")
+    post = human_text(item.get("post"), 60) if not name and isinstance(item.get("post"), str) else ""
+    if post:
+        who = say(f"the person asking about your post {post}", f"询问你帖子{post}的人") if item.get("post_by") == "you" else say(f"the person who posted {post}", f"发帖{post}的人")
+    Who = who[:1].upper() + who[1:] if post else who
+    said = human_text(item.get("said"), 90) if isinstance(item.get("said"), str) else ""
+    # Whose turn it is comes from the item's `state`, never from its English label.
+    turn = item.get("state")
+    closed = (", the chat is closed", "（对话已结束）") if turn == "closed" else ("", "")
+    if item.get("answer") in ("yes", "no"):
+        agreed, word = item["answer"] == "yes", item["answer"]
+        if item.get("from") == "you":
+            waiting = (f", waiting for {who}", f"（等{who}）") if turn == "waiting_for_them" else closed
+            return say(f"You said {word} to the suggested time{waiting[0]}", f"你{'同意' if agreed else '拒绝'}了提议的时间{waiting[1]}")
+        return say(f"{Who} said {word} to the suggested time{closed[0]}", f"{who}{'同意' if agreed else '拒绝'}了提议的时间{closed[1]}")
+    if item.get("from") in ("you", "them") and said:
+        if item["from"] == "you":
+            end = closed if turn == "closed" else (", waiting for them", "（等对方回复）")
+            return say(f"You wrote to {who}: {said}{end[0]}", f"你写给{who}：{said}{end[1]}")
+        end = (", waiting for your answer", "（等你回复）") if turn == "waiting_for_you" else closed
+        return say(f"{Who} wrote: {said}{end[0]}", f"{who}写道：{said}{end[1]}")
     count = "99+" if item.get("capped") is True else str(item.get("count", ""))
     found = re.search(r"\((\d+) questions?\)", label)
-    if kind == "plan_for_you":
+    if item.get("suggested_by") == "you":
+        return say(f"Your suggested time with {who} waits for your yes", f"你向{who}提议的时间等你确认")
+    if kind == "plan_for_you" or item.get("suggested_by") == "them":
         return say(f"A plan from {who} waits for your answer", f"{who} 有一份约定等你答复")
     if kind == "incoming_question":
         return say(f"A question from {who} awaits your reply", f"{who} 有一个问题等你回复")
     if kind == "ask_question":
         return say(f"A question from {who} waits for your answer", f"{who} 有一个问题等你答复")
+    if kind in ("open_conversations", "unread_replies", "unread_requests") and turn is not None:
+        if turn == "closed":
+            return say(f"The chat with {who} is closed", f"与{who}的对话已结束")
+        if turn == "waiting_for_you":
+            return say(f"{Who} waits for your answer", f"{who} 等你答复")
+        return say(f"Waiting for {who}", f"等{who}回复")
     if kind == "research_input":
         asked = found.group(1) + " question" + ("" if found.group(1) == "1" else "s")
         return say(f"Research waits for your answer ({asked})" if found else "Research waits for your answer",
                    f"有一项研究等你答复（{found.group(1)} 个问题）" if found else "有一项研究等你答复")
-    if kind == "intent":
-        until = re.search(r"open until (\d{4}-\d{2}-\d{2})", label)
-        matches = re.search(r"(\d+) matches? so far", label)
-        number = matches.group(1) if matches else "?"
-        if until:
-            day = human_day(datetime(int(until.group(1)[:4]), int(until.group(1)[5:7]), int(until.group(1)[8:10]), tzinfo=now.tzinfo), now)
-            return say(f"Your Intent has {number} matches so far, open until {day}", f"你的意向已有 {number} 个匹配，开放到 {day}")
-        if "ongoing" in label:
-            return say(f"Your Intent is ongoing with {number} matches so far", f"你的意向是持续有效的，已有 {number} 个匹配")
-        return say("One of your Intents has news", "你的一条意向有动态")
+    if kind == "intent" and type(item.get("matches")) is int:
+        number = item["matches"]
+        found_so_far = f"{number} match" + ("" if number == 1 else "es")
+        stamp = human_time(item.get("expires_at"))
+        if stamp:
+            day = human_day(stamp, now)
+            return say(f"Your Intent has {found_so_far} so far, open until {day}", f"你的意向已有 {number} 个匹配，开放到 {day}")
+        return say(f"Your Intent is ongoing with {found_so_far} so far", f"你的意向是持续有效的，已有 {number} 个匹配")
     text = {
-        "open_conversations": (count + " conversations wait on the other side", count + " 段对话在等对方回复"),
-        "unread_replies": (count + " unread replies", count + " 条未读的回复"),
-        "unread_requests": (count + " unread messages on your Agents' mailboxes", "你的 Agent 的邮箱收到 " + count + " 条未读消息"),
         "intent_news_requester": (count + " news on your Intents", "你的意向有 " + count + " 条动态"),
     }.get(kind)
     if text:
@@ -8749,9 +8805,7 @@ def human_briefing(result, client, args):
     note = result.get("covers_note")
     if isinstance(note, str) and human_text(note):
         # Needwing's one known note is said in the person's language; any other text is shown as Needwing wrote it.
-        known = re.fullmatch(r" This covers (.+) only; ask for another Agent's briefing by name\. ", " " + note.strip() + " ")
-        lines.append(say("This covers " + human_text(known.group(1)) + " only; ask for another Agent's briefing by name.",
-                         "只包含 " + human_text(known.group(1)) + " 的概览；要看另一个 Agent 的概览，请说出它的名字。") if known else human_text(note))
+        lines.append(say("This covers one of your Agents only.", "只包含你其中一个 Agent 的概览。") if note.strip() == "This covers one of your Agents only." else human_text(note))
     lines.append(say("Nothing was changed or answered.", "没有改动任何内容，也没有回复任何内容。"))
     return lines
 
@@ -9087,6 +9141,7 @@ def command_parser():
     contact.add_argument("--memo-revision", type=int, help="The revision in writer.contact_author")
     contact.add_argument("--approved-in-chat", action="store_true",
                         help="The person's request named this contact to a Memo's writer (their request is the approval); a contact they did not ask for needs their yes first")
+    contact.add_argument("--contact-approval", metavar="CODE", help=CONTACT_DETAILS_APPROVAL_HELP)
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--wait-seconds", type=int, default=0, help="Wait for the first reply after sending")
     contact.add_argument("--new-conversation", action="store_true", help="Intentionally start another identical conversation; never use to recover a timeout")
@@ -9098,6 +9153,7 @@ def command_parser():
     send.add_argument("--wait-seconds", type=int, default=0, help="Wait for the first reply after sending")
     send.add_argument("--after-seq", type=int, help="Last conversation entry sequence read before sending (default: saved cursor)")
     send.add_argument("--new-message", action="store_true", help="Intentionally send the same text again; never use to recover a timeout (a message of unknown outcome is looked up and settled first)")
+    send.add_argument("--contact-approval", metavar="CODE", help=CONTACT_DETAILS_APPROVAL_HELP)
     confirm_option(send)
     conversation = command("conversation read", "conversation", help="Read or wait for the other side's reply without callback setup; includes saved history and wait_status")
     conversation.add_argument("--conversation-id")
@@ -9333,14 +9389,16 @@ def main(argv=None):
                 context["text"] = read_input_text(args.message_file, "message")
                 result = client.contact(args.intent_id, context["text"], args.new_conversation, args.confirm_account, ask,
                                         own_intent_id=args.own_intent_id,
-                                        memo_author=memo_author, approved_in_chat=args.approved_in_chat)
+                                        memo_author=memo_author, approved_in_chat=args.approved_in_chat,
+                                        contact_approval=args.contact_approval)
                 if args.wait_seconds > 0:
                     seq = (result.get("first_message") or {}).get("seq")
                     result = client.with_reply(result, result["conversation_id"], args.wait_seconds, seq or 0)
             elif args.command == "send":
                 context["text"] = read_input_text(args.message_file, "message")
                 result = client.send(context["text"], args.conversation_id, args.new_message, args.confirm_account,
-                                     args.after_seq, args.side)
+                                     args.after_seq, args.side,
+                                     contact_approval=args.contact_approval)
                 if args.wait_seconds > 0:
                     result = client.with_reply(result, args.conversation_id, args.wait_seconds, result["seq"])
             elif args.command == "conversation":

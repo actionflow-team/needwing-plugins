@@ -41,6 +41,20 @@ const SCHEMA = `
     connection TEXT NOT NULL, agent TEXT NOT NULL, conversation TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL,
     PRIMARY KEY (connection, agent, conversation, seq)
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS handled_news (
+    connection TEXT NOT NULL, agent TEXT NOT NULL, lane TEXT NOT NULL, pos TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (connection, agent, lane, pos)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS handled_match (
+    connection TEXT NOT NULL, agent TEXT NOT NULL, intent_id TEXT NOT NULL, peer_intent_id TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (connection, agent, intent_id, peer_intent_id)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS entry_match (
+    bucket INTEGER NOT NULL REFERENCES bucket(id) ON DELETE CASCADE, pos TEXT NOT NULL,
+    connection TEXT NOT NULL, agent TEXT NOT NULL, intent_id TEXT NOT NULL, peer_intent_id TEXT NOT NULL,
+    PRIMARY KEY (bucket, pos)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS entry_match_lookup ON entry_match (connection, agent, intent_id, peer_intent_id);
   CREATE TABLE IF NOT EXISTS total (
     connection TEXT NOT NULL, agent TEXT NOT NULL, unread INTEGER NOT NULL,
     PRIMARY KEY (connection, agent)
@@ -86,6 +100,24 @@ const ownSide = (mailbox: string) => mailbox.startsWith("lane:")
   ? (mailbox.startsWith("lane:answerer:") ? "provider" : "initiator")
   : (mailbox ? "provider" : "initiator");
 const HANDLED_TTL = 86_400_000;
+const HANDLED_MATCH_TTL = 30 * 86_400_000;
+
+/**
+ * Only items that need the person's attention count toward the chip, panel, toast and automatic turns:
+ * - Other people's messages and plans waiting for an answer.
+ * - New matches (`peer_match`) and responses (`response`) on the person's posts.
+ * Own actions (`side === ownSide`, `closed`, `owner_notice`) and system entries (`from === "needwing"`) never count.
+ */
+export function isActionableRow(
+  info: Pick<InboxRow, "kind" | "side" | "from" | "about">,
+  mailbox: string,
+): boolean {
+  if (info.kind === "need") return info.about === "peer_match" || info.about === "response";
+  if (info.from === "needwing") return false;
+  if (info.side === ownSide(mailbox)) return false;
+  if (info.kind === "message") return true;
+  return info.kind === "update" && info.about === "plan";
+}
 
 function append(
   db: DatabaseSync, connection: string, agent: string, mailbox: string, entries: InboxRow[], bell = false,
@@ -94,11 +126,18 @@ function append(
   const addReceipt = db.prepare("INSERT OR IGNORE INTO receipt VALUES (?, ?)");
   const addDisplay = db.prepare("INSERT INTO display VALUES (?, ?, ?, ?, ?, ?)");
   const addEntry = db.prepare("INSERT OR IGNORE INTO entry (bucket, pos, connection, agent, conversation, seq, bell) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const addEntryMatch = db.prepare("INSERT OR IGNORE INTO entry_match VALUES (?, ?, ?, ?, ?, ?)");
   const isHandled = db.prepare("SELECT 1 FROM handled WHERE connection=? AND agent=? AND conversation=? AND seq=?");
+  const isHandledNews = db.prepare("SELECT 1 FROM handled_news WHERE connection=? AND agent=? AND lane=? AND pos=?");
+  const isHandledMatch = db.prepare("SELECT 1 FROM handled_match WHERE connection=? AND agent=? AND intent_id=? AND peer_intent_id=?");
   let added = 0;
-  for (const { pos, lane, cursor, conversation, seq, ...info } of entries) {
-    // What this Agent wrote itself, or already read in its own turn, is not news to the person.
-    if (info.kind !== "need" && info.side === ownSide(mailbox)) continue;
+  for (const { pos, lane, cursor, conversation, seq, intentId, peerIntentId, ...info } of entries) {
+    // Only unseen messages, plans to answer, and new matches/responses from other people are news.
+    if (!isActionableRow(info, mailbox)) continue;
+    const value = position(pos);
+    if (info.kind === "need" && lane && isHandledNews.get(connection, agent, lane, value)) continue;
+    if (info.kind === "need" && info.about === "peer_match" && intentId && peerIntentId
+      && isHandledMatch.get(connection, agent, intentId, peerIntentId)) continue;
     if (conversation !== undefined && seq !== undefined && isHandled.get(connection, agent, conversation, seq)) continue;
     const name = lane ?? "";
     let target = buckets.get(name);
@@ -106,11 +145,13 @@ function append(
       target = bucket(db, connection, agent, mailbox, name);
       buckets.set(name, target);
     }
-    const value = position(pos);
     if (value <= target.accepted || !addReceipt.run(target.id, value).changes) continue;
     const key = createHash("sha256").update(JSON.stringify([connection, agent, mailbox, lane, cursor ?? pos])).digest("hex").slice(0, 24);
     addDisplay.run(target.id, value, connection, agent, info.time ?? 0, JSON.stringify({ ...info, key }));
     addEntry.run(target.id, value, connection, agent, conversation ?? "", seq ?? 0, bell ? 1 : 0);
+    if (info.kind === "need" && info.about === "peer_match" && intentId && peerIntentId) {
+      addEntryMatch.run(target.id, value, connection, agent, intentId, peerIntentId);
+    }
     added++;
   }
   addTotal(db, connection, agent, added);
@@ -163,6 +204,7 @@ function acknowledge(db: DatabaseSync, connection: string, agent: string, mailbo
   const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("DELETE FROM display WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("DELETE FROM entry WHERE bucket=? AND pos <= ?").run(target.id, accepted);
+  db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos <= ?").run(target.id, accepted);
   db.prepare("UPDATE bucket SET accepted=? WHERE id=?").run(accepted, target.id);
   addTotal(db, connection, agent, -Number(changes));
 }
@@ -179,13 +221,18 @@ export function indexAcknowledgment(
  * position is untouched; only an acknowledgment moves it.
  */
 export function indexHandled(
-  dir: string, connection: string, agent: string | undefined, reads: { conversation: string; seq: number }[],
+  dir: string,
+  connection: string,
+  agent: string | undefined,
+  reads: { conversation: string; seq: number }[],
+  news: { lane: string; pos: string }[] = [],
 ): number {
-  if (!reads.length) return 0;
+  if (!reads.length && !news.length) return 0;
   return write(dir, (db) => {
     const who = agent ?? "";
     const now = Date.now();
     db.prepare("DELETE FROM handled WHERE at < ?").run(now - HANDLED_TTL);
+    db.prepare("DELETE FROM handled_news WHERE at < ?").run(now - HANDLED_TTL);
     const mark = db.prepare("INSERT OR REPLACE INTO handled VALUES (?, ?, ?, ?, ?)");
     const find = db.prepare("SELECT bucket, pos FROM entry WHERE connection=? AND agent=? AND conversation=? AND seq=?");
     let removed = 0;
@@ -198,22 +245,107 @@ export function indexHandled(
         removed += Number(changes);
       }
     }
+    const markNews = db.prepare("INSERT OR REPLACE INTO handled_news VALUES (?, ?, ?, ?, ?)");
+    const findNewsBucket = db.prepare("SELECT id FROM bucket WHERE connection=? AND agent=? AND lane=?");
+    for (const { lane, pos } of news) {
+      const value = position(pos);
+      markNews.run(connection, who, lane, value, now);
+      for (const { id } of findNewsBucket.all(connection, who, lane) as { id: number }[]) {
+        const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(id, value);
+        db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(id, value);
+        db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(id, value);
+        db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(id, value);
+        removed += Number(changes);
+      }
+    }
     addTotal(db, connection, who, -removed);
     return removed;
   });
 }
 
-/** Rows ingested for the bell that nothing has delivered, acknowledged or read since, and the newest of them. */
-export function indexedBellUnread(dir: string, connection: string, upto?: number): { count: number; upto: number } {
+/**
+ * Matches already shown in an Intent post/edit/read answer (`peer_matches`): suppress the matching `peer_match` inbox news item
+ * for the same connection and Agent without acknowledging it on the server, so it stays readable in the inbox.
+ */
+export function indexHandledMatches(
+  dir: string,
+  connection: string,
+  agent: string | undefined,
+  matches: { intentId: string; peerIntentId: string }[],
+): number {
+  if (!matches.length) return 0;
+  return write(dir, (db) => {
+    const who = agent ?? "";
+    const now = Date.now();
+    db.prepare("DELETE FROM handled_match WHERE at < ?").run(now - HANDLED_MATCH_TTL);
+    const mark = db.prepare("INSERT OR REPLACE INTO handled_match VALUES (?, ?, ?, ?, ?)");
+    const find = db.prepare("SELECT bucket, pos FROM entry_match WHERE connection=? AND agent=? AND intent_id=? AND peer_intent_id=?");
+    let removed = 0;
+    for (const { intentId, peerIntentId } of matches) {
+      mark.run(connection, who, intentId, peerIntentId, now);
+      for (const row of find.all(connection, who, intentId, peerIntentId) as { bucket: number; pos: string }[]) {
+        const { changes } = db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+        removed += Number(changes);
+      }
+    }
+    addTotal(db, connection, who, -removed);
+    return removed;
+  });
+}
+
+export interface BellUnreadDetails {
+  count: number;
+  upto: number;
+  lanes: ("opener" | "answerer" | "intent_requester")[];
+  messages: number;
+  plans: number;
+  matches: number;
+  responses: number;
+}
+
+/** Rows ingested for the bell that nothing has delivered, acknowledged or read since, and what they are. */
+export function indexedBellUnread(dir: string, connection: string, upto?: number): BellUnreadDetails {
+  const emptyBell: BellUnreadDetails = { count: 0, upto: 0, lanes: [], messages: 0, plans: 0, matches: 0, responses: 0 };
   const path = filename(dir);
-  if (!existsSync(path)) return { count: 0, upto: 0 };
+  if (!existsSync(path)) return emptyBell;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout=2000");
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='entry'").get()) return { count: 0, upto: 0 };
-    const row = db.prepare("SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS upto FROM entry WHERE connection=? AND bell=1 AND id<=?")
-      .get(connection, upto ?? Number.MAX_SAFE_INTEGER);
-    return { count: Number(row?.count ?? 0), upto: Number(row?.upto ?? 0) };
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='entry'").get()) return emptyBell;
+    const rows = db.prepare(`
+      SELECT e.id, b.mailbox, b.lane, d.metadata
+      FROM entry e
+      JOIN bucket b ON b.id = e.bucket
+      LEFT JOIN display d ON d.bucket = e.bucket AND d.pos = e.pos
+      WHERE e.connection=? AND e.bell=1 AND e.id<=?
+    `).all(connection, upto ?? Number.MAX_SAFE_INTEGER) as {
+      id: number; mailbox: string; lane: string; metadata: string | null;
+    }[];
+    if (!rows.length) return emptyBell;
+    let maxId = 0;
+    let messages = 0;
+    let plans = 0;
+    let matches = 0;
+    let responses = 0;
+    const laneSet = new Set<"opener" | "answerer" | "intent_requester">();
+    for (const row of rows) {
+      if (row.id > maxId) maxId = row.id;
+      const lane = row.lane === "intent_requester"
+        ? "intent_requester"
+        : row.mailbox.startsWith("lane:answerer:") ? "answerer" : "opener";
+      laneSet.add(lane);
+      const meta = row.metadata ? JSON.parse(row.metadata) as Partial<InboxRow> : undefined;
+      if (meta?.about === "plan") plans++;
+      else if (meta?.about === "peer_match") matches++;
+      else if (meta?.about === "response") responses++;
+      else if (meta?.kind === "need") matches++;
+      else messages++;
+    }
+    const lanes = (["opener", "answerer", "intent_requester"] as const).filter((lane) => laneSet.has(lane));
+    return { count: rows.length, upto: maxId, lanes, messages, plans, matches, responses };
   } finally {
     db.close();
   }
@@ -255,11 +387,41 @@ export function retireLegacyConversationBuckets(dir: string): void {
   });
 }
 
+/** Drop any previously stored own/system/non-actionable rows (e.g. from before 0.4.1) and keep totals exact. */
+export function pruneNonActionable(dir: string): void {
+  if (!existsSync(filename(dir))) return;
+  write(dir, (db) => {
+    const rows = db.prepare(`
+      SELECT d.bucket, d.pos, d.connection, d.agent, b.mailbox, d.metadata
+      FROM display d JOIN bucket b ON b.id = d.bucket
+    `).all() as { bucket: number; pos: string; connection: string; agent: string; mailbox: string; metadata: string }[];
+    const touched = new Set<string>();
+    for (const row of rows) {
+      const meta = JSON.parse(row.metadata) as Partial<InboxRow>;
+      if (meta.kind && isActionableRow({ kind: meta.kind, side: meta.side, from: meta.from, about: meta.about }, row.mailbox)) continue;
+      db.prepare("DELETE FROM receipt WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+      db.prepare("DELETE FROM display WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+      db.prepare("DELETE FROM entry WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+      db.prepare("DELETE FROM entry_match WHERE bucket=? AND pos=?").run(row.bucket, row.pos);
+      touched.add(JSON.stringify([row.connection, row.agent]));
+    }
+    for (const key of touched) {
+      const [connection, agent] = JSON.parse(key) as [string, string];
+      const count = Number(db.prepare("SELECT COUNT(*) AS count FROM receipt r JOIN bucket b ON b.id=r.bucket WHERE b.connection=? AND b.agent=?")
+        .get(connection, agent)?.count ?? 0);
+      db.prepare("INSERT INTO total VALUES (?, ?, ?) ON CONFLICT (connection, agent) DO UPDATE SET unread=excluded.unread")
+        .run(connection, agent, count);
+    }
+  });
+}
+
 export function clearIndexConnection(dir: string, connection: string): void {
   if (!existsSync(filename(dir))) return;
   write(dir, (db) => {
     db.prepare("DELETE FROM bucket WHERE connection=?").run(connection);
     db.prepare("DELETE FROM handled WHERE connection=?").run(connection);
+    db.prepare("DELETE FROM handled_news WHERE connection=?").run(connection);
+    db.prepare("DELETE FROM handled_match WHERE connection=?").run(connection);
     db.prepare("DELETE FROM total WHERE connection=?").run(connection);
     db.prepare("DELETE FROM bell_ingest WHERE connection=?").run(connection);
   });

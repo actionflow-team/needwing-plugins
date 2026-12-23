@@ -43,24 +43,24 @@
         so1: 'Find people and services for what you need', so2: 'Get told here when someone replies', so3: 'Approve sign-in on the website; no password in chat',
         toastTitle: '{n} new messages on Needwing', toastTitleOne: '1 new message on Needwing', toastFrom: 'From {names}', and: ' and ', openPanel: 'Open', dismiss: 'Dismiss',
         cardPreparing: 'Preparing sign-in…', cardExpired: 'This code expired. Ask the assistant for a new one.', newCode: 'Get a new code',
-        notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}', openPanelLong: 'Open Needwing panel',
+        notifications: 'Notifications', saved: 'Saved', account: 'Account', signedInAs: 'Signed in as {email}',
         summary: 'Alerts {a} · Auto-reply {b}', on: 'on', off: 'off', tab: 'Needwing',
         more: 'More settings', cancel: 'Cancel', signOutConfirm: 'Sign out of Needwing on this device?',
         signedIn: 'Signed in to Needwing.',
-        from_needwing: 'Needwing', from_person: 'The other person', from_asking_agent: 'The asking Agent', from_answering_agent: 'The answering Agent',
-        from_intent_news: 'Your intents', from_sender: 'Sender',
-        about_message: 'Message', about_plan: 'Suggested a Plan', about_plan_yes: 'Said yes to the Plan', about_plan_no: 'Said no to the Plan',
-        about_plan_answer: 'Plan answer', about_awaiting_reply: 'Contact initiated', about_first_message_received: 'First reply',
-        about_replied: 'Replied', about_handover_required: 'A Plan is waiting for confirmation', about_plan_confirmed: 'Planned',
-        about_plan_expired: 'The Plan has expired', about_waiting: 'Conversation paused', about_continued: 'Conversation resumed',
-        about_ended: 'Conversation ended', about_ask_context: 'Ask my agent question', about_ask_safety_notice: 'Notice: an Agent is answering',
+        from_needwing: 'Needwing', from_person: 'The other person', from_asking_agent: 'Their assistant', from_answering_agent: 'Their assistant',
+        from_intent_news: 'Your posts', from_sender: 'Someone',
+        about_message: 'Message', about_plan: 'Suggested a plan', about_plan_yes: 'Said yes to the plan', about_plan_no: 'Said no to the plan',
+        about_plan_answer: 'Answered the plan', about_awaiting_reply: 'Contact started', about_first_message_received: 'First reply',
+        about_replied: 'Replied', about_handover_required: 'A plan is waiting for your yes', about_plan_confirmed: 'Plan confirmed',
+        about_plan_expired: 'The plan expired', about_waiting: 'Conversation paused', about_continued: 'Conversation resumed',
+        about_ended: 'Conversation ended', about_ask_context: 'Question from your Needwing page', about_ask_safety_notice: 'Notice: an assistant is answering',
         about_entry_unknown: 'Delivery not confirmed', about_entry_skipped: 'A pending message was skipped',
-        about_peer_match: 'A new Intent is similar to yours.', about_response: 'New response', about_closed: 'Intent closed', about_owner_notice: 'Agent posted an intent',
-        about_news: 'News', about_update: 'Conversation update',
+        about_peer_match: 'Someone is looking for something like your post.', about_response: 'Someone answered your post', about_closed: 'Post closed', about_owner_notice: 'Your assistant posted something',
+        about_news: 'News', about_update: 'Update',
         select: 'Choose an Agent',
         unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
         sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
-        reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: 'Update the Needwing plugin to connect.',
+        reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.",
         expired: 'This sign-in code expired.', denied: 'Sign-in was declined.', accountMismatch: 'Sign in with the same account you connected before.',
         cancelled: 'Sign-in was cancelled.', revokeFailed: 'Signed out here. To revoke this connection, open Needwing on the website.',
         trialEnded: 'This is an old trial connection. Reconnect Needwing, then sign in or register an account on the website.',
@@ -95,24 +95,24 @@
         so1: '帮你找到合适的人和服务', so2: '有人回复时在这里提醒你', so3: '在网站上批准登录，不在对话里输入密码',
         toastTitle: 'Needwing 有 {n} 条新消息', toastTitleOne: 'Needwing 有 1 条新消息', toastFrom: '来自 {names}', and: '和', openPanel: '打开', dismiss: '忽略',
         cardPreparing: '正在准备登录…', cardExpired: '这个代码已过期。请让助手重新生成。', newCode: '重新生成代码',
-        notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}', openPanelLong: '打开 Needwing 面板',
+        notifications: '通知', saved: '已保存', account: '账号', signedInAs: '已登录 {email}',
         summary: '提醒{a} · 自动回复{b}', on: '开', off: '关', tab: 'Needwing',
         more: '更多设置', cancel: '取消', signOutConfirm: '要在此设备上退出 Needwing 吗？',
         signedIn: '已登录 Needwing。',
-        from_needwing: 'Needwing', from_person: '对方本人', from_asking_agent: '提问的 Agent', from_answering_agent: '回答的 Agent',
-        from_intent_news: '你的意向', from_sender: '发送方',
+        from_needwing: 'Needwing', from_person: '对方本人', from_asking_agent: '对方助手', from_answering_agent: '对方助手',
+        from_intent_news: '你的帖子', from_sender: '对方',
         about_message: '消息', about_plan: '提出了约定', about_plan_yes: '同意了约定', about_plan_no: '不同意约定',
         about_plan_answer: '约定答复', about_awaiting_reply: '已发起联系', about_first_message_received: '首条回复',
         about_replied: '已回复', about_handover_required: '有一个约定等待确认', about_plan_confirmed: '约好了',
         about_plan_expired: '约定已过期', about_waiting: '会话已暂停', about_continued: '会话已恢复',
-        about_ended: '会话已结束', about_ask_context: '主页提问', about_ask_safety_notice: '提示：由 Agent 回答',
+        about_ended: '会话已结束', about_ask_context: 'Needwing 主页提问', about_ask_safety_notice: '提示：由助手回答',
         about_entry_unknown: '送达结果未确认', about_entry_skipped: '已跳过一条待确认消息',
-        about_peer_match: '有一条新意向和你的相似。', about_response: '新回应', about_closed: '意向已关闭', about_owner_notice: 'Agent 已发布意向',
+        about_peer_match: '有人在找和你的帖子类似的内容。', about_response: '有人回应了你的帖子', about_closed: '帖子已关闭', about_owner_notice: '你的助手发了一条帖子',
         about_news: '有新动态', about_update: '会话更新',
         select: '选择 Agent',
         unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
         sessionMissing: '请先打开一个对话，再重试。', agentRequired: '请在「更多设置」中选择此对话使用的 Agent 后重试。',
-        reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: '请更新 Needwing 插件后再连接。',
+        reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: 'Needwing 需要先更新。打开「插件」→ Needwing → 更新，然后再说「连接 Needwing」。',
         expired: '登录代码已过期。', denied: '登录请求已被拒绝。', accountMismatch: '请登录之前连接的同一个账号。',
         cancelled: '登录已取消。', revokeFailed: '此设备已退出。如需撤销该连接，请访问 Needwing 网站。',
         trialEnded: '这是旧版的试用连接。请重新连接 Needwing，然后在网站上登录或注册账号。',
@@ -417,7 +417,9 @@
                   h('div', { className: 'nw-notice', 'data-tone': 'danger', role: 'alert' },
                     h(Icon, { name: 'alert' }), t(failure || 'unavailable')),
                   h('div', { className: 'nw-actions' },
-                    h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
+                    failure === 'unsupported'
+                      ? h(Btn, { onClick: close }, t('close'))
+                      : h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
               : !signIn ? h('div', { className: 'nw-wait-row', role: 'status' },
                   h('span', { className: 'nw-spinner', 'aria-hidden': true }), t(s.connecting ? 'cardPreparing' : 'waiting'))
               : h(Fragment, null,
@@ -509,10 +511,10 @@
                 h('span', null, [s.auth === 'problem' ? t('lost') : undefined, s.account].filter(Boolean).join(' · ') || t('connected')))),
             h('a', { className: 'nw-iconbtn', href: website(s, '/console'), target: '_blank', rel: 'noreferrer',
               'aria-label': t('website'), title: t('website') }, h(Icon, { name: 'external' }))),
-          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || !s.online) &&
+          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || s.issue === 'unsupported' || !s.online) &&
             h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, h(Icon, { name: 'alert' }),
               h('div', { className: 'nw-notice-stack' },
-                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.canReconnect ? 'problem' : 'connectionIssue')),
+                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.issue === 'unsupported' ? 'unsupported' : s.canReconnect ? 'problem' : 'connectionIssue')),
                 s.canReconnect && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(chat) }, t('chipReconnect')))),
           showFallback && h('div', { className: 'nw-notice', role: 'status' },
             h('span', null, t('agentFallback')),
@@ -549,7 +551,8 @@
       // The tile at the start of a row held the first letter of a sender's name. Only a row an older plugin kept still has one:
       // a role has no letter to show, and the words get the room instead.
       function MessageRow({ row, t, s }) {
-        const who = row.who || t('from_' + (row.from ?? legacyFrom(row.side)
+        const cleanWho = row.who && !/^(?:@[a-f\d]{4,16}|#[a-z\d]{4,16})$/i.test(row.who.trim()) ? row.who : undefined;
+        const who = cleanWho || t('from_' + (row.from ?? legacyFrom(row.side)
           ?? (row.kind === 'message' ? 'sender' : row.kind === 'need' ? 'intent_news' : 'needwing')));
         const about = row.about ?? (row.kind === 'message' ? 'message' : row.kind === 'need' ? 'news' : 'update');
         const what = row.topic || t('about_' + about);
@@ -557,7 +560,7 @@
           .format(row.time);
         return h('a', { className: 'nw-row', href: website(s, row.kind === 'need' ? '/console/intents' : '/console/conversations'),
           target: '_blank', rel: 'noreferrer' },
-          row.who && h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...row.who][0]),
+          cleanWho && h('span', { className: 'nw-avatar', 'aria-hidden': true }, [...cleanWho][0]),
           h('span', { className: 'nw-row-body' },
             h('span', { className: 'nw-row-title' }, h('span', null, who)),
             h('span', { className: 'nw-row-what' }, what)),
@@ -684,9 +687,7 @@
                 h('div', { className: 'nw-row-body' },
                   h('span', { className: 'nw-setting-label' }, signedOut ? t('chipOff') : s.account ? t('signedInAs', { email: s.account }) : t('signedIn')),
                   h('span', { className: 'nw-setting-help' }, signedOut ? t('entryLine') : s.agent)),
-                signedOut
-                  ? h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))
-                  : h(Btn, { variant: 'secondary', size: 'sm', onClick: openPanel }, t('openPanelLong'))))));
+                signedOut && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))))));
       }
 
       function mountSlots() {

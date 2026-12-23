@@ -7,7 +7,7 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import type { CallToolResult } from "@modelcontextprotocol/client";
-import { acknowledgeInbox, BellJournal, handledInbox, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
+import { acknowledgeInbox, BellJournal, handledInbox, handledIntentMatches, clearInbox, enqueueFollowup, migrateUnreadInbox, type BellTarget } from "./bell.js";
 import {
   PENDING_KEY, accountAgents, activateLink, beginChallenge, object, pause, readAccount, readPending, redeemDevice,
   retireLegacyPending, retirePending, reuseOrStartSignIn, revokeGrant, savePending, type Account, type Pending,
@@ -16,7 +16,7 @@ import { copyFor, NeedwingError, type Copy, type CopyKey, type Locale } from "./
 import { GRANT_KEY, asGrant, connectionId, grantRecord, installedGrant, isAgentAccount, type GrantPayload } from "./grant.js";
 import { clearReadRequests, saveGuiRead, type GuiReadResult } from "./gui-read.js";
 import { displayLabel, guiAuth, qrFor, type GuiAction, type GuiAgent } from "./gui-state.js";
-import { checkServiceVersion, pluginVersion, serviceSupported } from "./http.js";
+import { checkServiceVersion, pluginVersion } from "./http.js";
 import { WaiterLease } from "./lease.js";
 import { McpBridge, mcpPublicName, originSteps, refusalMessage } from "./mcp-bridge.js";
 import { refreshIfNeeded } from "./refresh.js";
@@ -117,6 +117,7 @@ export class NeedwingRuntime {
       beforeTool: (session, name) => this.beforeTool(session, name),
       agentFor: (session) => boundAgent(this.settings, session),
       requiresAgentChoice: () => this.settings?.agentChoiceRequired === true,
+      wakeStatus: () => this.wakeStatusLine(),
       onToolResult: (result, acting, name, args, connection) => this.onToolResult(result, acting, name, args, connection),
     });
   }
@@ -168,7 +169,20 @@ export class NeedwingRuntime {
     return this.runCommand(signal, (active) => this.dispatch(input, session, cwd, active));
   }
 
+  private wakeStatusLine(): string {
+    if (this.settings?.bell === "on" && this.settings.session) {
+      return this.copy(this.alertsNeedAgent() ? "wakeStatusWaitingAgent" : "wakeStatusOn");
+    }
+    return this.copy("wakeStatusOff");
+  }
+
   async modelAction(action: ConnectAction, session: string | undefined, cwd: string | undefined, signal: AbortSignal, renewed = false, agent?: Agent): Promise<string> {
+    return (await this.modelActionResult(action, session, cwd, signal, renewed, agent)).state;
+  }
+
+  async modelActionResult(
+    action: ConnectAction, session: string | undefined, cwd: string | undefined, signal: AbortSignal, renewed = false, agent?: Agent,
+  ): Promise<{ state: string; model_note?: string }> {
     try {
       if (action === "status") {
         await this.ready;
@@ -177,22 +191,27 @@ export class NeedwingRuntime {
         if (!this.account && grant?.state === "signed-in" && isAgentAccount(grant.accountLevel)) {
           await this.confirmAccount(grant, signal);
         }
-        return this.statusText(session, true);
+        return { state: this.statusText(session, true) };
       }
       if (!session) throw new NeedwingError("sessionMissing");
       if (action === "bell_on" || action === "bell_off") {
-        return await this.confirmModelBell(action === "bell_on", session, cwd, signal, agent);
+        return { state: await this.confirmModelBell(action === "bell_on", session, cwd, signal, agent) };
       }
-      return await this.runCommand(signal, async (active) => {
-        switch (action) {
-          case "sign_in": return this.signInFromChat(session, cwd, active, renewed);
-          case "cancel": return this.cancelSignInFromChat(session);
-          default: return this.copy("help");
-        }
-      });
+      return {
+        state: await this.runCommand(signal, async (active) => {
+          switch (action) {
+            case "sign_in": return this.signInFromChat(session, cwd, active, renewed);
+            case "cancel": return this.cancelSignInFromChat(session);
+            default: return this.copy("help");
+          }
+        }),
+      };
     } catch (error) {
       const refusal = error instanceof NeedwingError ? error : undefined;
-      return this.copy(refusal?.copyKey ?? "unavailable", refusal?.details);
+      const key = refusal?.copyKey ?? "unavailable";
+      return key === "unsupported"
+        ? { state: this.copy("unsupported"), model_note: this.copy("unsupportedInstruction") }
+        : { state: this.copy(key, refusal?.details) };
     }
   }
 
@@ -610,8 +629,37 @@ export class NeedwingRuntime {
         return undefined;
       }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
     }
+    if (!result.isError && INTENT_MATCH_TOOLS.has(name)) {
+      await this.ctx.credentials.modifyRecord(GRANT_KEY, async (record) => {
+        const grant = asGrant(record);
+        if (grant?.state === "signed-in" && connectionId(grant) === connection
+          && await handledIntentMatches(this.dir, connection, acting, result.structuredContent)) this.publishGui();
+        return undefined;
+      }).catch(() => this.ctx.logger.warn("Could not update Needwing unread messages"));
+    }
     const code = object(object(result.structuredContent).error).code;
     if (code === "agent_removed" && acting) await this.recoverRemovedAgent(connection, acting);
+    if (!result.isError && !code && name === "needwing_access"
+      && (args.action === "app_disconnect" || args.action === "connection_sign_out")) {
+      await this.clearIfRevoked(connection, object(result.structuredContent));
+    }
+  }
+
+  private async clearIfRevoked(connection: string, data: Record<string, unknown>): Promise<void> {
+    const grant = await this.grant();
+    if (!grant || connectionId(grant) !== connection || liveDisconnect(grant.disconnecting)) return;
+    if (data.is_current === false || data.current === false) return;
+    let revoked = data.is_current === true || data.current === true;
+    if (!revoked) {
+      revoked = await readAccount(grant, this.abort.signal).then(
+        () => false,
+        (error: unknown) => error instanceof NeedwingError && error.copyKey === "reconnectNeeded",
+      );
+    }
+    if (!revoked || this.abort.signal.aborted) return;
+    this.challengeAbort?.abort();
+    await this.disconnect(grant, false, this.abort.signal);
+    this.publishGui();
   }
 
   private async recoverRemovedAgent(connection: string, acting: string): Promise<void> {
@@ -798,17 +846,24 @@ export class NeedwingRuntime {
 
   private async signInFromChat(session: string, cwd: string | undefined, signal: AbortSignal, renewed: boolean): Promise<string> {
     await this.safeSession(cwd);
+    const canRestart = (grant: GrantPayload | undefined) =>
+      grant?.state === "reconnect-needed" && !liveDisconnect(grant.disconnecting);
     const pending = await reuseOrStartSignIn(this.ctx.credentials, this.origin, async () => {
       const existing = await this.grant();
-      if (existing) throw this.connectedRefusal(existing);
+      if (existing && !canRestart(existing)) throw this.connectedRefusal(existing);
       await this.checkService(signal);
       const started = await this.newSignIn(session, signal);
       await rm(this.followupPath, { force: true });
-      return { ...started, fromChat: true, ...(renewed ? { renewed: true } : {}) };
+      return {
+        ...started,
+        ...(existing ? { previous: connectionId(existing), switchAccount: true as const } : {}),
+        fromChat: true,
+        ...(renewed ? { renewed: true } : {}),
+      };
     });
     const existing = await this.grant();
-    if (existing) throw this.connectedRefusal(existing);
-    if (pending.session !== session || pending.previous) return this.copy("signInInProgress");
+    if (existing && !canRestart(existing)) throw this.connectedRefusal(existing);
+    if (pending.session !== session || (pending.previous && !canRestart(existing))) return this.copy("signInInProgress");
     this.trackSignIn(pending);
     if (pending.fromGui) return this.copy("signInBrowser");
     if (pending.approved) return this.copy("signInFinishing");
@@ -853,7 +908,14 @@ export class NeedwingRuntime {
 
   private async checkService(signal: AbortSignal): Promise<void> {
     if (this.bridge.hasCollision()) throw new NeedwingError("collision");
-    if (!await serviceSupported(this.origin, signal)) throw new NeedwingError("unsupported");
+    const versionStatus = await checkServiceVersion(this.origin, signal);
+    if (versionStatus === "ok") {
+      if (this.notice === "unsupported") this.notice = undefined;
+      if (this.issue === "unsupported") this.issue = undefined;
+      return;
+    }
+    if (versionStatus === "plugin_old") this.notice = "unsupported";
+    throw new NeedwingError("unsupported");
   }
 
   private async safeSession(cwd?: string): Promise<void> {
@@ -1331,7 +1393,10 @@ export class NeedwingRuntime {
     if (!line || !INTENT_WORDS.test(line) || BARE_CONFIRMATION.test(line)) return this.copy("mailboxUsage");
     const versionStatus = await checkServiceVersion(this.origin, signal);
     if (versionStatus === "service_old") throw new NeedwingError("mailboxUnsupportedService");
-    if (versionStatus === "plugin_old") throw new NeedwingError("unsupported");
+    if (versionStatus === "plugin_old") {
+      this.notice = "unsupported";
+      throw new NeedwingError("unsupported");
+    }
     const connection = this.settings?.connection;
     if (!connection || !this.bridge.hasTool(mcpPublicName("needwing_intent_edit"), connection)
       || (confirmed && !hasStrippedChars && !this.bridge.hasTool(mcpPublicName("needwing_publish"), connection))) {
@@ -1390,6 +1455,14 @@ const INTENT_WORDS = /[\p{L}\p{N}]/u;
 /** A confirmation word with nothing but punctuation around it ("yes", "Yes," "yes.") is no Intent either. */
 const BARE_CONFIRMATION = /^yes[\p{P}\p{S}\s]*$/iu;
 const INTENT_ID = /^[\w-]{1,64}$/;
+const INTENT_MATCH_TOOLS = new Set([
+  "needwing_intents",
+  "needwing_intent_edit",
+  "needwing_publish",
+  "needwing_intent",
+  "needwing_intent_read",
+  "needwing_intent_update",
+]);
 /**
  * The number of the last replacement the command saves for one sentence (the first Intent, then 16 after it). Each one comes
  * after the person closed the one before, so reaching it means they closed all 17; the sentence then stays as it is.
