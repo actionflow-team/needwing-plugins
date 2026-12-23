@@ -1326,7 +1326,7 @@ test("chat sign-in gives one website link, reuses it, and cancels only the chat'
   assert.match(await state.model("sign_in", session, state.dir), /此对话不可用/);
   assert.equal(requests.challenges, 0);
   const first = await state.model("sign_in");
-  assert.match(first, /注册账号.*邀请码.*验证码/);
+  assert.match(first, /注册账号.*验证码.*邀请码/);
   assert.deepEqual(first.match(/https:\/\/[^)]+/g), [origin + "/activate?code=" + code]);
   assert.match(first, /显示代码 BCDF-GHJK，一致才批准/);
   assert.equal(await state.model("sign_in"), first);
@@ -2529,7 +2529,7 @@ test("first-time hints send a new person to the panel and the website, never to 
     assert.ok(invitation.includes(origin), invitation);
     assert.match(invitation, locale === "en" ? /sign in or register at https:/ : /在网站上登录或注册：https:/);
     // The website, not the chat, takes the invitation and the email code.
-    assert.match(copy("connect"), locale === "en" ? /website asks for your invitation and email code; never type them in chat/ : /网站收取，不要在对话里输入/);
+    assert.match(copy("connect"), locale === "en" ? /website asks for your email code, and may ask for an invitation; never type them in chat/ : /网站收取，网站可能还会要求邀请码；不要在对话里输入/);
     assert.match(copy("invitation"), locale === "en" ? /website, never in chat/ : /网站上填写，不要发到对话里/);
   }
 });
