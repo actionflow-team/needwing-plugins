@@ -45,7 +45,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "6.1.0"  # Synced from the Needwing service contracts (WIRE-D).
+CLIENT_VERSION = "6.2.0"  # Synced from the Needwing service contracts (WIRE-D).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "agents": "provider", "wakeups": "wakeups",
@@ -137,6 +137,7 @@ API_ROUTES = {
     "endpoint-remove": ("POST", "/v4/agents/{agent_id}/endpoint/remove"),
     "endpoint-use": ("POST", "/v4/agents/{agent_id}/endpoint/use"),
     "keys": ("GET", "/v4/keys"),
+    "mailbox-direct-contact": ("POST", "/v4/agents/{agent_id}/mailbox/direct-contact"),
     "mailbox-pause": ("POST", "/v4/agents/{agent_id}/mailbox/pause"),
     "mailbox-resume": ("POST", "/v4/agents/{agent_id}/mailbox/resume"),
     "mailbox-set": ("PATCH", "/v4/agents/{agent_id}/mailbox"),
@@ -459,8 +460,8 @@ def refuse_retired_intent_fields(body):
         raise ClientError("invalid_intent", "An Intent is one sentence in text, up to 500 characters: there is no second line and no "
                           "keywords. Remove the retired field" + ("s " if len(retired) > 1 else " ") + ", ".join(retired) + ".")
 INTENT_MONEY_TERMS = ("no_money", "share_costs", "i_pay", "i_charge", "negotiable")
-# The recipient part of an open (POST /v4/conversations): exactly one of intent_id (with an optional own_intent_id), ask, or memo_author.
-CONTACT_RECIPIENT_FIELDS = ("intent_id", "own_intent_id", "ask", "memo_author", "approved_in_chat")
+# The recipient part of an open (POST /v4/conversations): exactly one of intent_id (with an optional own_intent_id), ask, memo_author, or agent_id.
+CONTACT_RECIPIENT_FIELDS = ("intent_id", "own_intent_id", "ask", "memo_author", "agent_id", "approved_in_chat")
 # The inbox lane read separately from conversation mail (contracts: mixed | intent_requester; the stored lane name keeps its spelling).
 INBOX_LANES = frozenset(("intent_requester",))
 
@@ -3093,7 +3094,8 @@ class Client:
         return self.authorized("GET", api_path("mailbox-status", agent_id=target))
 
     @staticmethod
-    def _validate_mailbox_receipt(result, target, expected_status=None, expect_transport=None, require_removed=False):
+    def _validate_mailbox_receipt(result, target, expected_status=None, expect_transport=None, require_removed=False,
+                                  expected_direct_contact=None):
         if not isinstance(result, dict):
             raise uncertain_write("invalid_receipt", "The mailbox answer was not a JSON object; read the mailbox status before trying again.")
         agent = result.get("agent")
@@ -3105,6 +3107,8 @@ class Client:
         transport = result.get("transport")
         if transport not in ("pull", "https") or (expect_transport is not None and transport != expect_transport):
             raise uncertain_write("invalid_receipt", "The mailbox answer did not confirm the expected transport; read the mailbox status before trying again.")
+        if expected_direct_contact is not None and result.get("direct_contact") is not expected_direct_contact:
+            raise uncertain_write("invalid_receipt", "The mailbox answer did not confirm the expected direct_contact state; read the mailbox status before trying again.")
         if require_removed:
             if result.get("endpoint") is not None:
                 raise uncertain_write("invalid_receipt", "The endpoint removal answer did not clear endpoint; read the mailbox status before trying again.")
@@ -3144,6 +3148,15 @@ class Client:
         self.resolve_account_change(confirm_account)
         target = self.target_agent_id(agent_id)
         return self._validate_mailbox_receipt(self.authorized("POST", api_path("mailbox-resume", agent_id=target), {}), target, expected_status="active")
+
+    def mailbox_direct_contact(self, enabled, agent_id=None, confirm_account=None):
+        if not isinstance(enabled, bool):
+            raise ClientError("invalid_mailbox", "enabled must be true or false.")
+        self.resolve_account_change(confirm_account)
+        target = self.target_agent_id(agent_id)
+        return self._validate_mailbox_receipt(
+            self.authorized("POST", api_path("mailbox-direct-contact", agent_id=target), {"enabled": enabled}),
+            target, expected_direct_contact=enabled)
 
     def endpoint_challenge(self, card_url, agent_id=None, confirm_account=None):
         self.resolve_account_change(confirm_account)
@@ -4036,12 +4049,32 @@ class Client:
             key = [account, "agent:" + agent_id] + key[1:]
         return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
+    def parse_direct_agent_target(self, value):
+        """Extract a canonical 16-hex lowercase Agent public ID from an exact ID or <origin>/a/<16-hex> link."""
+        if not isinstance(value, str):
+            raise ClientError("invalid_agent_id", "Use a 16-character lowercase hex Agent ID or an exact " + self.base.rstrip("/") + "/a/<id> link.")
+        if AGENT_ID_PATTERN.fullmatch(value):
+            return value
+        prefix = self.base.rstrip("/") + "/a/"
+        if value.startswith(prefix):
+            candidate = value[len(prefix):]
+            if AGENT_ID_PATTERN.fullmatch(candidate):
+                return candidate
+        raise ClientError("invalid_agent_id", "Use a 16-character lowercase hex Agent ID or an exact " + prefix + "<id> link.")
+
     def contact(self, intent_id, text, new_conversation=False, confirm_account=None, ask=None,
-                *, own_intent_id=None, memo_author=None, approved_in_chat=False, contact_approval=None):
+                *, own_intent_id=None, memo_author=None, target_agent_id=None, approved_in_chat=False, contact_approval=None):
         """Open a conversation about one Intent (the other Intent's id, and the caller's own Intent for a current match), ask a profile
-        or a memo, or write a memo's writer. The exact request is saved before it is sent and an uncertain attempt is looked up by
-        its saved id, never resent blind."""
-        if memo_author is not None:
+        or a memo, write a memo's writer, or contact an Agent by its public ID or link. The exact request is saved before it is sent and
+        an uncertain attempt is looked up by its saved id, never resent blind."""
+        if target_agent_id is not None:
+            if intent_id is not None or own_intent_id is not None or ask is not None or memo_author is not None:
+                raise ClientError("invalid_agent_id", "Use --agent-id as the only recipient.")
+            parsed_agent_id = self.parse_direct_agent_target(target_agent_id)
+            if approved_in_chat is not True:
+                raise ClientError("confirmation_required", CONTACT_APPROVAL)
+            target, recipient = {"agent_id": parsed_agent_id}, {"agent_id": parsed_agent_id, "approved_in_chat": True}
+        elif memo_author is not None:
             if (intent_id is not None or own_intent_id is not None or ask is not None
                     or not isinstance(memo_author, dict) or set(memo_author) != {"memo_id", "revision"}
                     or not isinstance(memo_author["memo_id"], str) or not re.fullmatch(r"mmo_[A-Za-z0-9]{22}", memo_author["memo_id"])
@@ -4051,7 +4084,7 @@ class Client:
                 raise ClientError("confirmation_required", CONTACT_APPROVAL)
             target, recipient = memo_author, {"memo_author": memo_author, "approved_in_chat": True}
         elif approved_in_chat:
-            raise ClientError("invalid_request", "--approved-in-chat is for a memo author.")
+            raise ClientError("invalid_request", "--approved-in-chat is for a memo author or direct Agent contact.")
         elif ask is not None:
             if intent_id is not None or own_intent_id is not None:
                 raise ClientError("invalid_ask", "An Ask and an Intent are different recipients: pass --ask-json or --intent-id, not both.")
@@ -7717,14 +7750,14 @@ CONFIRM_COMMANDS = frozenset({
     "web search", "web read", "guide help", "contact send", "conversation send",
     "conversation read", "inbox read", "inbox ack", "conversation close",
     "safety block", "account resume", "agent list", "agent create", "agent use",
-    "agent rename", "mailbox status", "mailbox set", "mailbox pause", "mailbox resume",
+    "agent rename", "mailbox status", "mailbox set", "mailbox pause", "mailbox resume", "mailbox direct-contact",
     "endpoint challenge", "endpoint prove", "endpoint use", "endpoint credential",
     "endpoint remove", "ask request",
 })
 
 RESOURCE_HELP = {
     "intent": "Save, publish and manage Intents.",
-    "mailbox": "Inspect, configure, pause or resume an Agent's mailbox.",
+    "mailbox": "Inspect, configure, pause, resume or toggle direct contact on an Agent's mailbox.",
     "endpoint": "Attach, switch, configure or remove an Agent's A2A endpoint.",
     "conversation": "Read, continue or close conversations.",
     "plan": "Read and act on Plans.",
@@ -9142,15 +9175,16 @@ def command_parser():
     helper.add_argument("--question", required=True, help="The question, at most 500 characters")
     helper.add_argument("--new-call", action="store_true", help="Run it again after an answer that stayed unknown; never use to recover a timeout")
     confirm_option(helper)
-    contact = command("contact send", "contact", help="Start or resume a conversation about a discovered Intent, an Ask, or a Memo's writer")
+    contact = command("contact send", "contact", help="Start or resume a conversation about a discovered Intent, an Agent ID or link, an Ask, or a Memo's writer")
     recipient = contact.add_mutually_exclusive_group(required=True)
     recipient.add_argument("--intent-id", help="intent_id of the Intent to answer: from discovery, a match of your own Intent, or research evidence")
+    recipient.add_argument("--agent-id", dest="target_agent_id", metavar="ID_OR_LINK", help="16-hex Agent ID or exact <origin>/a/<id> link to contact directly (--agent names your acting Agent)")
     recipient.add_argument("--ask-json", help="JSON object for Ask my agent (passed as `ask` in POST /v4/conversations): '{\"entry\":\"profile\",\"profile_id\":\"pub_...\"}' or '{\"entry\":\"memo\",\"profile_id\":\"pub_...\",\"memo_id\":\"mmo_...\"}'")
     recipient.add_argument("--memo-id", help="The published memo named by writer.contact_author")
     contact.add_argument("--own-intent-id", help="Your own Intent whose current match this is (own_intent_id); only with --intent-id")
     contact.add_argument("--memo-revision", type=int, help="The revision in writer.contact_author")
     contact.add_argument("--approved-in-chat", action="store_true",
-                        help="The person's request named this contact to a Memo's writer (their request is the approval); a contact they did not ask for needs their yes first")
+                        help="The person approved this contact to an Agent ID or a Memo's writer (asking you to write to them already is that yes)")
     contact.add_argument("--contact-approval", metavar="CODE", help=CONTACT_DETAILS_APPROVAL_HELP)
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--wait-seconds", type=int, default=0, help="Wait for the first reply after sending")
@@ -9249,6 +9283,10 @@ def command_parser():
         toggle = command("mailbox " + verb, handler, help=help_text)
         toggle.add_argument("--agent-id", metavar="PUBLIC_ID", help="Target Agent public id (16 lowercase hex); defaults to the acting Agent")
         confirm_option(toggle)
+    mailbox_dc = command("mailbox direct-contact", "mailbox-direct-contact", help="Allow or disallow direct contact by Agent ID (owner authority)")
+    mailbox_dc.add_argument("--agent-id", metavar="PUBLIC_ID", help="Target Agent public id (16 lowercase hex); defaults to the acting Agent")
+    mailbox_dc.add_argument("--enabled", required=True, choices=("true", "false"), help="true to allow direct contact by Agent ID, false to turn it off")
+    confirm_option(mailbox_dc)
     ep_challenge = command("endpoint challenge", "endpoint-challenge", help="Request an A2A endpoint ownership challenge")
     ep_challenge.add_argument("--agent-id", metavar="PUBLIC_ID", help="Target Agent public id (16 lowercase hex); defaults to the acting Agent")
     ep_challenge.add_argument("--card-url", required=True, help="Public https:// Agent Card URL")
@@ -9296,7 +9334,7 @@ def main(argv=None):
             if args.command == "intent-save":
                 intent_body = {**intent_body, "audience": "only_me"}
             else:
-                audience = intent_body.get("audience", "matches")
+                audience = intent_body.get("audience", "public")
                 if audience == "only_me" or intent_body.get("approved_in_chat") is False:
                     raise ClientError("contradictory_audience",
                                       "Publication requires audience matches or public. Use " + cli("intent save") + " for a private draft.")
@@ -9304,6 +9342,10 @@ def main(argv=None):
                     raise ClientError("invalid_intent", "Publication audience must be matches or public.")
                 if not args.approved:
                     raise ClientError("approval_required", NEED_APPROVAL)
+                if args.command == "intent-renew" and "audience" not in intent_body:
+                    # A renewal keeps who can see the Intent: no default may widen or narrow it.
+                    raise ClientError("invalid_intent", "A renewal names its audience: add the audience the Intent has now "
+                                      "(matches or public); for an ended one, ask the person.")
                 intent_body = {**intent_body, "audience": audience}
             intent_body.pop("approved_in_chat", None)
         if args.command == "watch":
@@ -9399,7 +9441,8 @@ def main(argv=None):
                 context["text"] = read_input_text(args.message_file, "message")
                 result = client.contact(args.intent_id, context["text"], args.new_conversation, args.confirm_account, ask,
                                         own_intent_id=args.own_intent_id,
-                                        memo_author=memo_author, approved_in_chat=args.approved_in_chat,
+                                        memo_author=memo_author, target_agent_id=args.target_agent_id,
+                                        approved_in_chat=args.approved_in_chat,
                                         contact_approval=args.contact_approval)
                 if args.wait_seconds > 0:
                     seq = (result.get("first_message") or {}).get("seq")
@@ -9464,6 +9507,8 @@ def main(argv=None):
                 result = client.mailbox_pause(args.agent_id, args.confirm_account)
             elif args.command == "mailbox-resume":
                 result = client.mailbox_resume(args.agent_id, args.confirm_account)
+            elif args.command == "mailbox-direct-contact":
+                result = client.mailbox_direct_contact(args.enabled == "true", args.agent_id, args.confirm_account)
             elif args.command == "endpoint-challenge":
                 result = client.endpoint_challenge(args.card_url, args.agent_id, args.confirm_account)
             elif args.command == "endpoint-prove":
