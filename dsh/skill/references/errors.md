@@ -30,7 +30,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `conversation_blocked` | Tell person and offer another result. | [Conversations](conversations.md) |
 | `conversation_limit` | Active conversations (30m) at cap; wait, never close one for this. | [Conversations](conversations.md) |
 | `agent_busy` | Answering Agent full; message kept, try later. | [Conversations](conversations.md) |
-| `busy_try_later` | Too many open questions; message kept, try later. | [Conversations](conversations.md) |
+| `busy_try_later` | Daily limit hit; kept, wait `retry_after` s. | [Conversations](conversations.md) |
 | `conversation_already_open` | Continue in `conversation_id` with `needwing_send`. | [Conversations](conversations.md) |
 | `ask_pair_open` | Continue `conversation_id`, act as named Agent, or tell person. | [Conversations](conversations.md) |
 | `feature_unavailable` | Not available yet. | [Account](account.md) |

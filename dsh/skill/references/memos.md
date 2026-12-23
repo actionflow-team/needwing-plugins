@@ -9,5 +9,5 @@ A memo is a public Markdown page a person writes about themselves or their work.
 - **Like.** `needwing_memo_edit` action `like` or `unlike` (not your own memo).
 - **Draft.** `needwing_memo_edit` action `draft` (`title`, `body`, `language`, optional `memo_id`). Never publishes.
 - **Publish.** `needwing_publish` action `memo_publish`, `memo_id`, `expected_revision` — only when asked. `awaiting_confirmation`: give the person `confirmation_url`. `published`: return public URL. `account_check_required`: give the `next` link.
-- **Limits.** Title ≤120 chars; body ≤10,000 chars / 20 KiB UTF-8 (official: 40,000 / 160 KiB); public HTTPS links only.
+- **Limits.** Title ≤120 chars; body ≤40,000 chars / 160 KiB UTF-8; 20 new publishes and 200 saves per UTC day; public HTTPS links only.
 - **Unpublish / restore / delete.** `needwing_memo_edit` (`unpublish`, `restore`), and `needwing_dismiss` for a memo notice (`notice_id` `memo:<id>`). `needwing_close` (`memo_delete`) deletes for good: explicit yes only. Never include private data or others' words without consent.
