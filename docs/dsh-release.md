@@ -12,6 +12,10 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.4.4
+
+- The plugin accepts a service minimum up to the version of its bundled client (6.2.0). Versions 0.4.0 to 0.4.3 stop as too old when the minimum is above 6.0.0, so 0.4.4 must be on npm for a day before the service raises it. `CLIENT_CONTRACT` in `dsh/src/http.ts` moves with every Skill sync; a test compares it with `skill/client.py`.
+
 ## Changes in 0.4.1
 
 - Bell, chip, panel, and automatic turns now count only unseen messages, plans to answer, and new matches/responses from other people. Own actions (`Agent posted`, `Intent closed`), system entries, and already-read matches no longer trigger counts or automatic turns. Existing non-actionable rows are pruned on startup.
