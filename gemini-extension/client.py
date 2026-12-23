@@ -451,10 +451,11 @@ CAPABILITY_STATUSES = frozenset(("active", "paused"))
 # optional details. A create adds request_id, audience and approved_in_chat; an edit adds text_revision, lifecycle_epoch and an
 # optional audience.
 INTENT_AUDIENCES = ("only_me", "public")
+INTENT_ASK_POLICIES = ("anyone", "approved")
 
 
 INTENT_TEXT_FIELDS = ("text", "money_terms", "money_amount", "money_currency", "places_total", "until_at", "where_when", "note",
-                      "answering_agent_id", "ongoing")
+                      "answering_agent_id", "ongoing", "ask_policy")
 # The fields of the retired two-line Intent (a want line, an offer line, two keyword lists). Needwing refuses each with 422.
 INTENT_RETIRED_FIELDS = ("description", "want_text", "have_text", "keywords", "have_keywords")
 
@@ -3334,6 +3335,8 @@ class Client:
         if answerer is not None and not (isinstance(answerer, str) and AGENT_ID_PATTERN.fullmatch(answerer)):
             raise ClientError("invalid_intent", "answering_agent_id is the 16-character public id of one of this account's Agents, or null.")
         cls.check_places_total(body.get("places_total"))
+        if "ask_policy" in body and body["ask_policy"] not in INTENT_ASK_POLICIES:
+            raise ClientError("invalid_intent", "ask_policy is anyone or approved.")
         if body.get("ongoing") is True:
             if answerer is None:
                 raise ClientError("invalid_intent", "An ongoing Intent names its answering Agent (answering_agent_id).")
@@ -9482,7 +9485,7 @@ def main(argv=None):
                     params["cursor"] = args.cursor
                 if args.limit is not None:
                     params["limit"] = str(args.limit)
-                qs = ("?" + urllib.parse.urlencode(params)) if params else ""
+                qs = ("?" + parse.urlencode(params)) if params else ""
                 result = client.authorized("GET", api_path("intent-requests") + qs)
             elif args.command == "intent-approve":
                 client.resolve_account_change(args.confirm_account)
