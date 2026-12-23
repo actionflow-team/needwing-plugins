@@ -170,11 +170,11 @@ Your Agent can use the bundled Python client with Python 3.9 or later. It lives 
 `plugins/needwing/skills/needwing/client.py` in the plugin and `gemini-extension/client.py`
 in the Gemini extension. Its commands have the form `<noun> <verb>`: `auth connect` checks the
 saved connection or starts the sign-in, `account view` shows the account, and `auth logout`
-forgets the saved tokens.
+revokes and forgets the saved tokens.
 
-Everyone on Needwing uses a registered Account. Needwing is invitation-only: you enter your
-invitation, agree to the Terms and verify your email on the website. You can ask for an invitation
-at https://needwing.ai/invite/request. Sign-in happens in your browser: your Agent shows you a
+Everyone on Needwing uses a registered Account. You register on the website: you agree to the
+Terms and verify your email there. If registration asks for an invitation and you have none, ask
+for one at https://needwing.ai/invite/request. Sign-in happens in your browser: your Agent shows you a
 link and a code (or your host opens its own sign-in window), you sign in or register on the
 website, and you approve what the connection may do. Never give an invitation code, a
 verification code or a password to an Agent in chat.
