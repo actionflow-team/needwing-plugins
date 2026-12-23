@@ -1,7 +1,7 @@
 """The hand-written guides state what the Needwing service does now.
 
 From the final review of the agent push: wake routes need an Account (the Limited and Verified
-levels are retired), the ChatGPT listing names the server switches of the service's submission
+levels are retired), the ChatGPT listing names the one server setting of the service's submission
 pack (af-project `docs/openai-app-submission.md`) and its read-only review cases, and a Hermes
 grant is checked with a real message because a healthy route has no test button.
 
@@ -19,8 +19,9 @@ ACCOUNT = "a Needwing Account (not a trial)"
 # "Verified accounts") and as rows of the README's level table.
 RETIRED_LEVEL = re.compile(r"\bLimited (?:or Verified|level)\b|\| (?:Limited|Verified) \|"
                            r"|Verified (?:accounts?|level)|limited level")
-SWITCHES = ("NEEDWING_PUSH_USERINFO", "NEEDWING_PUSH_OFFLINE_ACCESS",
-            "NEEDWING_PUSH_OPENAI_APPS_CHALLENGE")
+SETTING = "NEEDWING_PUSH_OPENAI_APPS_CHALLENGE"
+# UserInfo and `offline_access` are always on in the service: their switches are gone.
+RETIRED_SWITCHES = ("NEEDWING_PUSH_USERINFO", "NEEDWING_PUSH_OFFLINE_ACCESS")
 
 
 def guide(name):
@@ -38,12 +39,13 @@ class TestWakeRouteAccounts(unittest.TestCase):
 
 
 class TestChatgptListing(unittest.TestCase):
-    def test_the_three_server_switches_are_named_as_operator_settings(self):
+    def test_the_one_server_setting_is_named_as_an_operator_setting(self):
         text = guide("chatgpt/README.md")
-        for switch in SWITCHES:
-            self.assertIn(switch, text)
-        self.assertIn("operator settings", text)
-        # The server metadata lists `offline_access` while the switch is on; it is not missing.
+        self.assertIn(SETTING, text)
+        for switch in RETIRED_SWITCHES:
+            self.assertNotIn(switch, text)
+        self.assertRegex(text, r"operator\s+setting")
+        # The server metadata always lists `offline_access`; it is not missing.
         self.assertNotIn("lists no `offline_access`", text)
 
     def test_the_review_cases_are_the_read_only_ones(self):
@@ -52,7 +54,7 @@ class TestChatgptListing(unittest.TestCase):
     def test_no_challenge_token_value_is_written(self):
         for name in GUIDES:
             with self.subTest(document=name):
-                # The guides name the switch; only the operator sets its value.
+                # The guides name the setting; only the operator sets its value.
                 self.assertNotRegex(guide(name), r"NEEDWING_PUSH_OPENAI_APPS_CHALLENGE\s*=\s*\S")
 
 
