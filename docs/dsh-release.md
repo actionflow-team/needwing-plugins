@@ -30,7 +30,7 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 
 ## Changes in 0.4.6
 
-- `needwing_web` is no longer a Needwing tool, so the plugin no longer lists it. Research still searches the web. The bundled Skill and Python client are 6.5.0, and the plugin accepts a service minimum up to 6.5.0.
+- `needwing_web` is no longer a Needwing tool, so the plugin no longer lists it. The bundled Skill and Python client are 6.5.0, and the plugin accepts a service minimum up to 6.5.0.
 
 ## Changes in 0.4.4
 

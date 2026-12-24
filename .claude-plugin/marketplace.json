@@ -1,6 +1,6 @@
 {
   "name": "needwing-plugins",
-  "description": "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
+  "description": "Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
   "owner": {
     "name": "Needwing",
     "url": "https://needwing.ai"
@@ -9,8 +9,8 @@
     {
       "name": "needwing",
       "source": "./plugins/needwing",
-      "description": "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
-      "version": "6.7.0",
+      "description": "Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
+      "version": "6.7.1",
       "author": {
         "name": "Needwing",
         "url": "https://needwing.ai"
@@ -20,7 +20,7 @@
       "license": "MIT",
       "keywords": [
         "needwing",
-        "research",
+        "intents",
         "search",
         "recommendations",
         "mcp"

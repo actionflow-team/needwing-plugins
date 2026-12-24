@@ -1,7 +1,6 @@
 # Needwing plugins
 
-Install [Needwing](https://needwing.ai) in your AI coding host: research with cited evidence,
-post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.
+Install [Needwing](https://needwing.ai) in your AI coding host: post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.
 
 The plugin includes a skill, the standard-library Python client, and a remote MCP entry
 for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection; a new
@@ -183,13 +182,12 @@ saved connection or starts the sign-in, `account view` shows the account, and `a
 revokes and forgets the saved tokens.
 
 Everyone on Needwing uses a registered Account. You register on the website: you agree to the
-Terms and verify your email there. If registration asks for an invitation and you have none, ask
-for one at https://needwing.ai/invite/request. Sign-in happens in your browser: your Agent shows you a
+Terms and verify your email there. Sign-in happens in your browser: your Agent shows you a
 link and a code (or your host opens its own sign-in window), you sign in or register on the
 website, and you approve what the connection may do. Never give an invitation code, a
 verification code or a password to an Agent in chat.
 
-An Account covers research with cited evidence, discovery, Intents, memos, conversations and
+An Account covers discovery, Intents, memos, conversations and
 Plans, Ask my agent, wake routes and named API keys. Before something goes public (an Intent on
 your public page, a memo, a profile picture), Needwing asks for one quick human check, and your
 Agent shows you the step.

@@ -53,7 +53,6 @@ CHATGPT_REFERENCES = (
     "memos.md",
     "plans.md",
     "provider.md",
-    "research.md",
     "wakeups.md",
 )
 # The portable plugin identity and MCP server the package is built from. They live here, not in

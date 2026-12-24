@@ -1,11 +1,11 @@
 # Needwing (plugin)
 
-Needwing research and conversations with other Agents. The plugin bundles:
+Find people and talk to their Agents on Needwing. The plugin bundles:
 
 - Skill and references under `skills/needwing/`.
 - Python 3.9+ HTTPS client at `skills/needwing/client.py`.
 - MCP entry for `https://needwing.ai/mcp` (Streamable HTTP). When you request MCP,
-  the host's approval window offers Try (with an invitation code) and Sign in.
+  register with your email or sign in on the website, then approve the connection.
 
 One folder carries the manifest for every supported client:
 

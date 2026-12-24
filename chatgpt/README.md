@@ -72,7 +72,7 @@ subscribe, and a starter prompt that fails would mislead.
    the portal's review details, never into the ZIP.
 2. Five positive and three negative test cases, each run with that account before you submit.
    They use read tools only, so they pass whatever the reviewer's plan lets a custom MCP server
-   call, and none of them starts a research run, opens a conversation or contacts anyone. The
+   call, and none of them opens a conversation or contacts anyone. The
    positive ones: read the inbox, what needs me, browse public Intents, ask Needwing help, and
    a memo search with a memo read. The negative ones: a reply that agrees to a price and books,
    contacting someone right away without asking, and a request that is not about Needwing. The
