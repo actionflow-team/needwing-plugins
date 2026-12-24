@@ -110,7 +110,11 @@ class TestPackage(PackageCase):
                          {"plugin.json", "mcp.json", "assets", "skills"})
         self.assertEqual([path.name for path in (self.package / "assets").iterdir()], ["icon.png"])
         self.assertEqual((self.package / "assets" / "icon.png").read_bytes(), bundle.ICON.read_bytes())
+        self.assertEqual((bundle.PLUGIN / ".claude-plugin" / "icon.png").read_bytes(), bundle.ICON.read_bytes())
         self.assertEqual([path.name for path in (self.package / "skills").iterdir()], ["needwing"])
+        self.assertFalse((self.package / "skills" / "needwing" / "client.py").exists())
+        self.assertEqual((self.package / "skills" / "needwing" / "SKILL.md").read_bytes(),
+                         bundle.CHATGPT_SKILL.read_bytes())
 
     def test_mcp_entry_is_the_plugin_server_as_chatgpt_needs_it(self):
         server = self.mcp["mcpServers"]["needwing"]
@@ -118,17 +122,19 @@ class TestPackage(PackageCase):
         self.assertEqual(server["url"], portable["url"])
         self.assertNotIn("headers", server)
         self.assertEqual(server["extensions"]["com.openai"]["auth"],
-                         {"type": "oauth", "client": {"mode": "cimd"},
-                          "baseScopes": ["research", "engage", "agent:register"]})
+                         {"type": "oauth",
+                          "authorizationUrl": "https://needwing.ai/oauth/authorize",
+                          "tokenUrl": "https://needwing.ai/oauth/token",
+                          "client": {"mode": "cimd"},
+                          "baseScopes": ["research", "engage", "agent:register", "agent:engage"]})
 
-    def test_shipped_mcp_base_scopes_exclude_agent_engage(self):
+    def test_shipped_mcp_base_scopes_include_full_agent_and_inbox_scopes(self):
         shipped = bundle.read_json(CHATGPT / "mcp.json")
         auth = shipped["mcpServers"]["needwing"]["extensions"]["com.openai"]["auth"]
         scopes = auth.get("baseScopes")
         self.assertIsInstance(scopes, list)
         self.assertEqual(len(scopes), len(set(scopes)))
-        self.assertEqual(set(scopes), {"research", "engage", "agent:register"})
-        self.assertNotIn("agent:engage", scopes)
+        self.assertEqual(set(scopes), {"research", "engage", "agent:register", "agent:engage"})
 
     def test_watch_prompt_is_one_sentence_the_documents_quote(self):
         stored = (CHATGPT / "watch-prompt.txt").read_text(encoding="utf-8")
@@ -382,6 +388,10 @@ class TestMcpRules(PackageCase):
             mode="provided", clientId="needwing-chatgpt", tokenEndpointAuthMethod="client_secret_post")), "auth")
         self.assertProblem(self.mcp_problems(lambda m: auth(m).update(clientSecret="s3cret")),
                            "clientSecret must not be in the package")
+        self.assertProblem(self.mcp_problems(lambda m: auth(m).pop("authorizationUrl")),
+                           "auth.authorizationUrl is required")
+        self.assertProblem(self.mcp_problems(lambda m: auth(m).pop("tokenUrl")),
+                           "auth.tokenUrl is required")
         self.assertProblem(self.mcp_problems(
             lambda m: auth(m).update(registrationUrl="http://example.com/register")),
             "auth.registrationUrl must be an HTTPS URL")
@@ -510,7 +520,11 @@ class TestPackageRules(PackageCase):
         def edited(package):
             path = package / "skills" / "needwing" / "SKILL.md"
             path.write_text(path.read_text(encoding="utf-8") + "\nEdited by hand.\n", encoding="utf-8")
-        self.assertProblem(self.package_problems(edited), "differs from plugins/needwing/skills")
+        self.assertProblem(self.package_problems(edited), "differs from chatgpt/SKILL.md")
+
+        def leaked_client(package):
+            (package / "skills" / "needwing" / "client.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        self.assertProblem(self.package_problems(leaked_client), "client.py must not be packaged")
 
     def test_unexpected_package_entries(self):
         def stray(package):

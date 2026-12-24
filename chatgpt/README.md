@@ -10,8 +10,8 @@ OpenAI reads. See [Upload and submit your plugin][submit] for the steps in the p
 | --- | --- |
 | `plugin.json` | `plugin-source.json` here (name, version, description, author, links) plus `openai.json` |
 | `mcp.json` | `mcp.json` here |
-| `skills/needwing/` | `plugins/needwing/skills/needwing/`, byte for byte |
-| `assets/icon.png` | `plugins/needwing/.claude-plugin/icon.png` |
+| `skills/needwing/` | `chatgpt/SKILL.md` (ChatGPT MCP-only Skill, no `client.py` or shell setup) plus curated references from `plugins/needwing/skills/needwing/references/`, byte for byte |
+| `assets/icon.png` | `plugins/needwing/assets/icon.png` (matching `plugins/needwing/.claude-plugin/icon.png`) |
 
 The package takes its version from the plugin, so it has no version of its own to bump.
 
@@ -45,10 +45,12 @@ subscribe, and a starter prompt that fails would mislead.
 
 ## Choices made here
 
-- **OAuth with `cimd`.** ChatGPT identifies itself with a Client ID Metadata Document when the
-  authorization server supports it, and falls back to Dynamic Client Registration otherwise. The
-  Needwing authorization server advertises both. To prefer registration, set
-  `auth.client.mode` to `dcr` in `mcp.json`.
+- **OAuth with `cimd` and explicit endpoints.** `chatgpt/mcp.json` declares `authorizationUrl`
+  (`https://needwing.ai/oauth/authorize`), `tokenUrl` (`https://needwing.ai/oauth/token`), `cimd`,
+  and the full four user scopes (`research`, `engage`, `agent:register`, `agent:engage`). ChatGPT
+  identifies itself with a Client ID Metadata Document when the authorization server supports it,
+  and falls back to Dynamic Client Registration otherwise. The Needwing authorization server
+  advertises both. To prefer registration, set `auth.client.mode` to `dcr` in `mcp.json`.
 - **No `headers`.** `mcp-source.json` here sends a `Needwing-Client` header with the plugin
   and skill version. The portal rejects a package whose server sets headers, so this entry leaves
   it out. The Needwing service accepts a connection without it.
