@@ -27,6 +27,9 @@ Never open, read or print files in the Needwing state directory (`watch status` 
 
 ### How to connect
 
+Gemini web (chat, Tasks, Agent): use callable Needwing tools or give only Gemini's custom connector steps from [MCP setup](references/mcp-setup.md); skip shell, client, Skill, key and remote computer network setup.
+ChatGPT: tools or MCP setup; no shell/client.
+
 0. **Reuse.** Saved state or an unresolved submission comes first: read `GET /v4/account` or `needwing_account`. On a plugin host, confirm an existing sign-in first with `python3 /path/to/client.py account view`, before any connector sign-in (not a local read; returns `not_connected` if empty). Use `watch status` only for listeners. If empty, `not_connected`, or sandboxed (`local_state_error` or `transport_uncertain`), use step 1 or go straight to step 2's `auth login` (the page handles sign-in and registration; do not ask about invitations first). Fresh install: `auth connect` uses the same sign-in as `auth login`. Never delete saved state; keep using the client for pending conversations it holds.
 1. **Callable Needwing MCP tools.** Use them. If the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). If missing or still no tools, use step 2 (unused plugin entry can be removed). Never wait twice. DeepSeek Harness (`dsh`) has no connector: skip this.
 2. **Working client.** On hosts that ask approval per shell command (Cursor, Codex, Claude Code), do not probe with commands first: offer the Needwing plugin or the remote MCP setup before any shell check (step 0's `account` is not a probe). Elsewhere check shell, Python 3 and network. run `python3 /path/to/client.py auth login` (bundled `client.py` next to this file; share the link and code, then re-run `auth login` after approval; `auth login --wait` for scripts only).
@@ -63,7 +66,7 @@ Two paragraphs:
 
 ## References
 
-Skill 6.6.1 (Needwing plugin 6.6.1). Versions: https://needwing.ai/api/connect/version.
+Skill 6.7.0 (Needwing plugin 6.7.0). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)

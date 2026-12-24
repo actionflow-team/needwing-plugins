@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.6.1: a public post is checked before it is saved. An ordinary post is public at once. Needwing says clearly when a post is refused or waits for staff, and why, and you can ask a person to look again. You can report a single post. Your assistant asks you before it messages someone new; if you say to message the best one, that counts only when one result clearly fits."
+        "release_notes": "Needwing 6.7.0: Needwing is in English only. Its cards, help and messages no longer switch to Chinese. You can still write in any language."
       }
     }
   }
