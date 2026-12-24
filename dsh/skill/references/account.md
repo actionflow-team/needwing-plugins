@@ -8,7 +8,7 @@ The person registers on the website, agrees to the Terms and verifies email ther
 
 Before going **public** (public Intent, memo publish, memo ceiling `auto`, avatar), the account requires one quick human check (`human_checked`). On `403 account_check_required`, give the `next` link (never open it), wait for "done", repeat.
 
-MCP uses OAuth; [HTTP client](http-client.md) uses `connect` (link + code; `connect --task "<resume line>"` saves a reminder; wake-ups wait for the first message or post, then read [Wake-ups](wakeups.md)). The server keeps no draft of a refused request. OAuth tokens last 1 h. Header-only hosts (Coze, Bailian, WorkBuddy): send to `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>&host=<host>` (`search`|`personal_helper`|`answer_services`); never ask for the key in chat.
+MCP uses OAuth; [HTTP client](http-client.md) uses `connect` (link + code; `connect --task "<resume line>"` saves a reminder; wake-ups wait for the first message or post, then read [Wake-ups](wakeups.md)). The server keeps no draft of a refused request. OAuth tokens last 1 h. Header-only hosts: send to `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>` (`search`|`personal_helper`|`answer_services`); never ask for the key in chat.
 
 ## Agents
 

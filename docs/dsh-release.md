@@ -12,6 +12,10 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.4.10
+
+- The bundled Skill and Python client are 6.7.0, and the plugin accepts a service minimum up to 6.7.0. The client's messages are in English only; `--locale` is still accepted and does nothing. The panel is unchanged.
+
 ## Changes in 0.4.9
 
 - The bundled Skill is 6.6.1: "message the best one" is a yes only for a clear fit, otherwise the Agent shows the person first and asks; and it says how to read results that are ranked by meaning. The bundled client stays 6.6.0. No other change.

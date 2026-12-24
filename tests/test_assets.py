@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Offline snapshot for this release, not a live compatibility check. Update it
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
-RELEASE = "6.6.1"
-SKILL_VERSION = "6.6.1"
+RELEASE = "6.7.0"
+SKILL_VERSION = "6.7.0"
 MIN_CLIENT = "6.0.0"
 # The client the service serves with this release (its CLIENT_VERSION at the sync). The service
 # has versioned the client on its own since 2.14.0; the plugin release moves only with the
 # service's PLUGIN_VERSION.
-CLIENT = "6.6.0"
+CLIENT = "6.7.0"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
 MANIFESTS = (
