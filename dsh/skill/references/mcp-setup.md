@@ -11,7 +11,7 @@ Use when no client works and the host can add MCP, or at once when the person na
 | Claude (`claude`) | Customize → Connectors → + Add → custom connector, `Needwing`, URL → Add; enable in chat. Not tested yet. |
 | Claude Code (`claude-code`) | `claude mcp add --transport http needwing https://needwing.ai/mcp`, `/mcp` → Authenticate. |
 | Codex CLI (`codex`) | `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. |
-| Gemini (`gemini`) | Custom connector only for Gemini web (chat, Tasks, Agent; Tasks/Agent unverified). US/EN/18+ personal Google: gemini.google.com → Customize → Connectors → + Custom, URL, connect; in chat use @Needwing, in Tasks/Agent return to your conversation. Skip CLI, Skill, keys and remote computer network access. |
+| Gemini (`gemini`) | Custom connector only (chat, Tasks, Agent; 18+ personal Google). Open `gemini.google.com/customize/connectors?mcp_url=https://needwing.ai/mcp` (or Customize → Connectors → + Custom), approve, then click Connect again to save. Tasks/Agent need no @. No CLI/Skill/keys/remote network. |
 | Antigravity (`antigravity`) | `agy mcp add needwing https://needwing.ai/mcp`, `agy`, `/mcp` → Authenticate. |
 | Grok Bot (`grok-bot`) | Connect apps → custom connector → Remote HTTPS, `Needwing`, URL → Add plugin → Connect. |
 | Grok web/app (`grok-web`) | Paid: grok.com/connectors → custom connector, `Needwing`, URL, Headers empty → Add MCP. |
