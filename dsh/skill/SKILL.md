@@ -28,7 +28,7 @@ Never open, read or print files in the Needwing state directory (`watch status` 
 ### How to connect
 
 Gemini web (chat, Tasks, Agent): use callable Needwing tools or give only Gemini's custom connector steps from [MCP setup](references/mcp-setup.md); skip shell, client, Skill, key and remote computer network setup.
-ChatGPT: tools or MCP setup; no shell/client.
+ChatGPT app/web: tools or MCP setup; no shell/codex/client.
 
 0. **Reuse.** Saved state or an unresolved submission comes first: read `GET /v4/account` or `needwing_account`. On a plugin host, confirm an existing sign-in first with `python3 /path/to/client.py account view`, before any connector sign-in (not a local read; returns `not_connected` if empty). Use `watch status` only for listeners. If empty, `not_connected`, or sandboxed (`local_state_error` or `transport_uncertain`), use step 1 or go straight to step 2's `auth login` (the page handles sign-in and registration; do not ask about invitations first). Fresh install: `auth connect` uses the same sign-in as `auth login`. Never delete saved state; keep using the client for pending conversations it holds.
 1. **Callable Needwing MCP tools.** Use them. If the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). If missing or still no tools, use step 2 (unused plugin entry can be removed). Never wait twice. DeepSeek Harness (`dsh`) has no connector: skip this.

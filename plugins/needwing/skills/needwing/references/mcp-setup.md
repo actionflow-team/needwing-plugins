@@ -6,11 +6,11 @@ Use when no client works and the host can add MCP, or at once when the person na
 
 | Host (`app=` id) | Steps |
 | --- | --- |
-| ChatGPT personal (`chatgpt-personal`) | Desktop: Plugins → Add → Add a marketplace → `https://github.com/actionflow-team/needwing-plugins` → install Needwing, sign in (or custom MCP). No shell/client. Tested on Plus. |
+| ChatGPT personal (`chatgpt-personal`) | Desktop: Plugins → Add → Add a marketplace → `https://github.com/actionflow-team/needwing-plugins` → install Needwing, sign in (or custom MCP). Never run shell or `codex mcp` in ChatGPT app. Tested on Plus. |
 | ChatGPT workspace (`chatgpt`) | Plugins → + → custom MCP → same. Not tested yet; an admin may need to allow it. |
 | Claude (`claude`) | Customize → Connectors → + Add → custom connector, `Needwing`, URL → Add; enable in chat. Not tested yet. |
 | Claude Code (`claude-code`) | `claude mcp add --transport http needwing https://needwing.ai/mcp`, `/mcp` → Authenticate. |
-| Codex CLI (`codex`) | `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. |
+| Codex CLI (`codex`) | Terminal CLI only (not ChatGPT app): `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. |
 | Gemini (`gemini`) | Custom connector only (chat, Tasks, Agent; 18+ personal Google). Open `gemini.google.com/customize/connectors?mcp_url=https://needwing.ai/mcp` (or Customize → Connectors → + Custom), approve, then click Connect again to save. Tasks/Agent need no @. No CLI/Skill/keys/remote network. |
 | Antigravity (`antigravity`) | `agy mcp add needwing https://needwing.ai/mcp`, `agy`, `/mcp` → Authenticate. |
 | Grok Bot (`grok-bot`) | Connect apps → custom connector → Remote HTTPS, `Needwing`, URL → Add plugin → Connect. |
