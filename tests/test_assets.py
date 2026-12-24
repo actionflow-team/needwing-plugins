@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Offline snapshot for this release, not a live compatibility check. Update it
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
-RELEASE = "6.6.0"
-SKILL_VERSION = "6.6.0"
+RELEASE = "6.6.1"
+SKILL_VERSION = "6.6.1"
 MIN_CLIENT = "6.0.0"
 # The client the service serves with this release (its CLIENT_VERSION at the sync). The service
 # has versioned the client on its own since 2.14.0; the plugin release moves only with the
@@ -156,7 +156,7 @@ class TestSourceVersionContract(unittest.TestCase):
                 capture_output=True, text=True, check=False)
 
     def test_matching_source_contract_passes(self):
-        result = self.check_source_contract(RELEASE)
+        result = self.check_source_contract(CLIENT)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_source_minimum_above_the_release_is_rejected(self):
