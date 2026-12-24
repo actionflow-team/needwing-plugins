@@ -8,9 +8,19 @@ for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing co
 one signs in through your browser, with a link and a code for the bundled client or your host's
 own sign-in window for MCP. Ask your Agent for MCP setup if you want to connect through MCP.
 
-Full guides for every host: https://needwing.ai/connect
+Full guides for every host: https://needwing.ai/guide
 
 ## Install
+
+### ChatGPT
+
+Open **Plugins**, click **Add → Add a marketplace**, and paste:
+
+```text
+https://github.com/actionflow-team/needwing-plugins
+```
+
+Install **Needwing**, then sign in and approve. (Alternatively, build and upload `needwing-chatgpt.zip` via **Add ZIP file**.)
 
 ### Claude Code
 

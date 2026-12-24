@@ -37,10 +37,25 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "needwing"
-ICON = PLUGIN / ".claude-plugin" / "icon.png"
+ICON = PLUGIN / "assets" / "icon.png"
 CHATGPT = ROOT / "chatgpt"
 OVERLAY = CHATGPT / "openai.json"
 MCP_ENTRY = CHATGPT / "mcp.json"
+CHATGPT_SKILL = CHATGPT / "SKILL.md"
+# Core references copied byte-for-byte into the ChatGPT package (excludes client.py, http-client.md and other hosts).
+CHATGPT_REFERENCES = (
+    "account.md",
+    "conversations.md",
+    "errors.md",
+    "hosts/chatgpt.md",
+    "intents.md",
+    "mcp-setup.md",
+    "memos.md",
+    "plans.md",
+    "provider.md",
+    "research.md",
+    "wakeups.md",
+)
 # The portable plugin identity and MCP server the package is built from. They live here, not in
 # plugins/needwing: Codex reads a root plugin.json there and then loads none of the plugin's hooks.
 PORTABLE_PLUGIN = CHATGPT / "plugin-source.json"
@@ -539,6 +554,9 @@ def check_oauth(problems, where, auth):
         if method is not None and method not in TOKEN_METHODS:
             problems.append(f"{where} auth.client.tokenEndpointAuthMethod must be one of: "
                             + ", ".join(sorted(TOKEN_METHODS)))
+    for field in ("authorizationUrl", "tokenUrl"):
+        if not auth.get(field):
+            problems.append(f"{where} auth.{field} is required for OAuth remote MCP servers")
     for field in AUTH_URLS:
         if auth.get(field) is not None:
             check_url(problems, f"{where} auth.{field}", auth[field], 2048)
@@ -617,13 +635,21 @@ def check_skills(problems, package, plugin_name, source):
             problems.append(f"{label} has no instructions below its front matter")
     if source.is_dir():
         try:
-            copied, original = tree_digest(skills), tree_digest(source)
+            copied = tree_digest(skills)
+            expected = {"needwing/SKILL.md": hashlib.sha256(CHATGPT_SKILL.read_bytes()).hexdigest()}
+            refs_root = source / "needwing" / "references"
+            for rel in CHATGPT_REFERENCES:
+                ref_path = refs_root / rel
+                if ref_path.is_symlink():
+                    raise ValueError(f"{ref_path.relative_to(ROOT)} is a symlink; the package copies regular files only")
+                expected[f"needwing/references/{rel}"] = hashlib.sha256(ref_path.read_bytes()).hexdigest()
         except ValueError as error:
             problems.append(str(error))
         else:
-            if copied != original:
-                problems.append("skills/ differs from plugins/needwing/skills; the package copies "
-                                "the generated skill byte for byte")
+            if "needwing/client.py" in copied:
+                problems.append("skills/needwing/client.py must not be packaged in the ChatGPT ZIP")
+            if copied != expected:
+                problems.append("skills/ differs from chatgpt/SKILL.md and the curated ChatGPT references")
 
 
 # --- the package and the ZIP ----------------------------------------------------------------------------
@@ -764,8 +790,14 @@ def assemble(destination):
                 target = destination / value
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ICON, target)
-    if (PLUGIN / "skills").is_dir():
-        shutil.copytree(PLUGIN / "skills", destination / "skills")
+    skill_dest = destination / "skills" / "needwing"
+    skill_dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(CHATGPT_SKILL, skill_dest / "SKILL.md")
+    refs_src = PLUGIN / "skills" / "needwing" / "references"
+    for rel in CHATGPT_REFERENCES:
+        target = skill_dest / "references" / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(refs_src / rel, target)
     return manifest
 
 

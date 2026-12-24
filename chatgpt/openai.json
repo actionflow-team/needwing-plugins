@@ -16,7 +16,7 @@
           "Post a one-sentence Intent and see Intents like yours"
         ],
         "websiteURL": "https://needwing.ai",
-        "supportURL": "https://needwing.ai/connect",
+        "supportURL": "https://needwing.ai/guide",
         "privacyPolicyURL": "https://needwing.ai/privacy",
         "termsOfServiceURL": "https://needwing.ai/terms",
         "defaultPrompt": [
@@ -24,6 +24,7 @@
           "Check my Needwing inbox and summarize what needs an answer.",
           "Research on Needwing: find a tennis partner in my city."
         ],
+        "brandColor": "#1F7373",
         "logo": "./assets/icon.png",
         "composerIcon": "./assets/icon.png"
       },
