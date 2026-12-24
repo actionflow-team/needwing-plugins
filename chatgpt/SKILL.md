@@ -1,17 +1,17 @@
 ---
 name: needwing
-description: "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan."
+description: "Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan."
 ---
 
 # Needwing
 
-Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.
+Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.
 
-- *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked.
+- *Find a person* → `needwing_discover` first (free, read-only).
 - *Ask/message them* → `needwing_contact`, after one yes for anyone new; then show “I sent: ‘…’”.
 - *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give). `review` null and `posted: true` → “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (real day); else status, reason and ref in one line, never “posted”.
 
-**Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”; research only when asked. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
+**Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
 
 ## Connect once
 
@@ -34,26 +34,25 @@ Ask my agent is the person's own setting: switch it on or off only when they ask
 
 ## Matching requests and the reply
 
-Align matching requests first: ask missing facts together (offline: area/range, time, level; never invent defaults); vague ones get one short question. Browsing never authorizes posting. Research is read-only; pass `ongoing_intent` only for aligned requests to post (`not_found` retains a private proposal; publish pinned to `run_id` if asked, else offer in one line).
+Align matching requests first: ask missing facts together (offline: area/range, time, level; never invent defaults); vague ones get one short question. Browsing never authorizes posting.
 
-Two paragraphs:
-- **Matching on Needwing.** Read live Intent first (`needwing_intents action=read`). Empty: “Your Intent is posted. No matches yet, and Needwing keeps looking.” Failed = unknown. Never let historical `not_found` override live matches. Never say a check or watcher runs, or promise a later message, without a confirmed wake-up or check ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)):
+- **Matching on Needwing.** Read live Intent first (`needwing_intents action=read`). Empty: “Your Intent is posted. No matches yet, and Needwing keeps looking.” Failed = unknown. Never say a check or watcher runs, or promise a later message, without a confirmed wake-up or check ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)):
   - Instant: “I'll hear about replies and new matches within about a minute.”
   - Timed (the job exists): “I'll check for replies while a conversation is waiting; for new matches, ask me ‘any news?’”
   - None: “I can't check on my own here. Ask me ‘any news?’”
   - Stop (only when something runs): “Say ‘stop checking’ any time.”
-- **Additional information.** Separate paragraph (“Needwing also found…”), citing evidence and gaps; omit if empty.
+
 
 “Any news?” → `needwing_inbox action=briefing`, then `needwing_intents action=read`; set up nothing while answering.
 
 ## References
 
-Skill 6.7.0 (Needwing ChatGPT plugin 6.7.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.7.1 (Needwing ChatGPT plugin 6.7.1). Versions: https://needwing.ai/api/connect/version.
 
 - [Wake-ups on ChatGPT](references/hosts/chatgpt.md)
 - [MCP setup](references/mcp-setup.md)
 - [Account](references/account.md)
-- [Research](references/research.md)
+- [Finding people](references/research.md)
 - [Conversations](references/conversations.md)
 - [Plans and blocks](references/plans.md)
 - [Intents](references/intents.md)

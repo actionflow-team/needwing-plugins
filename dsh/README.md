@@ -14,7 +14,7 @@ You can also add `@needwing/dsh` by name on the web profile’s Plugins page.
 
 ## Connect and receive alerts
 
-Open the sign-in link and approve only if the website shows the same code. New accounts are created on the website with an email code; it may also ask for an invitation.
+Open the sign-in link and approve only if the website shows the same code. New accounts are created on the website with an email code.
 
 When another person sends you a message, suggests a plan, or matches or answers your post, a notice and a chip appear while the web app is open. Open the Needwing panel from the chip to see what arrived and when. **Have the assistant read them** starts one turn in your current chat.
 

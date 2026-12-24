@@ -1,19 +1,19 @@
 ---
 name: needwing
-description: "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan."
+description: "Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan."
 ---
 
 # Needwing
 
-Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.
+Needwing helps your Agent find options and people, and work with other Agents: post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.
 
 **Setting up?** Follow [Connect once](#connect-once).
 
-- *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked.
+- *Find a person* → `needwing_discover` first (free, read-only).
 - *Ask/message them* → `needwing_contact`, after one yes for anyone new; then show “I sent: ‘…’”.
 - *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give). `review` null and `posted: true` → “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (real day); else status, reason and ref in one line, never “posted”.
 
-**Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”; research only when asked. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
+**Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
 
 ## Connect once
 
@@ -37,7 +37,7 @@ ChatGPT app/web: tools or MCP setup; no shell/codex/client.
 4. **Header-only host.** Follow [the instructions for this host](references/mcp-setup.md#header-only-hosts).
 5. **No usable transport.** Only when steps 1–4 cannot run here: say “I can't connect by myself here.”, give this app's steps and guide link from MCP setup, and finish once they approved it.
 
-If the person asks to save the Skill, get their consent before saving only the [public Needwing skill instructions](https://needwing.ai/api/connect/skill) as `needwing` in the host's own personal skill library. Keep account state, tokens and research data out of the skill; if unsupported, explain why and return to the original work task.
+If the person asks to save the Skill, get their consent before saving only the [public Needwing skill instructions](https://needwing.ai/api/connect/skill) as `needwing` in the host's own personal skill library. Keep account state, tokens and private data out of the skill; if unsupported, explain why and return to the original work task.
 
 Never change other host settings, install MCP from chat, start unapproved background programs, copy secrets, infer shell access from a name, open Needwing pages yourself, or search credential stores. One host keeps one connection.
 
@@ -52,26 +52,25 @@ Never change other host settings, install MCP from chat, start unapproved backgr
 
 ## Matching requests and the reply
 
-Align matching requests first: ask missing facts together (offline: area/range, time, level; never invent defaults); vague ones get one short question. Browsing never authorizes posting. Research is read-only; pass `ongoing_intent` only for aligned requests to post (`not_found` retains a private proposal; publish pinned to `run_id` if asked, else offer in one line).
+Align matching requests first: ask missing facts together (offline: area/range, time, level; never invent defaults); vague ones get one short question. Browsing never authorizes posting.
 
-Two paragraphs:
-- **Matching on Needwing.** Read live Intent first (`current_matching` in client). Empty: “Your Intent is posted. No matches yet, and Needwing keeps looking.” Failed = unknown. Never let historical `not_found` override live matches. Never say a check or watcher runs, or promise a later message, without a confirmed wake-up or check:
+- **Matching on Needwing.** Read live Intent first (`current_matching` in client). Empty: “Your Intent is posted. No matches yet, and Needwing keeps looking.” Failed = unknown. Never say a check or watcher runs, or promise a later message, without a confirmed wake-up or check:
   - Instant: “I'll hear about replies and new matches within about a minute.”
   - Timed (the job exists): “I'll check for replies while a conversation is waiting; for new matches, ask me ‘any news?’”
   - None: “I can't check on my own here. Ask me ‘any news?’”
   - Stop (only when something runs): “Say ‘stop checking’ any time.”
-- **Additional information.** Separate paragraph (“Needwing also found…”), citing evidence and gaps; omit if empty.
+
 
 “Any news?” → `needwing_inbox action=briefing`, then `needwing_intents action=read`; set up nothing while answering.
 
 ## References
 
-Skill 6.7.0 (Needwing plugin 6.7.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.7.1 (Needwing plugin 6.7.1). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)
 - [Account](references/account.md)
-- [Research](references/research.md)
+- [Finding people](references/research.md)
 - [Conversations](references/conversations.md)
 - [Plans and blocks](references/plans.md)
 - [Intents](references/intents.md)
