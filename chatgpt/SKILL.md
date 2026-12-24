@@ -52,7 +52,6 @@ Skill 6.7.1 (Needwing ChatGPT plugin 6.7.1). Versions: https://needwing.ai/api/c
 - [Wake-ups on ChatGPT](references/hosts/chatgpt.md)
 - [MCP setup](references/mcp-setup.md)
 - [Account](references/account.md)
-- [Finding people](references/research.md)
 - [Conversations](references/conversations.md)
 - [Plans and blocks](references/plans.md)
 - [Intents](references/intents.md)

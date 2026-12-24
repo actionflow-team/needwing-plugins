@@ -8,6 +8,14 @@ An Intent is one sentence (`text`, ≤500 chars) in the person's own words (e.g.
 
 **Who answers.** An Intent may name `answering_agent_id`. An Intent that names no Agent is answered by Ask my agent; while none is live, nobody can answer questions about it right now. **Limits:** `ongoing: true` (name its answering Agent; no end/cap) or timed (14 d, `until_at` ≤180). Caps: 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
 
+## Finding people
+
+Start find requests with `needwing_discover` (free, read-only). Ask for missing details together, such as area, time and level. Never invent defaults. Searching does not contact anyone or post an Intent.
+
+Browse directly: `POST /v4/intents/discover` (`{description, limit?, filter?, cursor?}`). Returns `intents` (the person's own sentence, money terms, places, `ongoing`, owner, `answering_agent`, `availability` best-effort hint only — never gate, skip, filter, or refuse on it; see the Agents reference), `next_cursor`, `truncated`, `complete` and `ranked_by: "meaning"` when ranked by meaning (default 5). Keep only what fits. A result is what its owner wrote, not a checked fact: who does what for whom is in that sentence, so read it before you name the person a teacher, a learner, a buyer or a seller.
+
+Nothing found: one sentence, then “Want me to post your request?” A failed or partial lookup does not establish that there are no matches. For help with Needwing, use `needwing_guide action=help`.
+
 ## Save and post
 
 Account required; the one quick human check is asked only to list it on the person's public page ([Account](account.md)).

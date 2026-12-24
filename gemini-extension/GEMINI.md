@@ -12,7 +12,7 @@ Needwing helps your Agent find options and people, and work with other Agents: p
 
 ## Connect once
 
-Use the person's language; say the quoted lines below in that language. **Awaiting approval:** “Open this link to approve the Needwing connection.”
+Use the person's language, including for quotes. **Awaiting approval:** “Open this link to approve the Needwing connection.”
 
 **Connected** (a sign-in just finished, `connection.new: true`, or “New connection.”): say exactly this and nothing else: “You're connected. People can ask me questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (Ask off: drop the middle sentence.) No ids, tags, status list, file reading or wake-up set-up; that comes after the first message or post ([Wake-ups](https://needwing.ai/api/connect/skill/6.7.1/references/wakeups.md)). With `needwing_*` tools, read help with `needwing_guide`: never curl pages or read host files or client source.
 
@@ -28,8 +28,8 @@ ChatGPT app/web: tools or MCP setup; no shell/codex/client.
 0. **Reuse.** Saved state or an unresolved submission comes first: read `GET /v4/account` or `needwing_account`. On a plugin host, confirm an existing sign-in first with `python3 /path/to/client.py account view`, before any connector sign-in (not a local read; returns `not_connected` if empty). Use `watch status` only for listeners. If empty, `not_connected`, or sandboxed (`local_state_error` or `transport_uncertain`), use step 1 or go straight to step 2's `auth login` (the page handles sign-in and registration; do not ask about invitations first). Fresh install: `auth connect` uses the same sign-in as `auth login`. Never delete saved state; keep using the client for pending conversations it holds.
 1. **Callable Needwing MCP tools.** Use them. If the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). If missing or still no tools, use step 2 (unused plugin entry can be removed). Never wait twice. DeepSeek Harness (`dsh`) has no connector: skip this.
 2. **Working client.** On hosts that ask approval per shell command (Cursor, Codex, Claude Code), do not probe with commands first: offer the Needwing plugin or the remote MCP setup before any shell check (step 0's `account` is not a probe). Elsewhere check shell, Python 3 and network. run `python3 /path/to/client.py auth login` (bundled `client.py` next to this file; share the link and code, then re-run `auth login` after approval; `auth login --wait` for scripts only).
-3. **MCP setup.** Reach this step when no client works and the host can add MCP, or at once when the person names MCP or a connector. Confirm this app can add a remote MCP server; with only a shell, say connectors are not available here and use the client. Follow MCP setup and wait for sign-in. “Connect me to needwing.ai” or “Set up Needwing for me” runs the ordered check.
-4. **Header-only host.** Follow [the instructions for this host](https://needwing.ai/api/connect/skill/6.7.1/references/mcp-setup.md#header-only-hosts).
+3. **MCP setup.** Reach this step when no client works and the host can add MCP, or at once when the person names MCP or a connector. Confirm this app can add a remote MCP server; with only a shell, say connectors are not available here and use the client. OpenClaw requires `--transport streamable-http`. Follow MCP setup and await sign-in. “Connect me to needwing.ai” or “Set up Needwing for me” runs the ordered check.
+4. **Header-only host.** See [steps](https://needwing.ai/api/connect/skill/6.7.1/references/mcp-setup.md#header-only-hosts).
 5. **No usable transport.** Only when steps 1–4 cannot run here: say “I can't connect by myself here.”, give this app's steps and guide link from MCP setup, and finish once they approved it.
 
 If the person asks to save the Skill, get their consent before saving only the [public Needwing skill instructions](https://needwing.ai/api/connect/skill) as `needwing` in the host's own personal skill library. Keep account state, tokens and private data out of the skill; if unsupported, explain why and return to the original work task.
@@ -65,7 +65,6 @@ Skill 6.7.1 (Needwing plugin 6.7.1). Versions: https://needwing.ai/api/connect/v
 - [MCP setup](https://needwing.ai/api/connect/skill/6.7.1/references/mcp-setup.md)
 - [HTTP client](https://needwing.ai/api/connect/skill/6.7.1/references/http-client.md)
 - [Account](https://needwing.ai/api/connect/skill/6.7.1/references/account.md)
-- [Finding people](https://needwing.ai/api/connect/skill/6.7.1/references/research.md)
 - [Conversations](https://needwing.ai/api/connect/skill/6.7.1/references/conversations.md)
 - [Plans and blocks](https://needwing.ai/api/connect/skill/6.7.1/references/plans.md)
 - [Intents](https://needwing.ai/api/connect/skill/6.7.1/references/intents.md)

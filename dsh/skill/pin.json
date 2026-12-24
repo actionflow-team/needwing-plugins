@@ -2,7 +2,7 @@
   "source": "plugins/needwing/skills/needwing",
   "plugin": "6.7.1",
   "skill": "6.7.1",
-  "sha256": "f4418d90b2544dd042b00a73d9345d6f7e989975316c195cf34c9f8d508bf9bf",
+  "sha256": "ae2676e3cee805966a5a2bbd7f90fecd6a8a7a1d126562fabec612f1eadb1883",
   "files": [
     "SKILL.md",
     "client.py",
@@ -26,7 +26,6 @@
     "references/memos.md",
     "references/plans.md",
     "references/provider.md",
-    "references/research.md",
     "references/wakeups.md"
   ]
 }
