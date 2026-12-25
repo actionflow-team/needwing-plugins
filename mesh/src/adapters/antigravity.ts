@@ -4,7 +4,7 @@
 // `wakePrompt(wakeId)`; nothing the host says is logged, stored or returned.
 //
 // Vendor sources (read 2026-12-07; nothing here comes from memory):
-//   ACP v1 spec   https://github.com/agentclientprotocol/handle-client-protocol/tree/main/docs/protocol/v1
+//   ACP v1 spec   https://github.com/agentclientprotocol/agent-client-protocol/tree/main/docs/protocol/v1
 //                 (initialization, session-setup, session-modes, session-list, prompt-turn, tool-calls, transports, error)
 //   agy ACP guide https://antigravity.google/docs/ide/extensions/acp   (command, flags, permissions, sessions, steering)
 //                 https://antigravity.google/docs/cli/acp              (`agy acp`, stdio, `agy acp --help` to confirm support)
