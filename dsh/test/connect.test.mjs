@@ -892,7 +892,7 @@ function mockModelSignIn(state, { outcome = "approved", handles = [], gone = fal
     if (url.pathname === "/v4/handles") {
       if (!init.method || init.method === "GET") return json({ handles });
       requests.creates.push(JSON.parse(init.body));
-      return json({ id: selected, name: "@0123", kind: "personal", is_default: true, created: true }, 201);
+      return json({ id: selected, name: "@0123", kind: "handle", is_default: true, created: true }, 201);
     }
     if (url.pathname === "/oauth/revoke") return new Response(null, { status: 200 });
     if (url.pathname === "/v4/inbox") {
@@ -1267,7 +1267,7 @@ test("a new handle is created without a name and then given the name the person 
   let renamed = json({ id: selected, name: "Tennis", updated_at: "2026-12-25T00:00:00Z" });
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push([init.method, new URL(url).pathname, JSON.parse(init.body), new Headers(init.headers).get("needwing-handle")]);
-    return init.method === "POST" ? json({ id: selected, name: "@0123", kind: "personal", created: true }, 201) : renamed.clone();
+    return init.method === "POST" ? json({ id: selected, name: "@0123", kind: "handle", created: true }, 201) : renamed.clone();
   });
   const grant = grantFromToken(origin, "verified", token);
   const signal = new AbortController().signal;

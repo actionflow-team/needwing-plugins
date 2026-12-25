@@ -388,7 +388,7 @@ export class AntigravityAdapter implements HostAdapter {
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
     this.spawnHost = options.spawn ?? defaultSpawn;
     this.probe = options.probe ?? defaultProbe(this.command, this.timing.probeMs);
-    this.clientVersion = options.clientVersion ?? "0.1.0";
+    this.clientVersion = options.clientVersion ?? "0.2.0";
     this.onEvent = options.onEvent;
   }
 

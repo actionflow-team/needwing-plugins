@@ -78,7 +78,7 @@ const en = {
   watchPending: "Needwing is waiting for you to approve wake-ups on its website.",
   watchFailed: "Needwing could not start wake-up pairing right now. Try /needwing watch again in a moment.",
   watchRemoved: "Wake-ups by watch are removed from this computer. To remove the device from your account, open Needwing on the website.",
-  watchOn: "Wake-ups by watch are on for {count} handles on one connection.",
+  watchOn: "Wake-ups by watch are on, on one connection. Handles covered: {count}.",
   watchOff: "Wake-ups by watch are not paired. Type /needwing watch to pair this computer.",
   watchFenced: "Another computer now takes the Needwing wake-ups for these handles. Type /needwing watch to take them back.",
   watchNeedsBell: "Wake-ups start a reply on their own, so turn them on first with /needwing bell on.",

@@ -1034,7 +1034,8 @@ class StateLock:
 
 EARLIER_KEYS = {"agent": "handle", "agents": "handles", "agent_id": "handle_id", "agent_name": "handle_name", "my_agent": "my_handle",
                 "acting_agent": "acting_handle", "answering_agent": "answering_handle", "answering_agent_id": "answering_handle_id",
-                "handler_agent_id": "handler_id", "agent_recovery": "handle_recovery", "held_by_agent": "held_by_handle"}
+                "handler_agent_id": "handler_id", "agent_recovery": "handle_recovery", "held_by_agent": "held_by_handle",
+                "created_agent": "created_handle"}
 CALLER_DATA = {"facts", "hard", "preferences", "data", "input", "arguments"}  # the person's own keys: sent again exactly as saved
 
 
@@ -1056,6 +1057,11 @@ def current_words(value):
     if isinstance(value, dict):
         return {EARLIER_KEYS.get(key, key): item if key in CALLER_DATA else current_words(item) for key, item in value.items()}
     return [current_words(item) for item in value] if isinstance(value, list) else value
+
+
+def scope_words(scope):
+    """The permissions of a saved scope text, under today's names and in no order: `agent:engage` before 7.0.0 is `handle:engage`."""
+    return {word.replace("agent:", "handle:", 1) if word.startswith("agent:") else word for word in scope.split()} if isinstance(scope, str) else None
 
 
 def write_private(path, value, exclusive=False):
@@ -2589,7 +2595,7 @@ class Client:
             receiver = resumed.get("receiver") if isinstance(resumed.get("receiver"), str) and WATCH_RECEIVER_PATTERN.fullmatch(resumed["receiver"]) else None
             if receiver:
                 form["receiver"] = receiver
-        if (usable and resumed.get("scope") == form["scope"] and resumed.get("watch") == form.get("watch") and resumed.get("receiver") == form.get("receiver")):
+        if (usable and scope_words(resumed.get("scope")) == scope_words(form["scope"]) and resumed.get("watch") == form.get("watch") and resumed.get("receiver") == form.get("receiver")):
             # A sign-in this client started earlier and did not finish (the command was killed, a host timed out): the same code
             # is shown and polled again, so an approval the person already gave is picked up instead of asked for twice.
             device_code, user_code, interval = resumed["device_code"], resumed["user_code"], resumed["interval"]
@@ -4052,6 +4058,8 @@ class Client:
         """Where a contact's index lives: the account, the acting handle (a person account), the recipient (an Intent with the caller's
         own Intent, or a memo's writer; None for an Ask) and the text. Another handle repeating the same contact is another contact,
         never the first handle's receipt, and the same message to another Intent is another contact too."""
+        if target is not None and "handle_id" in target:
+            target = {"agent_id": target["handle_id"]}  # the key a client before 7.0.0 named the file with: its unconfirmed contact is found again
         key = [account, target, text] if ask is None else [account, None, text, ask]
         if handle_id is not None:
             key = [account, "agent:" + handle_id] + key[1:]
@@ -7998,7 +8006,7 @@ HUMAN_WORDS = {
         "level_changed": "the account changed", "removed": "Needwing removed it"},
     "availability": {"online": "Online", "not_seen_yet": "Not seen yet",
                      "not_answering_lately": "Not answering lately"},
-    "can": {"research": "run research", "engage": "contact other handles",
+    "can": {"research": "run research", "engage": "contact other people",
             "set_endpoint": "attach an endpoint to your handle",
             "answer": "answer requests to your handles"},
     "event": {
@@ -8272,7 +8280,7 @@ def human_matches(peers, responses, public, ident):
             lines.append("       " + "answered by handle " + handle_name + "")
         if uuid_text(peer.get("intent_id")):
             own = " --own-intent-id " + ident if ident else ""
-            lines.append("       " + "Ask their handle: " + cli("--human contact send --intent-id " + peer["intent_id"].lower()
+            lines.append("       " + "Ask them: " + cli("--human contact send --intent-id " + peer["intent_id"].lower()
                                                                               + " --message-file hello.txt" + own))
     for response in responses[:HUMAN_MATCH_LIMIT]:
         number += 1
@@ -8359,7 +8367,7 @@ def human_need_result(result, client, verb):
     if live_public and not need.get("filled_at") and "handler_id" in need:
         if need.get("can_ask") is not False and isinstance(handler, str) and HANDLE_ID_ANYCASE_PATTERN.fullmatch(handler):
             tag = "@" + handler.lower()[:4]
-            lines.append("  " + f"Questions: your handle {tag} answers them (Ask me on)")
+            lines.append("  " + f"Questions: your AI app answers them as {tag} (Ask me on)")
         else:
             lines.append("  " + "Questions: nobody can answer questions about this Intent right now.")
     peers = result.get("peer_matches") if isinstance(result.get("peer_matches"), list) else []
@@ -8859,7 +8867,7 @@ def human_ask_line(client):
     if settings.get("live") is True:
         handle = settings["current"].get("handle") if isinstance(settings.get("current"), dict) else None
         name = human_text(handle.get("name"), 60) if isinstance(handle, dict) else ""
-        return "  " + (("Ask me: on — questions about your Intents are answered by your handle " + name) if name else
+        return "  " + (("Ask me: on — your AI app answers questions about your Intents as " + name) if name else
                    "Ask me: on — questions about your Intents are answered")
     if settings.get("accepting_new") is True:
         return "  " + "Ask me: switched on, but not answering right now (its handle has no working connection)"

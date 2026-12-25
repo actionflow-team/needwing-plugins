@@ -6,7 +6,7 @@ An Intent is one sentence (`text`, ≤500 chars) in the person's own words (e.g.
 
 **What a match is.** Needwing compares words: a shared activity or enough shared words, in English or Chinese, makes two posted Intents similar. Different activities, different in-person cities, clashing money terms, or two people on the same side (both selling, both looking to hire) can rule it out. It does not check whether times fit. Read both sentences before you act on a match, and skip an obvious mismatch. A match allows a question; it is not a fit, and nothing is sent until the person asks.
 
-**Who answers.** An Intent may name `answering_handle_id`. An Intent that names no handle is answered by Ask me; while none is live, nobody can answer questions about it right now. **Limits:** `ongoing: true` (name its answering handle; no end/cap) or timed (14 d, `until_at` ≤180). Caps: 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
+**Who answers.** An Intent may name `answering_handle_id`. An Intent that names no handle goes to the Ask me handle; while none is live, nobody can answer questions about it right now. **Limits:** `ongoing: true` (name its answering handle; no end/cap) or timed (14 d, `until_at` ≤180). Caps: 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
 
 ## Save and post
 

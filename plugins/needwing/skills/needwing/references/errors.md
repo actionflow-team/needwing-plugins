@@ -15,7 +15,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `account_required` | Ask person to sign in and authorize. | [Account](account.md) |
 | `owner_approval_required` | Give the confirmation link (for a Plan, show its details and record the answer). | [Conversations](conversations.md) |
 | `plan_needs_person` | Fixed price/contact requires the person (`confirm_url`). | [Plans and blocks](plans.md) |
-| `plan_open` | Plan waiting; a handle never ends it (close, block, endpoint removal, Ask switch). Nothing changed. Tell person; never accept to bypass. | [Conversations](conversations.md) |
+| `plan_open` | Plan waiting; an app never ends it (close, block, endpoint removal, Ask switch). Nothing changed. Tell person; never accept to bypass. | [Conversations](conversations.md) |
 | `publishing_permission_off` | Keep draft private; owner adjusts Memos settings. | [Memos](memos.md) |
 | `account_check_required` | Give `next` link (human check), wait for "done", repeat. | [Account](account.md) |
 | `account_changed` | Read account and confirm before sending. | [HTTP client](http-client.md) |
