@@ -34,6 +34,8 @@ export interface WatchHost {
   ownsLease(connection: string): Promise<boolean>;
   tick(): void;
   sessionMissing(): void;
+  /** Throws the reason when the service does not speak this plugin's contract. */
+  assertFits(): Promise<void>;
 }
 
 /**
@@ -134,6 +136,7 @@ export class WatchController {
     if (key?.connection === connectionId(grant) && this.fenced !== key.deviceId) return this.statusLine(key) ?? copy("watchOff");
     if (this.pairing && Date.now() < this.pairing.challenge.expiresAt) return copy("watchPending");
     if (this.host.settings()?.bell !== "on") return copy("watchNeedsBell");
+    await this.host.assertFits();
     const challenge = await beginWatchPairing(this.host.origin, receiverName(this.host.dir), "DeepSeek Harness", signal)
       .catch(() => undefined);
     if (!challenge) return copy("watchFailed");

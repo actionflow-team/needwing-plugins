@@ -22,7 +22,7 @@ const held = (signal) => new Promise((_resolve, reject) => {
 });
 
 /** Today's plugin on a copy of the saved state, against a service that answers under today's names only. */
-async function upgraded(t, name, { service = "7.0.0", expired = false, watch = false } = {}) {
+async function upgraded(t, name, { service = "7.0.0", expired = false, pending = false, watch = false } = {}) {
   let runtime;
   const { dir, work } = await scratch(t, () => runtime?.stop());
   await cp(fileURLToPath(new URL(`saved-0.4.10/${name}/state`, import.meta.url)), dir, { recursive: true });
@@ -32,6 +32,10 @@ async function upgraded(t, name, { service = "7.0.0", expired = false, watch = f
   const credentials = new MemoryCredentials();
   const records = await readSaved(name, "credentials.json");
   records.grant.payload.accessExpiresAt = Date.now() + (expired ? -1_000 : 3_600_000);
+  if (pending) {
+    records.grant.payload.accountPending = true;
+    delete records.grant.payload.accountId;
+  }
   await credentials.modifyRecord(GRANT_KEY, async () => records.grant);
   if (records.watch) await credentials.modifyRecord(WATCH_KEY, async () => records.watch);
   const version = { service, client: { current: service === "7.0.0" ? "7.0.0" : "6.7.0", minimum: service === "7.0.0" ? "7.0.0" : "6.2.0" } };
@@ -101,6 +105,7 @@ async function upgraded(t, name, { service = "7.0.0", expired = false, watch = f
     dir, credentials, requests, rows, version, messages, tools, logs,
     connected: () => until(() => tools.has("mcp__needwing__needwing_publish")),
     command: (input, chat) => runtime.command(input, chat, work, signal),
+    modelStatus: (chat) => runtime.modelAction("status", chat, work, signal),
     choose: (id) => runtime.guiAction({ action: "handle", id }, signal),
     call: (tool, args, chat) => tools.get(`mcp__needwing__${tool}`).execute(args, { signal, agent: { session: { id: chat } } }),
     actingIn: async (chat) => {
@@ -209,18 +214,32 @@ test("a person 0.4.10 had asked to choose is still asked, once, and the choice h
 });
 
 test("on the service before the update nothing saved is touched or lost, and the plugin goes on by itself afterwards", async (t) => {
-  const state = await upgraded(t, "in-use", { service: "6.0.0" });
-  await until(async () => (await state.command("status", "chat-one")).includes(copy("serviceOld")));
-  assert.deepEqual([...state.paths()], ["/v4/connect/version"], "only the version is asked");
-  assert.deepEqual(await state.file("connection.json"), await readSaved("in-use", "state/connection.json"));
-  assert.deepEqual(await state.file("inbox.json"), await readSaved("in-use", "state/inbox.json"));
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  Object.assign(state.version, { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } });
-  t.mock.timers.tick(61_000);
-  await state.connected();
-  assert.ok(!(await state.command("status", "chat-one")).includes(copy("serviceOld")));
-  assert.equal(await state.actingIn("chat-two"), studio);
-  assert.ok(!state.paths().has("/oauth/device_authorization"));
+  const cases = { "with a valid access token": {}, "after the access token ran out": { expired: true }, "with an account still to confirm": { pending: true } };
+  for (const [name, saved] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const state = await upgraded(t, "in-use", { service: "6.0.0", watch: true, ...saved });
+      const grant = await state.credentials.readRecord(GRANT_KEY);
+      await state.credentials.deleteRecord(WATCH_KEY); // So `watch` would start a pairing.
+      // Asked at once, before the first background check, and again after it: by the person, the model and the panel.
+      for (let round = 0; round < 2; round++) {
+        await assert.rejects(state.choose(studio), { message: "serviceOld" });
+        for (const input of ["handles", "watch"]) await assert.rejects(state.command(input, "chat-one"), { message: "serviceOld" });
+        assert.ok((await state.modelStatus("chat-one")).includes(copy("serviceOld")));
+        await until(async () => (await state.command("status", "chat-one")).includes(copy("serviceOld")));
+      }
+      assert.deepEqual([...state.paths()], ["/v4/connect/version"], "only the version is asked");
+      assert.deepEqual(await state.credentials.readRecord(GRANT_KEY), grant);
+      assert.deepEqual(await state.file("connection.json"), await readSaved("in-use", "state/connection.json"));
+      assert.deepEqual(await state.file("inbox.json"), await readSaved("in-use", "state/inbox.json"));
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      Object.assign(state.version, { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } });
+      t.mock.timers.tick(61_000);
+      await state.connected();
+      assert.ok(!(await state.command("status", "chat-one")).includes(copy("serviceOld")));
+      assert.equal(await state.actingIn("chat-two"), studio);
+      assert.ok(!state.paths().has("/oauth/device_authorization"));
+    });
+  }
 });
 
 test("a plugin stopped while it takes the inbox lease gives it back, so a reload in the same process goes on at once", async (t) => {

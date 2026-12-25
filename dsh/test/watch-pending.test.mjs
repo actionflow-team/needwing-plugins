@@ -163,7 +163,7 @@ async function controller(t, saved, quota) {
     dir, origin, signal: new AbortController().signal,
     ctx: { credentials, logger: { warn() {} }, sessionController: { async resolveAgent() { return { agent }; } }, sessions: { async flush() { return true; } } },
     copy: (await import("../lib/copy.js")).copyFor("en"), settings: () => settings,
-    grant: async () => signedIn, ownsLease: async () => true, tick() {}, sessionMissing() {},
+    grant: async () => signedIn, ownsLease: async () => true, tick() {}, sessionMissing() {}, async assertFits() {},
   };
   instance = new WatchController(host);
   await instance.sync(signedIn, settings);

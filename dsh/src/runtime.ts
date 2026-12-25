@@ -141,6 +141,7 @@ export class NeedwingRuntime {
       ownsLease: (connection) => this.lease.owns(connection),
       tick: () => this.tick(),
       sessionMissing: () => { this.issue = "sessionMissing"; this.tick(); },
+      assertFits: () => this.assertFits(),
     });
     this.bridge = new McpBridge(ctx, {
       dir: this.dir,
@@ -221,7 +222,7 @@ export class NeedwingRuntime {
         await this.ready;
         const grant = await this.grant();
         if (!grant || this.account?.id !== grant.accountId) this.account = undefined;
-        if (!this.account && grant?.state === "signed-in" && isHandleAccount(grant.accountLevel)) {
+        if (!this.account && grant?.state === "signed-in" && isHandleAccount(grant.accountLevel) && await this.serviceFits()) {
           await this.confirmAccount(grant, signal);
         }
         return { state: this.statusText(session, true) };
@@ -357,7 +358,7 @@ export class NeedwingRuntime {
         });
         return "";
       }
-      this.assertFits();
+      await this.assertFits();
       if (input.action === "read") {
         const settings = this.settings;
         if (!settings || !this.bridge.hasTool(mcpPublicName("needwing_inbox"), connectionId(grant))) {
@@ -509,6 +510,13 @@ export class NeedwingRuntime {
       await this.bridge.close();
       return;
     }
+    // Before the token refresh, the account read and everything else a saved connection sends.
+    if (grant.state !== "reconnect-needed" && !await this.serviceFits()) {
+      this.state = this.pending || grant.accountPending ? "devicePending" : stateLevel(grant.accountLevel);
+      await this.stopBackground();
+      await this.bridge.close();
+      return;
+    }
     if (grant.state === "refresh-uncertain" || (grant.state === "signed-in" && grant.accessExpiresAt <= Date.now() + 5_000)) {
       if (this.refreshNext <= Date.now()) {
         this.refreshNext = Date.now() + 1_000;
@@ -530,12 +538,6 @@ export class NeedwingRuntime {
       return;
     }
     if (grant.accountPending) { this.state = "devicePending"; return; }
-
-    if (!await this.serviceFits()) {
-      await this.stopBackground();
-      await this.bridge.close();
-      return;
-    }
 
     // Start the bookmark read and warm the bound session while the bridge connects.
     await this.syncBackground(grant);
@@ -798,7 +800,7 @@ export class NeedwingRuntime {
       case "handle": {
         if (!grant || grant.state !== "signed-in") throw new NeedwingError("reconnectNeeded");
         if (legacyTrial(grant)) return this.copy("trialEnded", { url: this.origin });
-        this.assertFits();
+        await this.assertFits();
         const current = await this.confirmAccount(grant) ?? grant;
         if (!isHandleAccount(current.accountLevel)) return this.copy("trialEnded", { url: this.origin });
         if (action === "handles" || !words.length) {
@@ -969,8 +971,8 @@ export class NeedwingRuntime {
   }
 
   /** Refuse what needs the service while it does not speak this plugin's contract, with that reason. */
-  private assertFits(): void {
-    if (this.version?.misfit) throw new NeedwingError(this.version.misfit);
+  private async assertFits(): Promise<void> {
+    if (!await this.serviceFits()) throw new NeedwingError(this.version?.misfit ?? "unavailable");
   }
 
   /**

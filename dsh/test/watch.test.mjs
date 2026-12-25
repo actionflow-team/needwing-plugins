@@ -295,6 +295,7 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
     ownsLease: async () => true,
     tick: () => { ticks += 1; },
     sessionMissing: () => warnings.push("session missing"),
+    assertFits: async () => undefined,
   });
   return { controller, credentials, chats, warnings, ticks: () => ticks, settings: current };
 }
