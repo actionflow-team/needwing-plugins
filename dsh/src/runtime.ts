@@ -840,7 +840,7 @@ export class NeedwingRuntime {
       if (!isHandleAccount(active.accountLevel)) throw new NeedwingError("busy");
       const { [session]: _notice, ...handleFallbacks } = settings.handleFallbacks ?? {};
       return { ...settings, ...(settings.handleFallbacks ? { handleFallbacks } : {}),
-        handles: { ...settings.handles, [session]: selected } };
+        handles: { ...settings.handles, [session]: { id: selected.id, name: selected.name } } };
     });
     if (this.issue === "handleRemoved") this.issue = undefined;
   }

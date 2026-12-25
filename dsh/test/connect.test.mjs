@@ -1317,6 +1317,9 @@ test("/needwing handles prints a handle's shareable link when present", async (t
   const text = await state.command("handles", "s1");
   assert.match(text, new RegExp(`Tennis \\(${selected}\\) — ${origin}/a/${selected}`));
   assert.match(text, new RegExp(`AI-News \\(${other}\\)(?! —)`));
+  // Choosing one saves its id and name only: a link can stop working, so it is always read fresh.
+  await state.command(`handle ${selected}`, "s1");
+  assert.deepEqual((await readJson(join(state.dir, "connection.json"))).handles.s1, { id: selected, name: "Tennis" });
 });
 
 test("the client contract the plugin speaks is the bundled client's version", async () => {
