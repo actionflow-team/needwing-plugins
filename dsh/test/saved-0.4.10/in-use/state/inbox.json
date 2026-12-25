@@ -1,0 +1,40 @@
+{
+  "cursors": {
+    "[\"99695c6d-68bf-4ae2-b03c-5f9ded897b14\",\"0123456789abcdef\",\"lane:opener\"]": "o.1234abcd.0",
+    "[\"99695c6d-68bf-4ae2-b03c-5f9ded897b14\",\"0123456789abcdef\",\"lane:answerer\"]": "a.1234abcd.11"
+  },
+  "sent": [],
+  "indexed": {
+    "connection": "99695c6d-68bf-4ae2-b03c-5f9ded897b14",
+    "generation": "b871f90d-efe4-4d8d-a738-2562a43353e2",
+    "count": 1
+  },
+  "pending": {
+    "target": {
+      "connection": "99695c6d-68bf-4ae2-b03c-5f9ded897b14",
+      "session": "chat-one",
+      "agent": "0123456789abcdef",
+      "generation": "b871f90d-efe4-4d8d-a738-2562a43353e2"
+    },
+    "queue": 0,
+    "delivery": {
+      "target": {
+        "connection": "99695c6d-68bf-4ae2-b03c-5f9ded897b14",
+        "session": "chat-one",
+        "agent": "0123456789abcdef",
+        "generation": "b871f90d-efe4-4d8d-a738-2562a43353e2"
+      },
+      "count": 1,
+      "upto": 1,
+      "details": {
+        "lanes": [
+          "answerer"
+        ],
+        "messages": 1,
+        "plans": 0,
+        "matches": 0,
+        "responses": 0
+      }
+    }
+  }
+}

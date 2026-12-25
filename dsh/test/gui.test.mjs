@@ -40,7 +40,7 @@ test("maps pending, expired, connected and reconnect states without private auth
 
 test("the waiter keeps only row metadata and acknowledgments affect only the accepted lane and epoch", async (t) => {
   const { dir } = await scratch(t);
-  const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
+  const target = { connection: "connection", handle: "handle", generation: "generation", session: "" };
   const options = { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} };
   const journal = new BellJournal({ logger: { warn() {} } }, dir, () => "", target, options);
   const openPage = parsePage({
@@ -68,22 +68,22 @@ test("the waiter keeps only row metadata and acknowledgments affect only the acc
   const file = await readJson(join(dir, "inbox.json"));
   assert.equal(file.pending, undefined);
   assert.doesNotMatch(JSON.stringify(file), /PRIVATE MESSAGE|content/);
-  const listed = await unreadInbox(dir, "connection", "agent");
+  const listed = await unreadInbox(dir, "connection", "handle");
   // System entries like `replied` are excluded; only messages from the other side, plans to answer, and new matches/responses count.
   assert.equal(listed.unread, 3);
   assert.doesNotMatch(JSON.stringify(listed.rows), /PRIVATE MESSAGE|content|"who"|"topic"|"pos"|"cursor"|"seq"|1f0e2d3c/);
   assert.equal((await unreadInbox(dir, "connection", "another-agent")).unread, 0);
-  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.ffffabcd.4" });
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 3);
-  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.1234abcd.3" });
-  await acknowledgeInbox(dir, "connection", "agent", { lane: "intent_requester" }, { pos: "9007199254740993" });
+  await acknowledgeInbox(dir, "connection", "handle", {}, { cursor: "o.ffffabcd.4" });
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 3);
+  await acknowledgeInbox(dir, "connection", "handle", {}, { cursor: "o.1234abcd.3" });
+  await acknowledgeInbox(dir, "connection", "handle", { lane: "intent_requester" }, { pos: "9007199254740993" });
   await journal.record(openPage, "lane:opener"); // A late waiter page must not bring a receipt back.
   await journal.record(news, "lane:intent_requester");
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 1);
   await journal.reseed("lane:opener");
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 1);
   await clearInbox(dir, "connection", true);
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 0);
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 0);
   await journal.stop();
 });
 
@@ -100,7 +100,7 @@ test("a row says who wrote the entry and what it is, read from what a Needwing 6
   const rows = inboxRows({ lane: "opener", next: "o.1234abcd.17", has_more: false, items: [
     wireEntry(1, 1, "system", "system", "system", { event: "awaiting_reply" }, { size_bytes: 22 }),
     wireEntry(2, 2, "system", "system", "system", { event: "ask_context", detail: { entry: "profile", untrusted: true,
-      receiver_profile: { public_name: "@abcd1234" }, answering_agent_name: "@ab12" } }, { size_bytes: 254 }),
+      receiver_profile: { public_name: "@abcd1234" }, answering_handle_name: "@ab12" } }, { size_bytes: 254 }),
     wireEntry(3, 3, "message", "opener", "agent", { parts: [{ kind: "text", text: "Looking for a quiet venue for 12 people" }] }, { size_bytes: 154 }),
     wireEntry(4, 4, "system", "system", "system", { event: "replied" }, { size_bytes: 20 }),
     wireEntry(5, 5, "system", "system", "system", { event: "ask_safety_notice", detail: { en: "This is an Agent answering.", zh: "这是 Agent 在回答。" } },
@@ -157,15 +157,15 @@ test("a row says who wrote the entry and what it is, read from what a Needwing 6
     time: Date.parse("2026-01-01T15:30:00Z"), conversation: "1f0e2d3c-4b5a-4968-8777-66554433aabb", seq: 16 });
   assert.deepEqual(rows[17], { pos: "41", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match",
     time: Date.parse("2026-01-01T15:40:00Z"), intentId: "0b1c2d3e", peerIntentId: "0b1c2d3f" });
-  // Of an entry only who wrote it, what it is, when, and the conversation/match IDs (which tell what the Agent read) reach a row.
-  // (`side` is always present, undefined for a system entry or Intent news, as the index reads it to skip the Agent's own entries.)
+  // Of an entry only who wrote it, what it is, when, and the conversation/match IDs (which tell what the handle read) reach a row.
+  // (`side` is always present, undefined for a system entry or Intent news, as the index reads it to skip the handle's own entries.)
   for (const row of rows) assert.deepEqual(Object.keys(row).filter((key) => !["pos", "cursor", "lane", "kind", "side", "from", "about", "time", "conversation", "seq", "intentId", "peerIntentId"].includes(key)), []);
-  assert.doesNotMatch(JSON.stringify(rows), /quiet venue|room on Friday|Consultation|@ab12|@abcd1234|This is an Agent|Written on the website|opener_ended|"who"|"topic"/);
+  assert.doesNotMatch(JSON.stringify(rows), /quiet venue|room on Friday|Consultation|@ab12|@abcd1234|This is a handle|Written on the website|opener_ended|"who"|"topic"/);
 });
 
 test("many waiter pages retain 100 display rows, exact sparse receipts and a cached snapshot", async (t) => {
   const { dir } = await scratch(t);
-  const target = { connection: "connection", agent: "agent", generation: "generation", session: "" };
+  const target = { connection: "connection", handle: "handle", generation: "generation", session: "" };
   const journal = new BellJournal({ logger: { warn() {} } }, dir, () => "", target,
     { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} });
   const reader = new InboxProjection(dir);
@@ -178,31 +178,31 @@ test("many waiter pages retain 100 display rows, exact sparse receipts and a cac
     await journal.record(page);
     if (offset === 3_900) await journal.record(page);
   }
-  const snapshot = reader.read("connection", "agent");
+  const snapshot = reader.read("connection", "handle");
   assert.equal(snapshot.unread, 4_000);
   assert.equal(snapshot.rows.length, 100);
   assert.equal(snapshot.rows[0].topic, "3999");
-  for (let check = 0; check < 50; check++) assert.strictEqual(reader.read("connection", "agent"), snapshot);
+  for (let check = 0; check < 50; check++) assert.strictEqual(reader.read("connection", "handle"), snapshot);
   assert.ok((await stat(join(dir, "inbox.json"))).size < 1024);
   const db = new DatabaseSync(join(dir, "inbox-index.sqlite"), { readOnly: true });
   try {
     assert.equal(db.prepare("SELECT count(*) AS count FROM display").get().count, 100);
     assert.equal(db.prepare("SELECT count(*) AS count FROM receipt").get().count, 4_000);
   } finally { db.close(); }
-  await acknowledgeInbox(dir, "connection", "agent", {}, { cursor: "o.1234abcd.6001" });
-  const partial = reader.read("connection", "agent");
+  await acknowledgeInbox(dir, "connection", "handle", {}, { cursor: "o.1234abcd.6001" });
+  const partial = reader.read("connection", "handle");
   assert.equal(partial.unread, 2_000);
   assert.equal(partial.rows.length, 100);
-  assert.strictEqual(reader.read("connection", "agent"), partial);
+  assert.strictEqual(reader.read("connection", "handle"), partial);
   await journal.reseed();
-  assert.equal(reader.read("connection", "agent").unread, 0);
+  assert.equal(reader.read("connection", "handle").unread, 0);
   await journal.stop();
 });
 
 test("the D2 upgrade discards legacy conversation positions while preserving Intent news", async (t) => {
   const { dir } = await scratch(t);
   const path = join(dir, "inbox.json");
-  const key = JSON.stringify(["connection", "agent", ""]);
+  const key = JSON.stringify(["connection", "handle", ""]);
   const cursors = { [key]: { since: 5, need: {} } };
   const old = { cursors, sent: [], unread: { [key]: [
     { pos: "4", kind: "message" },
@@ -215,11 +215,11 @@ test("the D2 upgrade discards legacy conversation positions while preserving Int
   await writeJson(path, old);
   await migrateUnreadInbox(dir);
   assert.deepEqual(await readJson(path), { cursors, sent: [] });
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
-  assert.equal((await unreadInbox(dir, "connection", "agent")).rows[0].kind, "need");
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 1);
+  assert.equal((await unreadInbox(dir, "connection", "handle")).rows[0].kind, "need");
   await writeJson(path, old); // Interruption after committing the index, before replacing the JSON.
   await migrateUnreadInbox(dir);
-  assert.equal((await unreadInbox(dir, "connection", "agent")).unread, 1);
+  assert.equal((await unreadInbox(dir, "connection", "handle")).unread, 1);
 });
 
 test("the GUI route validates bounded, exclusive browser actions", async () => {
@@ -231,7 +231,7 @@ test("the GUI route validates bounded, exclusive browser actions", async () => {
   for (const input of [
     { action: "connect", session: "a-session" }, { action: "connect" }, { action: "read", session: "a-session", requestId: "a".repeat(32) },
     { action: "alerts", value: true }, { action: "autoReply", value: false, session: "a-session" },
-    { action: "agents" }, { action: "agent", id: "abc123" }, { action: "disconnect", confirmed: true },
+    { action: "handles" }, { action: "handle", id: "abc123" }, { action: "disconnect", confirmed: true },
   ]) {
     const reply = await submit(JSON.stringify({ ...input, text: "untrusted extra field" }));
     assert.equal(reply.status, 200);
@@ -241,7 +241,7 @@ test("the GUI route validates bounded, exclusive browser actions", async () => {
   }
   for (const input of [
     { action: "disconnect" }, { action: "verify", code }, { action: "read" }, { action: "alerts", value: "false" },
-    { action: "agent", id: "new", session: "a-session" }, { action: "connect", session: "../chat" },
+    { action: "handle", id: "new", session: "a-session" }, { action: "connect", session: "../chat" },
   ]) assert.equal((await submit(JSON.stringify(input))).status, 400);
   assert.equal((await submit("not valid{")).status, 400);
   assert.equal((await submit("x".repeat(2049))).status, 413);
@@ -777,7 +777,7 @@ test("the update-required banner omits Get a new code, and the Plugins page omit
     assert.ok(!cardText.includes(newCode), `${language}: card omits Get a new code`);
     card.unmount();
 
-    client.publish({ auth: "connected", online: true, issue: "unsupported", account: "a***@b***.com", agent: "Assistant" });
+    client.publish({ auth: "connected", online: true, issue: "unsupported", account: "a***@b***.com", handle: "Assistant" });
     const panel = client.mount("sidebar.right.pane.tab", { sessionId: "chat" });
     assert.ok(JSON.stringify(panel.tree).includes(updateText), `${language}: panel shows update steps`);
     panel.unmount();

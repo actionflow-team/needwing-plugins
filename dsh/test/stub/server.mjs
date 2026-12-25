@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 const port = Number(process.env.STUB_PORT ?? 18931);
 const origin = `http://127.0.0.1:${port}`;
 const resource = `${origin}/mcp`;
-const scope = "research engage agent:register agent:engage";
+const scope = "research engage handle:register handle:engage";
 const clientId = "needwing-agent";
 const GRACE_MS = 60_000;
 
@@ -44,7 +44,7 @@ function issue(body) {
   const expiresIn = Number(body.expires_in ?? 30);
   grant = {
     level,
-    agent: typeof body.agent === "string" ? body.agent : undefined,
+    handle: typeof body.handle === "string" ? body.handle : undefined,
     access: token(),
     refresh: token(),
     accessExpiresAt: Date.now() + expiresIn * 1000,
@@ -65,7 +65,7 @@ function tokenBody(current, expiresIn) {
     resource,
     client_id: clientId,
     level: current.level,
-    ...(current.agent !== undefined ? { agent: current.agent } : {}),
+    ...(current.handle !== undefined ? { handle: current.handle } : {}),
   };
 }
 
@@ -168,7 +168,7 @@ function page(query) {
     items,
     next_pos: nextPos,
     has_more: visible.length > limit,
-    acting_agent: grant?.agent !== undefined ? { id: grant.agent, name: null } : null,
+    acting_handle: grant?.handle !== undefined ? { id: grant.handle, name: null } : null,
   };
   if (includeNews) {
     const lanes = ["intent_requester"];
@@ -191,15 +191,15 @@ function page(query) {
 const tools = [
   {
     name: "stub_echo",
-    description: "Echo a note. Closed schema with no agent field.",
+    description: "Echo a note. Closed schema with no handle field.",
     inputSchema: { type: "object", properties: { note: { type: "string" } }, required: ["note"], additionalProperties: false },
   },
   {
     name: "stub_agent_ping",
-    description: "Ping as an Agent. Closed schema with an agent field.",
+    description: "Ping as a handle. Closed schema with a handle field.",
     inputSchema: {
       type: "object",
-      properties: { agent: { type: "string" }, note: { type: "string" } },
+      properties: { handle: { type: "string" }, note: { type: "string" } },
       required: ["note"],
       additionalProperties: false,
     },
@@ -243,9 +243,9 @@ function mcp(message) {
         return { status: 200, body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `rejected extra property ${key}` }], isError: true } } };
       }
     }
-    const agent = Object.prototype.hasOwnProperty.call(args, "agent") ? String(args.agent) : "none";
+    const handle = Object.prototype.hasOwnProperty.call(args, "handle") ? String(args.handle) : "none";
     const note = typeof args.note === "string" ? args.note : "";
-    return { status: 200, body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `note=${note} agent=${agent}` }], isError: false } } };
+    return { status: 200, body: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `note=${note} handle=${handle}` }], isError: false } } };
   }
   return { status: 200, body: { jsonrpc: "2.0", id, error: { code: -32601, message: "method not found" } } };
 }

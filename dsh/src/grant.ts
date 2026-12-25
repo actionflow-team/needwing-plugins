@@ -24,7 +24,6 @@ export interface GrantPayload {
   accountPending?: boolean;
   enrollmentId?: string;
   disconnecting?: { id: string; pid: number; host: string; until: number };
-  agentId?: string;
   connectionId?: string;
   tokenGeneration?: string;
   /**
@@ -46,7 +45,8 @@ export function asGrant(record: CredentialRecord | undefined): GrantPayload | un
   if (!isLevel(value.accountLevel)) return undefined;
   // A legacy trial's pending move to an account is not read any more: it is dropped here, as the next account read used to.
   const { movePendingUntil: _move, ...grant } = value as Partial<GrantPayload> & { movePendingUntil?: number };
-  return grant as GrantPayload;
+  // Up to 0.4.x the two handle scopes were stored as `agent:*`. The permission is the same, so it is read under today's name.
+  return { ...grant, scope: typeof grant.scope === "string" ? grant.scope.replace(/\bagent:(register|engage)\b/g, "handle:$1") : grant.scope } as GrantPayload;
 }
 
 /** The grant as installed: the one-time "Wake it" label is dropped. */
@@ -64,7 +64,7 @@ export function connectionId(payload: GrantPayload): string {
   return payload.connectionId ?? createHash("sha256").update(payload.refreshToken).digest("hex");
 }
 
-export function isAgentAccount(level: unknown): boolean {
+export function isHandleAccount(level: unknown): boolean {
   return level === "limited" || level === "verified";
 }
 

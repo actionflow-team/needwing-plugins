@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { readFile, readdir } from "node:fs/promises";
 import { NeedwingRuntime } from "../lib/runtime.js";
 import { apply } from "../lib/index.js";
-import { PENDING_KEY, accountAgents, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
+import { PENDING_KEY, accountHandles, createHandle, activateLink, beginChallenge, grantFromToken, readPending, savePending } from "../lib/connect.js";
 import { copyFor } from "../lib/copy.js";
 import { appendAccountCheck, sameOriginText } from "../lib/mcp-bridge.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
@@ -14,7 +14,7 @@ import { CLIENT_CONTRACT, checkServiceVersion, serviceSupported } from "../lib/h
 import { readJson, writeJson } from "../lib/state.js";
 import { WATCH_KEY, asWatchKey, watchKeyRecord } from "../lib/watch-pair.js";
 import { json, MemoryCredentials, scratch, until } from "./support/fixture.mjs";
-import { accountPublish, publish6, setup6, inbox6, inboxAck6, accountSetup, accountSetupLegacyCode, trialSetup } from "./support/setup-listings.mjs";
+import { accountPublish, publish7, setup7, inbox7, inboxAck7, accountSetup, accountSetupLegacyCode, trialSetup } from "./support/setup-listings.mjs";
 
 const origin = "https://127.0.0.1:4567";
 const session = "session-tests";
@@ -66,7 +66,7 @@ async function fixture(t, locale = "en") {
     command: (input, id = session) => runtime.command(input, id, work, signal),
     model: (action, id = session, cwd = work, renewed = false) => runtime.modelAction(action, id, cwd, signal, renewed, { session: { id } }),
     call: (name, args = {}, id = session) => tools.get("mcp__needwing__" + name).execute(args, { signal, agent: { session: { id } } }),
-    mock(handle, respondToMcp, publishedTools = toolNames, versionBody = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } }) {
+    mock(handle, respondToMcp, publishedTools = toolNames, versionBody = { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } }) {
       t.mock.method(globalThis, "fetch", async (url, init) => {
         switch (url.pathname) {
           case "/v4/connect/version": return json(versionBody);
@@ -75,10 +75,10 @@ async function fixture(t, locale = "en") {
             const rpc = typeof init?.body === "string" ? JSON.parse(init.body) : null;
             if (!rpc || rpc.id === undefined) return new Response(null, { status: 202 });
             let result;
-            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "6.0.0" } };
+            if (rpc.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "needwing", version: "7.0.0" } };
             // An entry is a tool name or the listed tool object itself.
             if (rpc.method === "tools/list") result = { tools: publishedTools.map((entry) => typeof entry !== "string" ? entry
-              : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { agent: { type: "string" } } } }) };
+              : entry === setupTool.name ? setupTool : { name: entry, inputSchema: { type: "object", properties: { handle: { type: "string" } } } }) };
             if (rpc.method === "tools/call") {
               const response = respondToMcp?.(rpc, init);
               if (response) return response;
@@ -133,7 +133,7 @@ test("the bridge exposes every tool named by the bundled references except Claud
   const state = await fixture(t);
   const retired = [
     "needwing_pennets", "needwing_pennet_write", "needwing_pennet_publish",
-    "needwing_account_access", "needwing_agents", "needwing_card", "needwing_card_publish",
+    "needwing_account_access", "needwing_handles", "needwing_card", "needwing_card_publish",
     "needwing_wakeup", "needwing_memo_write", "needwing_memo_publish",
     // Retired by the Needwing 4.0.0 surface.
     "needwing_unpublish", "needwing_wakeup_status",
@@ -145,16 +145,16 @@ test("the bridge exposes every tool named by the bundled references except Claud
   assert.deepEqual(exposed, [...tableTools].filter((name) => !notForDsh.has(name)).sort());
 });
 
-test("Memo tools reach MCP with the session Agent for mutations and private reads", async (t) => {
+test("Memo tools reach MCP with the session handle for mutations and private reads", async (t) => {
   const state = await fixture(t);
   const memos = ["needwing_memos", "needwing_memo_edit", "needwing_publish"];
   state.mock((url) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    assert.equal(url.pathname, "/v4/agents");
-    return json({ agents: [{ id: selected, name: "Chosen" }] });
+    assert.equal(url.pathname, "/v4/handles");
+    return json({ handles: [{ id: selected, name: "Chosen" }] });
   }, undefined, [...toolNames, ...memos]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   for (const name of memos) assert.ok(state.tools.has("mcp__needwing__" + name), `${name} is exposed`);
   for (const [name, args] of [
@@ -164,12 +164,12 @@ test("Memo tools reach MCP with the session Agent for mutations and private read
     ["needwing_publish", { action: "memo_publish", memo_id: "memo-one", expected_revision: 3 }],
   ]) {
     await state.call(name, args);
-    assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, agent: selected } });
+    assert.deepEqual(state.calls.at(-1), { name, arguments: { ...args, handle: selected } });
   }
   await state.call("needwing_memos", { view: "search", q: "public" });
   assert.deepEqual(state.calls.at(-1).arguments, { view: "search", q: "public" });
   const count = state.calls.length;
-  await assert.rejects(state.call("needwing_memo_edit", { action: "draft", agent: "different" }), /Omit the agent argument/);
+  await assert.rejects(state.call("needwing_memo_edit", { action: "draft", handle: "different" }), /Omit the handle argument/);
   assert.equal(state.calls.length, count, "an override never reaches the service");
 });
 
@@ -234,11 +234,11 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   const acknowledgments = [];
   state.mock((url) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    assert.equal(url.pathname, "/v4/agents");
-    return json({ agents: [{ id: selected, name: "Chosen" }] });
+    assert.equal(url.pathname, "/v4/handles");
+    return json({ handles: [{ id: selected, name: "Chosen" }] });
   }, (rpc) => {
     const { name, arguments: args } = rpc.params;
-    assert.equal(args.agent, selected);
+    assert.equal(args.handle, selected);
     const items = rows.slice(rows.findIndex(({ cursor }) => cursor === bookmark) + 1);
     let data;
     if (name === "needwing_inbox") {
@@ -261,28 +261,28 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
     return json({ jsonrpc: "2.0", id: rpc.id, result: {
       content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data,
     } });
-  }, [...toolNames.filter((name) => name !== "needwing_inbox"), inbox6, inboxAck6]);
+  }, [...toolNames.filter((name) => name !== "needwing_inbox"), inbox7, inboxAck7]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_inbox_ack"));
 
   const description = state.tools.get("mcp__needwing__needwing_inbox_ack").description;
   assert.match(description, /user-visible assistant text before calling this tool in the same turn/);
   assert.match(description, /marked as read only after this tool confirms success/);
-  assert.match(description, /same acting Agent and Needwing connection.*exact cursor/);
+  assert.match(description, /same acting handle and Needwing connection.*exact cursor/);
   assert.match(description, /matching lane from the read/);
   assert.match(description, /Use next only if you handled the whole page/);
   assert.match(description, /decimal-string pos.*Stop after one refusal/);
   assert.match(copyFor("zh-CN")("inboxAck"), /同一个 Needwing 连接.*原始 cursor.*十进制字符串 pos.*失败一次就停止/);
   assert.match(copyFor("zh-CN")("inboxAck"), /先发出用户能看到的消息摘要，再在同一轮调用本工具/);
   assert.match(copyFor("zh-CN")("inboxAck"), /等本工具返回成功后，再告诉用户条目已标记为已读/);
-  assert.match(instructions, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
+  assert.match(instructions, /Keep handle IDs, including short @-labels, out of all replies unless the person asks for the ID/);
   assert.match(instructions, /marked as read only after the acknowledgment tool confirms success/);
   const inboxDescription = state.tools.get("mcp__needwing__needwing_inbox").description;
   assert.match(inboxDescription, /Pass lane for new \(the default\) and headlines/);
-  assert.match(inboxDescription, /Keep Agent IDs and short @-labels out of your reply unless the person asks for the ID/);
+  assert.match(inboxDescription, /Keep handle IDs and short @-labels out of your reply unless the person asks for the ID/);
   for (const key of ["sessionBinding", "inboxBinding"]) {
-    assert.match(copyFor("zh-CN")(key), /仅当用户询问 Agent ID 时，才在回复中提及 Agent ID 或带 @ 的短标识/);
+    assert.match(copyFor("zh-CN")(key), /仅当用户询问 Handle ID 时，才在回复中提及 Handle ID 或带 @ 的短标识/);
   }
   assert.match(copyFor("zh-CN")("sessionBinding"), /等确认工具返回成功后，再告诉用户条目已标记为已读/);
 
@@ -301,11 +301,11 @@ test("inbox previews preserve receipts and acknowledging a handled prefix leaves
   assert.deepEqual(acknowledgments, []);
   const result = await state.call("needwing_inbox_ack", { cursor: handled.at(-1).cursor, lane: "answerer" });
   assert.equal(result.structuredContent.cursor, position(17));
-  assert.deepEqual(acknowledgments, [{ cursor: position(17), lane: "answerer", agent: selected }]);
+  assert.deepEqual(acknowledgments, [{ cursor: position(17), lane: "answerer", handle: selected }]);
   assert.deepEqual((await read()).structuredContent.items, [rows.at(-1)]);
   const cursorOnly = await state.call("needwing_inbox_ack", { cursor: position(24) });
   assert.equal(cursorOnly.structuredContent.cursor, position(24));
-  assert.deepEqual(acknowledgments.at(-1), { cursor: position(24), agent: selected });
+  assert.deepEqual(acknowledgments.at(-1), { cursor: position(24), handle: selected });
 });
 
 test("a scoped connection polls only its authorized inbox lanes", async (t) => {
@@ -313,18 +313,18 @@ test("a scoped connection polls only its authorized inbox lanes", async (t) => {
   const lanes = new Set();
   state.mock((url, init) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    if (url.pathname === "/v4/agents") return json({ agents: [{ id: selected, name: "Chosen" }] });
+    if (url.pathname === "/v4/handles") return json({ handles: [{ id: selected, name: "Chosen" }] });
     assert.equal(url.pathname, "/v4/inbox");
     lanes.add(url.searchParams.get("lane"));
     return new Promise((_resolve, reject) => {
       if (init.signal.aborted) reject(init.signal.reason);
       else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
     });
-  }, undefined, [inbox6]);
+  }, undefined, [inbox7]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", {
     ...token, scope: "research engage",
   })));
-  await state.runtime.guiAction({ action: "agent", id: selected }, new AbortController().signal);
+  await state.runtime.guiAction({ action: "handle", id: selected }, new AbortController().signal);
   await state.runtime.guiAction({ action: "alerts", value: true }, new AbortController().signal);
   await until(() => lanes.size >= 2);
   assert.deepEqual([...lanes].sort(), ["intent_requester", "opener"]);
@@ -375,7 +375,7 @@ function storedTrial() {
 test("a stored trial connection is left alone: nothing is sent for it, and it points to the website", async (t) => {
   const state = await fixture(t);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(storedTrial()));
-  const { agent } = mockModelSignIn(state, { agents: [{ id: selected, name: "Chosen" }] });
+  const { agent } = mockModelSignIn(state, { handles: [{ id: selected, name: "Chosen" }] });
   agent.status = "idle";
   const requests = watchRequests(t);
   await until(() => state.runtime.statusText().includes("old Needwing trial connection"));
@@ -388,13 +388,13 @@ test("a stored trial connection is left alone: nothing is sent for it, and it po
   assert.match(await state.model("sign_in"), new RegExp(`old Needwing trial connection.*website: ${origin}`));
   // Every other command and panel action says the same and sends nothing, with no refresh of the expired trial token either.
   const trialWords = /old Needwing trial connection.*website: https:\/\/127\.0\.0\.1:4567/;
-  for (const input of ["connect", "agents", `agent ${selected}`, "publish-offer " + offerLine]) {
+  for (const input of ["connect", "handles", `handle ${selected}`, "publish-offer " + offerLine]) {
     assert.match(await state.command(input), trialWords, input);
   }
   process.env.NEEDWING_PUSH_DSH_WATCH = "1";
   t.after(() => { delete process.env.NEEDWING_PUSH_DSH_WATCH; });
   assert.match(await state.command("watch"), trialWords);
-  for (const action of [{ action: "agents" }, { action: "alerts", value: true }, { action: "autoReply", value: true, session }]) {
+  for (const action of [{ action: "handles" }, { action: "alerts", value: true }, { action: "autoReply", value: true, session }]) {
     await assert.rejects(state.runtime.guiAction(action, new AbortController().signal),
       (error) => error.copyKey === "trialEnded" && error.details?.url === origin);
   }
@@ -667,7 +667,7 @@ async function boundBell(t) {
   const state = await fixture(t);
   const controllerCalls = [];
   const messages = [];
-  const otherAgent = "abcdef0123456789";
+  const otherHandle = "abcdef0123456789";
   state.ctx.sessionController = { async resolveAgent(id) {
     controllerCalls.push(id);
     return { agent: {
@@ -677,8 +677,8 @@ async function boundBell(t) {
   state.ctx.sessions = { async flush() { return true; } };
   state.mock((url, init) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    if (url.pathname === "/v4/agents") return json({ agents: [
-      { id: selected, name: "Chosen" }, { id: otherAgent, name: "Other" },
+    if (url.pathname === "/v4/handles") return json({ handles: [
+      { id: selected, name: "Chosen" }, { id: otherHandle, name: "Other" },
     ] });
     if (url.pathname === "/v4/inbox") return new Promise((_resolve, reject) => {
       if (init.signal.aborted) reject(init.signal.reason);
@@ -690,7 +690,7 @@ async function boundBell(t) {
     ...grantFromToken(origin, "verified", token), accountId: "person-one",
   }));
   await state.command("session");
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await state.command("bell on");
   await until(() => controllerCalls.length > 0 && state.tools.has("mcp__needwing__needwing_inbox"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -700,9 +700,9 @@ async function boundBell(t) {
   const journal = () => readJson(journalFile);
   const { connection, generation } = await settings();
   return {
-    ...state, otherAgent, messages, settings, journal,
+    ...state, otherHandle, messages, settings, journal,
     seed: async (pending, sent = []) => {
-      const target = { connection, generation, session, agent: selected };
+      const target = { connection, generation, session, handle: selected };
       const key = JSON.stringify([connection, selected, ""]);
       const file = { cursors: { [key]: { since: 8, need: {} } }, pending: { target, ...pending(target) }, sent };
       await writeJson(journalFile, file, true);
@@ -717,15 +717,15 @@ test("unchanged bell commands retain pending delivery and its message ID while t
   const pending = await state.seed((target) => ({
     queue: 2, delivery: { target, count: 6, messageId: "already-reserved-message" },
   }));
-  const commands = [["bell on"], ["session"], ["agent " + selected], ["agent " + state.otherAgent, "session-other"]];
+  const commands = [["bell on"], ["session"], ["handle " + selected], ["handle " + state.otherHandle, "session-other"]];
   for (const [input, id] of commands) {
     await state.command(input, id);
     assert.equal((await state.settings()).generation, before.generation, input);
     assert.deepEqual(await state.journal(), pending, input);
   }
-  assert.equal((await state.settings()).agents["session-other"].id, state.otherAgent);
+  assert.equal((await state.settings()).handles["session-other"].id, state.otherHandle);
   assert.deepEqual(state.messages, []);
-  await state.command("agent " + state.otherAgent);
+  await state.command("handle " + state.otherHandle);
   assert.notEqual((await state.settings()).generation, before.generation);
   assert.deepEqual(await state.journal(), { cursors: pending.cursors, sent: [] });
 });
@@ -781,7 +781,7 @@ test("the signed-out plugin projects DSH setup guidance ahead of the pinned skil
   assert.match(preamble, /Keep a quick inbox preview read-only/);
   assert.match(preamble, /give the person a visible summary first\. Then acknowledge only the contiguous inbox entries you presented/);
   assert.match(preamble, /marked as read only after the acknowledgment tool confirms success/);
-  assert.match(preamble, /Keep Agent IDs, including short @-labels, out of all replies unless the person asks for the ID/);
+  assert.match(preamble, /Keep handle IDs, including short @-labels, out of all replies unless the person asks for the ID/);
   assert.match(preamble, /skip the standalone setup below, including `client\.py`/);
 });
 
@@ -826,7 +826,7 @@ test("missing browser Connection or Fetch routes leave the chat plugin operation
 test("model bell requests wait for a host choice and a refusal never writes settings", async (t) => {
   const state = await fixture(t);
   const settings = () => readJson(join(state.dir, "connection.json"));
-  mockModelSignIn(state, { agents: [{ id: selected, name: "Default", is_default: true }] });
+  mockModelSignIn(state, { handles: [{ id: selected, name: "Default", is_default: true }] });
   await state.model("sign_in");
   await until(() => state.credentials.readRecord(GRANT_KEY));
   const original = await until(settings);
@@ -857,7 +857,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   assert.deepEqual({ ...(await settings()), generation: enabled.generation }, { ...enabled, bell: "off", alerts: false });
 });
 
-function mockModelSignIn(state, { outcome = "approved", agents = [], gone = false, completeUrl, inbox, respondToMcp, watch, wake } = {}) {
+function mockModelSignIn(state, { outcome = "approved", handles = [], gone = false, completeUrl, inbox, respondToMcp, watch, wake } = {}) {
   const messages = [];
   const sources = [];
   const resolved = [];
@@ -889,10 +889,10 @@ function mockModelSignIn(state, { outcome = "approved", agents = [], gone = fals
       return outcome === "approved" ? json({ ...token, ...(wake !== undefined ? { needwing_wake: wake } : {}) }) : json({ error: "access_denied" }, 400);
     }
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "private-account", email: "private@example.test" });
-    if (url.pathname === "/v4/agents") {
-      if (!init.method || init.method === "GET") return json({ agents });
+    if (url.pathname === "/v4/handles") {
+      if (!init.method || init.method === "GET") return json({ handles });
       requests.creates.push(JSON.parse(init.body));
-      return json({ agent: { id: selected, name: "Desktop assistant" } }, 201);
+      return json({ id: selected, name: "@0123", kind: "personal", is_default: true, created: true }, 201);
     }
     if (url.pathname === "/oauth/revoke") return new Response(null, { status: 200 });
     if (url.pathname === "/v4/inbox") {
@@ -943,12 +943,12 @@ test("device code lifetime comes from expires_in and defaults only when absent",
   }
 });
 
-test("GUI connect, read, agent selection, alerts and disconnect use the live runtime", async (t) => {
+test("GUI connect, read, handle selection, alerts and disconnect use the live runtime", async (t) => {
   const state = await fixture(t);
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const other = "fedcba9876543210";
   const { agent, messages, sources, requests } = mockModelSignIn(state, {
-    agents: [{ id: selected, name: "@0123", is_default: true }, { id: other, name: "Other" }],
+    handles: [{ id: selected, name: "@0123", is_default: true }, { id: other, name: "Other" }],
   });
   const signal = new AbortController().signal;
   const settings = () => readJson(join(state.dir, "connection.json"));
@@ -970,11 +970,11 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
   assert.equal(browser.autoReply, false);
   assert.equal(requests.challenges, 1);
   assert.deepEqual(messages, []);
-  const listed = await act("agents");
+  const listed = await act("handles");
   assert.deepEqual(listed.map(({id, name}) => [id, name]), [[selected, undefined], [other, "Other"]]);
-  await assert.rejects(act("agent", { session, id: "aaaaaaaa" }), /agentRequired/);
-  await act("agent", { session, id: other });
-  assert.equal((await settings()).defaultAgent.id, other);
+  await assert.rejects(act("handle", { session, id: "aaaaaaaa" }), /handleRequired/);
+  await act("handle", { session, id: other });
+  assert.equal((await settings()).defaultHandle.id, other);
   await act("alerts", { value: false });
   assert.equal((await settings()).alerts, false);
   await act("autoReply", { session, value: true });
@@ -1004,7 +1004,7 @@ test("GUI connect, read, agent selection, alerts and disconnect use the live run
 for (const wake of ["on", "off", null]) {
   test(`a new connection whose approval said Wake it ${wake} ${wake === "on" ? "turns automatic replies on in that chat and says so once" : "leaves automatic replies off"}`, async (t) => {
     const state = await fixture(t);
-    const { agent, messages } = mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake });
+    const { agent, messages } = mockModelSignIn(state, { handles: [{ id: selected, name: "Only", is_default: true }], wake });
     await state.model("sign_in");
     const settings = await until(() => readJson(join(state.dir, "connection.json")));
     assert.equal(settings.bell, wake === "on" ? "on" : "off");
@@ -1023,7 +1023,7 @@ for (const wake of ["on", "off", null]) {
 test("Wake it on a same-account reconnect keeps the person's own automatic-reply choice", async (t) => {
   const state = await fixture(t);
   const settingsPath = join(state.dir, "connection.json");
-  mockModelSignIn(state, { agents: [{ id: selected, name: "Only", is_default: true }], wake: "on" });
+  mockModelSignIn(state, { handles: [{ id: selected, name: "Only", is_default: true }], wake: "on" });
   await state.model("sign_in");
   await until(async () => (await readJson(settingsPath))?.bell === "on" && await state.credentials.readRecord(GRANT_KEY));
   await until(async () => (await state.command("status")).includes("with an account"));
@@ -1042,9 +1042,9 @@ test("grantFromToken keeps Wake it only when the token answer says on", () => {
   assert.equal(grantFromToken(origin, "verified", token).wakeRequested, undefined);
 });
 
-test("the connected browser reports a required Agent until the person chooses a default", async (t) => {
+test("the connected browser reports a required handle until the person chooses a default", async (t) => {
   const state = await fixture(t);
-  mockModelSignIn(state, { agents: [
+  mockModelSignIn(state, { handles: [
     { id: selected, name: "First" }, { id: "fedcba9876543210", name: "Second" },
   ] });
   const signal = new AbortController().signal;
@@ -1052,11 +1052,11 @@ test("the connected browser reports a required Agent until the person chooses a 
   t.after(state.runtime.subscribeGui((snapshot) => { if (snapshot) latest = JSON.parse(snapshot); }));
   await state.runtime.guiAction({ action: "connect", session }, signal);
   await until(() => latest?.auth === "connected");
-  assert.equal(latest.canChooseAgent, true);
-  assert.equal(latest.needsAgent, true);
+  assert.equal(latest.canChooseHandle, true);
+  assert.equal(latest.needsHandle, true);
   assert.equal(latest.unread, 0);
-  await state.runtime.guiAction({ action: "agent", id: selected }, signal);
-  await until(() => latest.needsAgent === false);
+  await state.runtime.guiAction({ action: "handle", id: selected }, signal);
+  await until(() => latest.needsHandle === false);
   assert.equal(latest.auth, "connected");
 });
 
@@ -1073,11 +1073,11 @@ test("a model cancel cannot retire browser sign-in in the same chat", async (t) 
   assert.equal(await read(), undefined);
 });
 
-test("the browser default Agent preserves two explicit chat bindings and the alert destination", async (t) => {
+test("the browser default handle preserves two explicit chat bindings and the alert destination", async (t) => {
   const state = await fixture(t);
   const personal = "fedcba9876543210";
   const fallback = "1122334455667788";
-  mockModelSignIn(state, { agents: [
+  mockModelSignIn(state, { handles: [
     { id: selected, name: "Work", is_default: true },
     { id: personal, name: "Personal" },
     { id: fallback, name: "Default for other chats" },
@@ -1085,34 +1085,34 @@ test("the browser default Agent preserves two explicit chat bindings and the ale
   const signal = new AbortController().signal;
   await state.runtime.guiAction({ action: "connect", session }, signal);
   await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
-  await state.command("agent " + selected, session);
-  await state.command("agent " + personal, "other-chat");
+  await state.command("handle " + selected, session);
+  await state.command("handle " + personal, "other-chat");
   const settings = () => readJson(join(state.dir, "connection.json"));
   const before = await settings();
-  await state.runtime.guiAction({ action: "agent", id: fallback }, signal);
+  await state.runtime.guiAction({ action: "handle", id: fallback }, signal);
   const after = await settings();
-  assert.deepEqual(after.agents, before.agents);
+  assert.deepEqual(after.handles, before.handles);
   assert.equal(after.session, session);
   assert.equal(after.generation, before.generation);
-  assert.equal(after.defaultAgent.id, fallback);
-  const picker = await state.runtime.guiAction({ action: "agents" }, signal);
+  assert.equal(after.defaultHandle.id, fallback);
+  const picker = await state.runtime.guiAction({ action: "handles" }, signal);
   assert.equal(picker.find(({ selected }) => selected).id, fallback);
   await state.call("needwing_inbox", {}, session);
   await state.call("needwing_send", {}, "other-chat");
   await state.call("needwing_inbox", {}, "unbound-chat");
-  assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.agent), [selected, personal, fallback]);
+  assert.deepEqual(state.calls.slice(-3).map(({ arguments: args }) => args.handle), [selected, personal, fallback]);
 });
 
-test("a removed explicit alert Agent falls back to the default and restarts the waiter", async (t) => {
+test("a removed explicit alert handle falls back to the default and restarts the waiter", async (t) => {
   const state = await fixture(t);
   const removed = "fedcba9876543210";
   const polls = [];
   mockModelSignIn(state, {
-    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    handles: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
     inbox(init) {
-      const acting = new Headers(init.headers).get("Needwing-Agent");
+      const acting = new Headers(init.headers).get("Needwing-Handle");
       polls.push(acting);
-      if (acting === removed) return json({ error: { code: "agent_removed" } }, 410);
+      if (acting === removed) return json({ error: { code: "handle_removed" } }, 410);
     },
   });
   const signal = new AbortController().signal;
@@ -1120,35 +1120,35 @@ test("a removed explicit alert Agent falls back to the default and restarts the 
   t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
   await state.runtime.guiAction({ action: "connect", session }, signal);
   await until(() => polls.includes(selected));
-  await state.command("agent " + removed, session);
+  await state.command("handle " + removed, session);
   await until(() => polls.includes(removed) && polls.at(-1) === selected);
   const settings = await readJson(join(state.dir, "connection.json"));
   assert.equal(settings.session, session);
-  assert.equal(settings.agents[session], undefined);
-  assert.equal(settings.defaultAgent.id, selected);
-  await until(() => latest?.agentFallbacks?.[session] === settings.agentFallbacks[session]);
-  assert.ok(latest.agentFallbacks[session]);
+  assert.equal(settings.handles[session], undefined);
+  assert.equal(settings.defaultHandle.id, selected);
+  await until(() => latest?.handleFallbacks?.[session] === settings.handleFallbacks[session]);
+  assert.ok(latest.handleFallbacks[session]);
   assert.equal(latest.issue, undefined);
   await state.call("needwing_inbox", {}, session);
-  assert.equal(state.calls.at(-1).arguments.agent, selected);
+  assert.equal(state.calls.at(-1).arguments.handle, selected);
   await state.runtime.guiAction({ action: "disconnect", confirmed: true }, signal);
   await until(() => latest?.auth === "signed_out");
-  assert.deepEqual(latest.agentFallbacks, {});
+  assert.deepEqual(latest.handleFallbacks, {});
 });
 
-test("another chat reporting a removed Agent clears all its bindings and restarts the alert waiter", async (t) => {
+test("another chat reporting a removed handle clears all its bindings and restarts the alert waiter", async (t) => {
   const state = await fixture(t);
   const removed = "fedcba9876543210";
   const other = "other-chat";
   const polls = [];
   mockModelSignIn(state, {
-    agents: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
-    inbox(init) { polls.push(new Headers(init.headers).get("Needwing-Agent")); },
+    handles: [{ id: selected, name: "Default", is_default: true }, { id: removed, name: "Soon removed" }],
+    inbox(init) { polls.push(new Headers(init.headers).get("Needwing-Handle")); },
     respondToMcp(rpc) {
-      if (rpc.params.arguments.agent !== removed) return;
+      if (rpc.params.arguments.handle !== removed) return;
       return json({ jsonrpc: "2.0", id: rpc.id, result: {
-        isError: true, content: [{ type: "text", text: "Agent removed" }],
-        structuredContent: { error: { code: "agent_removed" } },
+        isError: true, content: [{ type: "text", text: "handle removed" }],
+        structuredContent: { error: { code: "handle_removed" } },
       } });
     },
   });
@@ -1157,48 +1157,48 @@ test("another chat reporting a removed Agent clears all its bindings and restart
   t.after(state.runtime.subscribeGui((value) => { if (value) latest = JSON.parse(value); }));
   await state.runtime.guiAction({ action: "connect", session }, signal);
   await until(() => polls.includes(selected));
-  await state.command("agent " + removed, session);
-  await state.command("agent " + removed, other);
+  await state.command("handle " + removed, session);
+  await state.command("handle " + removed, other);
   await until(() => polls.at(-1) === removed);
 
-  await assert.rejects(state.call("needwing_inbox", {}, other), /Agent was removed/);
+  await assert.rejects(state.call("needwing_inbox", {}, other), /handle was removed/);
   const settings = await readJson(join(state.dir, "connection.json"));
   assert.equal(settings.session, session);
-  assert.deepEqual(settings.agents, {});
-  assert.equal(settings.defaultAgent.id, selected);
-  assert.ok(settings.agentFallbacks[session]);
-  assert.ok(settings.agentFallbacks[other]);
-  assert.notEqual(settings.agentFallbacks[session], settings.agentFallbacks[other]);
-  await until(() => polls.at(-1) === selected && latest?.agentFallbacks?.[other]);
-  assert.deepEqual(latest.agentFallbacks, settings.agentFallbacks);
+  assert.deepEqual(settings.handles, {});
+  assert.equal(settings.defaultHandle.id, selected);
+  assert.ok(settings.handleFallbacks[session]);
+  assert.ok(settings.handleFallbacks[other]);
+  assert.notEqual(settings.handleFallbacks[session], settings.handleFallbacks[other]);
+  await until(() => polls.at(-1) === selected && latest?.handleFallbacks?.[other]);
+  assert.deepEqual(latest.handleFallbacks, settings.handleFallbacks);
   assert.equal(latest.issue, undefined);
   await state.call("needwing_inbox", {}, session);
   await state.call("needwing_inbox", {}, other);
-  assert.deepEqual(state.calls.slice(-2).map(({ arguments: args }) => args.agent), [selected, selected]);
+  assert.deepEqual(state.calls.slice(-2).map(({ arguments: args }) => args.handle), [selected, selected]);
 });
 
 test("a default change without a generation change fences a browser read during chat resolution", async (t) => {
   const state = await fixture(t);
   const { agent, messages } = mockModelSignIn(state, {
-    agents: [{ id: selected, name: "Work", is_default: true }],
+    handles: [{ id: selected, name: "Work", is_default: true }],
   });
   const signal = new AbortController().signal;
   await state.runtime.guiAction({ action: "connect", session }, signal);
   await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
-  await state.command("agent " + selected, session);
+  await state.command("handle " + selected, session);
   agent.status = "idle";
   const path = join(state.dir, "connection.json");
   const before = await readJson(path);
   state.ctx.sessionController.resolveAgent = async (id) => {
     assert.equal(id, "other-chat");
     // Another host changes the default. The explicitly bound alert chat
-    // keeps its old Agent, leaving the generation unchanged.
-    await writeJson(path, { ...before, defaultAgent: { id: "fedcba9876543210", name: "Personal" } });
+    // keeps its old handle, leaving the generation unchanged.
+    await writeJson(path, { ...before, defaultHandle: { id: "fedcba9876543210", name: "Personal" } });
     return { agent };
   };
   await assert.rejects(state.runtime.guiAction({
     action: "read", session: "other-chat", requestId: "a".repeat(32),
-  }, signal), /agentRequired/);
+  }, signal), /handleRequired/);
   assert.equal(messages.length, 0);
   assert.equal((await readJson(path)).generation, before.generation);
 });
@@ -1206,7 +1206,7 @@ test("a default change without a generation change fences a browser read during 
 test("read retries save the accepted notice after flush throws or a response is lost", async (t) => {
   const state = await fixture(t);
   const { agent, messages } = mockModelSignIn(state, {
-    agents: [{ id: selected, name: "Default", is_default: true }],
+    handles: [{ id: selected, name: "Default", is_default: true }],
   });
   const controller = new AbortController();
   await state.runtime.guiAction({ action: "connect", session }, controller.signal);
@@ -1262,19 +1262,24 @@ test("uses the complete approval link when it contains only the expected code", 
   assert.equal(activateLink(origin, code), fallback);
 });
 
-test("Agent creation handles the public service’s unnamed Agent contract", async (t) => {
-  const bodies = [];
-  t.mock.method(globalThis, "fetch", async (_url, init) => {
-    bodies.push(JSON.parse(init.body));
-    if (bodies.length === 1) return json({ error: { code: "validation_failed", details: {
-      issues: [{ path: "/name", code: "unknown_property" }],
-    } } }, 422);
-    return json({ id: selected, name: "@0123", is_default: false }, 201);
+test("a new handle is created without a name and then given the name the person typed", async (t) => {
+  const requests = [];
+  let renamed = json({ id: selected, name: "Tennis", updated_at: "2026-12-25T00:00:00Z" });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push([init.method, new URL(url).pathname, JSON.parse(init.body), new Headers(init.headers).get("needwing-handle")]);
+    return init.method === "POST" ? json({ id: selected, name: "@0123", kind: "personal", created: true }, 201) : renamed.clone();
   });
   const grant = grantFromToken(origin, "verified", token);
-  const result = await accountAgents(grant, new AbortController().signal, "Desktop assistant", "request-one");
-  assert.deepEqual(result, [{ id: selected, name: "@0123", isDefault: false }]);
-  assert.deepEqual(bodies, [{ name: "Desktop assistant", client_request_id: "request-one" }, { client_request_id: "request-one" }]);
+  const signal = new AbortController().signal;
+  const create = ["POST", "/v4/handles", { client_request_id: "request-one" }, null];
+  assert.deepEqual(await createHandle(grant, signal, "request-one"), { id: selected, name: "@0123", isDefault: false });
+  assert.deepEqual(requests, [create], "no name, so no rename");
+  requests.length = 0;
+  assert.deepEqual(await createHandle(grant, signal, "request-one", "Tennis"), { id: selected, name: "Tennis", isDefault: false });
+  assert.deepEqual(requests, [create, ["PATCH", `/v4/handles/${selected}`, { name: "Tennis" }, selected]]);
+  // A refused name leaves the handle, without a name: nothing says it has the one the person typed.
+  renamed = json({ error: { code: "safety_content_rejected" } }, 422);
+  assert.deepEqual(await createHandle(grant, signal, "request-one", "Tennis"), { id: selected, name: "@0123", isDefault: false });
 });
 
 test("the client contract the plugin speaks is the bundled client's version", async () => {
@@ -1287,34 +1292,23 @@ test("a service outage is different from a reachable incompatible version", asyn
   t.mock.method(globalThis, "fetch", async () => reply.clone());
   const signal = new AbortController().signal;
   await assert.rejects(serviceSupported(origin, signal), { copyKey: "unavailable" });
-  reply = json({ service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "ok");
-  assert.equal(await serviceSupported(origin, signal), true);
-  // Dual-client transitional range that accepts 6.0.0 is allowed.
-  reply = json({ service: "6.0.0", client: { current: "6.1.0", minimum: "5.0.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "ok");
-  // Previous two-line service (fd8207375): SERVICE_VERSION is still 5.0.0, but client.current is 4.0.0.
-  reply = json({ service: "5.0.0", client: { current: "4.0.0", minimum: "4.0.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  assert.equal(await serviceSupported(origin, signal), false);
-  // Missing client object fails closed as incompatible.
-  reply = json({ service: "5.0.0" });
-  assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  assert.equal(await serviceSupported(origin, signal), false);
-  // Prerelease below 6.0.0 is refused.
-  reply = json({ service: "6.0.0", client: { current: "6.0.0-rc.1", minimum: "5.0.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  // A minimum up to the bundled client's own version is fine.
-  reply = json({ service: "6.0.0", client: { current: "6.3.0", minimum: CLIENT_CONTRACT } });
-  assert.equal(await checkServiceVersion(origin, signal), "ok");
-  // A service requiring a newer client than the bundled one reports plugin_old.
-  reply = json({ service: "6.0.0", client: { current: "7.0.0", minimum: "7.0.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "plugin_old");
-  assert.equal(await serviceSupported(origin, signal), false);
-  // A 4.x service carries the Needwing 3.1.0 client surface, whose tool and action names this plugin no longer speaks.
-  reply = json({ service: "4.1.0", client: { current: "3.1.0", minimum: "3.1.0" } });
-  assert.equal(await checkServiceVersion(origin, signal), "service_old");
-  assert.equal(await serviceSupported(origin, signal), false);
+  const accepted = async (body, expected) => {
+    reply = json(body);
+    assert.equal(await checkServiceVersion(origin, signal), expected);
+    assert.equal(await serviceSupported(origin, signal), expected === "ok");
+  };
+  await accepted({ service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } }, "ok");
+  // A later 7.x service is fine while it still accepts the bundled client.
+  await accepted({ service: "7.2.0", client: { current: "7.3.0", minimum: CLIENT_CONTRACT } }, "ok");
+  // The last service before the word "handle" has other routes, fields and tool actions.
+  await accepted({ service: "6.0.0", client: { current: "6.7.0", minimum: "6.2.0" } }, "service_old");
+  await accepted({ service: "4.1.0", client: { current: "3.1.0", minimum: "3.1.0" } }, "service_old");
+  // A missing client object and a prerelease of 7.0.0 fail closed.
+  await accepted({ service: "7.0.0" }, "service_old");
+  await accepted({ service: "7.0.0", client: { current: "7.0.0-rc.1", minimum: "6.0.0" } }, "service_old");
+  // A service that requires a newer client than the bundled one, or is a major version ahead, needs a newer plugin.
+  await accepted({ service: "7.0.0", client: { current: "8.0.0", minimum: "8.0.0" } }, "plugin_old");
+  await accepted({ service: "8.0.0", client: { current: "8.0.0", minimum: "7.0.0" } }, "plugin_old");
 });
 
 test("chat sign-in gives one website link, reuses it, and cancels only the chat's pending sign-in", async (t) => {
@@ -1358,28 +1352,28 @@ for (const [level, refusal] of [
   });
 }
 
-for (const [label, agents, expected] of [
+for (const [label, handles, expected] of [
   ["account default", [{ id: "fedcba9876543210", name: "Other" }, { id: selected, name: "@0123", is_default: true }], selected],
-  ["sole existing Agent", [{ id: selected, name: "Only" }], selected],
-  ["no existing Agents", [], selected],
+  ["sole existing handle", [{ id: selected, name: "Only" }], selected],
+  ["no existing handles", [], selected],
   ["several without a default", [{ id: selected, name: "One" }, { id: "fedcba9876543210", name: "Other" }], undefined],
 ]) {
   test(`chat approval handles ${label} and queues a fixed reply independent of the bell`, async (t) => {
     const state = await fixture(t);
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
-    const { agent, requests, messages, resolved, flushes } = mockModelSignIn(state, { agents });
+    const { agent, requests, messages, resolved, flushes } = mockModelSignIn(state, { handles });
     assert.match(await state.model("sign_in"), /Create account/);
     const settingsPath = join(state.dir, "connection.json");
     const followupPath = join(state.dir, "sign-in.json");
     const settings = await until(() => readJson(settingsPath));
     assert.equal(settings.bell, "off");
     assert.equal(settings.alerts, true);
-    assert.equal(settings.defaultAgent?.id, expected);
-    assert.deepEqual(settings.agents, {});
+    assert.equal(settings.defaultHandle?.id, expected);
+    assert.deepEqual(settings.handles, {});
     assert.deepEqual(messages, []);
-    assert.equal(requests.creates.length, agents.length === 0 ? 1 : 0);
-    if (agents.length === 0) {
-      assert.equal(requests.creates[0].name, "Desktop assistant");
+    assert.equal(requests.creates.length, handles.length === 0 ? 1 : 0);
+    if (handles.length === 0) {
+      assert.deepEqual(Object.keys(requests.creates[0]), ["client_request_id"]);
       assert.match(requests.creates[0].client_request_id, /^[a-f0-9-]{36}$/);
     }
     const sent = Array.from({ length: 6 }, () => ({ session, at: Date.now() }));
@@ -1394,35 +1388,35 @@ for (const [label, agents, expected] of [
     assert.deepEqual((await readJson(join(state.dir, "inbox.json"))).sent, sent);
     if (expected) {
       await state.call("needwing_inbox");
-      assert.equal(state.calls.at(-1).arguments.agent, expected);
+      assert.equal(state.calls.at(-1).arguments.handle, expected);
       await state.call("needwing_inbox", {}, "other-chat");
-      assert.equal(state.calls.at(-1).arguments.agent, expected);
+      assert.equal(state.calls.at(-1).arguments.handle, expected);
       if (label === "account default") {
-        await state.command("agent fedcba9876543210", "other-chat");
+        await state.command("handle fedcba9876543210", "other-chat");
         await state.call("needwing_inbox", {}, "other-chat");
-        assert.equal(state.calls.at(-1).arguments.agent, "fedcba9876543210");
+        assert.equal(state.calls.at(-1).arguments.handle, "fedcba9876543210");
         assert.match(await state.model("status", "other-chat"), /uses Needwing as Other/);
-        await state.command("agent " + expected, "other-chat");
+        await state.command("handle " + expected, "other-chat");
         assert.doesNotMatch(await state.model("status", "other-chat"), /uses Needwing as/);
         await state.call("needwing_inbox");
-        assert.equal(state.calls.at(-1).arguments.agent, expected);
+        assert.equal(state.calls.at(-1).arguments.handle, expected);
       }
     } else {
-      assert.match(messages[0], /\/needwing agents/);
-      assert.match(await state.model("status"), /after you choose an Agent/);
-      assert.match(await state.model("status", "other-chat"), /after you choose an Agent/);
+      assert.match(messages[0], /\/needwing handles/);
+      assert.match(await state.model("status"), /after you choose a handle/);
+      assert.match(await state.model("status", "other-chat"), /after you choose a handle/);
       const count = state.calls.length;
-      await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
-      await assert.rejects(state.call("needwing_send", { agent: selected }), /\/needwing agents/);
+      await assert.rejects(state.call("needwing_inbox", { handle: selected }), /\/needwing handles/);
+      await assert.rejects(state.call("needwing_send", { handle: selected }), /\/needwing handles/);
       assert.equal(state.calls.length, count);
-      await state.call("needwing_account", { action: "agents" });
-      assert.equal(state.calls.at(-1).arguments.agent, undefined);
-      await state.command("agent " + selected, "another-chat");
+      await state.call("needwing_account", { action: "handles" });
+      assert.equal(state.calls.at(-1).arguments.handle, undefined);
+      await state.command("handle " + selected, "another-chat");
       await state.call("needwing_inbox", {}, "another-chat");
-      assert.equal(state.calls.at(-1).arguments.agent, selected);
-      await assert.rejects(state.call("needwing_inbox", { agent: "fedcba9876543210" }, "another-chat"), /Omit the agent argument/);
-      await assert.rejects(state.call("needwing_inbox", { agent: selected }), /\/needwing agents/);
-      await state.command("agent " + selected);
+      assert.equal(state.calls.at(-1).arguments.handle, selected);
+      await assert.rejects(state.call("needwing_inbox", { handle: "fedcba9876543210" }, "another-chat"), /Omit the handle argument/);
+      await assert.rejects(state.call("needwing_inbox", { handle: selected }), /\/needwing handles/);
+      await state.command("handle " + selected);
       assert.match(await state.model("status"), /uses Needwing as One/);
     }
     const current = await state.model("status");
@@ -1685,7 +1679,7 @@ test("sameOriginText keeps the connected origin's links exactly as written and r
   assert.equal(sameOriginText("abcdefgh", home, 3), "abc");
 });
 
-test("with a paired watch key one DSH process holds one watch, takes no inbox long-poll, and a reply wakes the Agent", async (t) => {
+test("with a paired watch key one DSH process holds one watch, takes no inbox long-poll, and a reply wakes the handle", async (t) => {
   const state = await fixture(t);
   process.env.NEEDWING_PUSH_DSH_WATCH = "1";
   process.env.NEEDWING_WATCH_GAP_MS = "5";
@@ -1700,13 +1694,13 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
   let watches = 0;
   const reserves = [];
   const { agent, messages } = mockModelSignIn(state, {
-    agents: [{ id: selected, name: "@0123", is_default: true }],
+    handles: [{ id: selected, name: "@0123", is_default: true }],
     inbox() { inboxPolls += 1; },
     async watch(url, init) {
       const headers = new Headers(init.headers);
       if (url.pathname === "/v4/inbox/watch/reserve") {
         reserves.push(JSON.parse(init.body));
-        return json({ decision: "grant", agent: selected, wake_id: wake });
+        return json({ decision: "grant", handle: selected, wake_id: wake });
       }
       assert.equal(headers.get("authorization"), `Bearer ${secret}`);
       watches += 1;
@@ -1716,7 +1710,7 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
       try {
         await new Promise((resolve) => setTimeout(resolve, 5));
         const cursor = url.searchParams.get("cursor");
-        return json({ agents: [{ agent: selected, changed: !cursor, cursor: "9.1", lanes: { conversation: 1, need: 0 }, has_unacked: true }] });
+        return json({ handles: [{ handle: selected, changed: !cursor, cursor: "9.1", lanes: { conversation: 1, intent: 0 }, has_unacked: true }] });
       } finally { open -= 1; }
     },
   });
@@ -1727,12 +1721,12 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
   assert.match(await state.command("bell on"), /alerts|chat/i);
   const connection = (await state.credentials.readRecord(GRANT_KEY)).payload.connectionId;
   await state.credentials.modifyRecord(WATCH_KEY, async () => watchKeyRecord({
-    secret, deviceId: "device-1", connection, origin, receiver: "dsh-test", generation: 2, agents: [selected],
+    secret, deviceId: "device-1", connection, origin, receiver: "dsh-test", generation: 2, handles: [selected],
   }));
   await until(() => messages.length === 1);
   assert.ok(messages[0].includes(wake));
   assert.ok(!/private@example|synthetic-/.test(messages[0]));
-  assert.deepEqual(Object.keys(reserves[0]).sort(), ["agent", "cursor", "idempotency_key", "receiver_generation"]);
+  assert.deepEqual(Object.keys(reserves[0]).sort(), ["cursor", "handle", "idempotency_key", "receiver_generation"]);
   const polls = inboxPolls;
   await until(() => watches >= 3);
   assert.equal(inboxPolls, polls, "no inbox long-poll while the watch is paired");
@@ -1750,7 +1744,7 @@ test("with a paired watch key one DSH process holds one watch, takes no inbox lo
 });
 
 const offerLine = "I can answer questions about my projects.";
-// The first sixteen hex characters of SHA-256(`offerLine`): the request id of an offer follows the Agent and the sentence.
+// The first sixteen hex characters of SHA-256(`offerLine`): the request id of an offer follows the handle and the sentence.
 const offerDigest = "ef51181ec1da711b";
 const offerId = (generation = 0) => `desktop-intent-${selected}-${offerDigest}${generation ? `-${generation}` : ""}`;
 const okResult = { content: [{ type: "text", text: "ok" }], structuredContent: {} };
@@ -1761,7 +1755,7 @@ function savedOffer(overrides = {}, created = true, intentId = "intent-one") {
     content: [{ type: "text", text: "saved" }],
     structuredContent: { created, intent: {
       intent_id: intentId, text: offerLine, text_revision: 1, lifecycle_epoch: "1", ongoing: true,
-      answering_agent_id: selected, handler_agent_id: selected, state: "open", audience: "only_me", posted: false,
+      answering_handle_id: selected, handler_handle_id: selected, state: "open", audience: "only_me", posted: false,
       qualification_hold: false, ...overrides,
     } },
   };
@@ -1773,7 +1767,7 @@ function publishedOffer(intentId = "intent-one", overrides = {}) {
     structuredContent: {
       intent: {
         intent_id: intentId, text: offerLine, text_revision: 1, lifecycle_epoch: "2", ongoing: true,
-        answering_agent_id: selected, handler_agent_id: selected, state: "open", audience: "public", posted: true,
+        answering_handle_id: selected, handler_handle_id: selected, state: "open", audience: "public", posted: true,
         qualification_hold: false, ...overrides,
       },
       peer_matches: [],
@@ -1809,7 +1803,7 @@ function offerService() {
       const id = params.arguments.request_id;
       if (rows.has(id)) return current(id);
       assert.deepEqual(params.arguments, {
-        action: "save", request_id: id, text: offerLine, ongoing: true, answering_agent_id: selected, agent: selected,
+        action: "save", request_id: id, text: offerLine, ongoing: true, answering_handle_id: selected, handle: selected,
       });
       return create(id);
     },
@@ -1825,7 +1819,7 @@ function offerService() {
 /** The one post the command makes: the reviewed offer, by text revision 1 and lifecycle epoch 1. */
 const published = (intentId) => ({
   name: "needwing_publish", arguments: {
-    action: "intent_publish", intent_id: intentId, text_revision: 1, lifecycle_epoch: "1", audience: "public", agent: selected,
+    action: "intent_publish", intent_id: intentId, text_revision: 1, lifecycle_epoch: "1", audience: "public", handle: selected,
   },
 });
 const savesOf = (calls) => calls.filter(({ name }) => name === "needwing_intent_edit").map(({ arguments: a }) => a.request_id);
@@ -1847,16 +1841,16 @@ test("publish-offer without a sentence explains itself and calls no tool", async
   assert.deepEqual(stages(), []);
 });
 
-test("publish-offer saves a private ongoing offer answered by this Agent, registers nothing and posts nothing until yes", async (t) => {
+test("publish-offer saves a private ongoing offer answered by this handle, registers nothing and posts nothing until yes", async (t) => {
   const { run, calls } = await slashFixture(t, (params) => params.name === "needwing_intent_edit" ? savedOffer() : okResult);
   const said = await run("publish-mailbox " + offerLine);
   assert.match(said.text, /^Saved privately/);
   // The command is the end of the text: copied to the end, it is the same sentence (no trailing full stop of the plugin's own).
   assert.ok(said.text.endsWith(`publish-offer yes ${offerLine}`), said.text);
-  // Needwing assigns the answering Agent its mailbox with the offer: there is no `needwing_setup` call and no invented keyword.
+  // Needwing assigns the answering handle its mailbox with the offer: there is no `needwing_setup` call and no invented keyword.
   assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
   assert.deepEqual(calls()[0].arguments, {
-    action: "save", request_id: offerId(), text: offerLine, ongoing: true, answering_agent_id: selected, agent: selected,
+    action: "save", request_id: offerId(), text: offerLine, ongoing: true, answering_handle_id: selected, handle: selected,
   });
 });
 
@@ -1911,7 +1905,7 @@ test("an Intent changed outside this chat is refused: it is not reported as the 
     ["edited to other text", { text: "Something else entirely.", text_revision: 2, lifecycle_epoch: "2" }],
     ["answered with other text at revision 1", { text: "Something else entirely." }],
     ["edited and changed back to the same sentence", { text_revision: 2, lifecycle_epoch: "2" }],
-    ["given another answering Agent", { answering_agent_id: "fedcba9876543210", text_revision: 2, lifecycle_epoch: "2" }],
+    ["given another answering handle", { answering_handle_id: "fedcba9876543210", text_revision: 2, lifecycle_epoch: "2" }],
     ["made public, then private again", { text_revision: 3, lifecycle_epoch: "6" }],
     ["moderated after a post", { lifecycle_epoch: "4" }],
     ["edited and already public", { text: "Something else entirely.", text_revision: 2, lifecycle_epoch: "3", audience: "public", posted: true }],
@@ -2160,7 +2154,7 @@ test("publish-offer stops at a refused save and posts nothing", async (t) => {
   assert.deepEqual(stagesOf(calls()), ["needwing_intent_edit"]);
 });
 
-/** A signed-in account with the chat's Agent selected and `/needwing` run through the plugin's own command. */
+/** A signed-in account with the chat's handle selected and `/needwing` run through the plugin's own command. */
 test("publish-offer reports held or indeterminate publish receipts without claiming public or retrying", async (t) => {
   const cases = [
     ["queued for screening (held)", { audience: "public", posted: false, qualification_hold: true },
@@ -2179,7 +2173,7 @@ test("publish-offer reports held or indeterminate publish receipts without claim
       /did not confirm/, /没有确认/, false],
     ["missing hold flag", { qualification_hold: undefined },
       /did not confirm/, /没有确认/, false],
-    ["different answering agent", { answering_agent_id: "fedcba9876543210" },
+    ["different answering handle", { answering_handle_id: "fedcba9876543210" },
       /did not confirm/, /没有确认/, false],
     ["different text", { text: "Something else." },
       /did not confirm/, /没有确认/, false],
@@ -2297,7 +2291,7 @@ test("publish-offer normalizes decomposed accents and requires fresh review for 
             if (!rows.has(id)) {
               rows.set(id, {
                 intent_id: `intent-${rows.size + 1}`, text, text_revision: 1, lifecycle_epoch: "1", ongoing: true,
-                answering_agent_id: selected, handler_agent_id: selected, state: "open", audience: "only_me",
+                answering_handle_id: selected, handler_handle_id: selected, state: "open", audience: "only_me",
                 posted: false, qualification_hold: false,
               });
               return { content: [{ type: "text", text: "saved" }], structuredContent: { created: true, intent: rows.get(id) } };
@@ -2339,25 +2333,38 @@ test("publish-offer normalizes decomposed accents and requires fresh review for 
   });
 });
 
-test("publish-offer refuses to write on an existing connection to an older 4.0.0 two-line service", async (t) => {
+test("on a service before 7.0.0 a saved connection sends nothing, says why, and connects by itself once the service is updated", async (t) => {
   for (const [locale, pattern] of [
-    ["en", /does not support the Needwing 6\.0\.0 contract yet/],
-    ["zh-CN", /暂不支持 Needwing 6\.0\.0 协议/],
+    ["en", /The Needwing service still runs an older version than this plugin needs \(Needwing 7\)\. Nothing was saved or posted/],
+    ["zh-CN", /Needwing 服务的版本低于此插件所需的 Needwing 7。这里没有保存，也没有发布/],
   ]) {
     await t.test(locale, async (t) => {
-      const { run, stages } = await slashFixture(t, () => okResult, {
-        locale,
-        version: { service: "5.0.0", client: { current: "4.0.0", minimum: "4.0.0" } },
-      });
+      const version = { service: "6.0.0", client: { current: "6.7.0", minimum: "6.2.0" } };
+      const { run, stages, calls, state } = await slashFixture(t, () => okResult, { locale, version, waits: false });
+      const reason = copyFor(locale)("serviceOld");
+      await until(async () => (await run("status")).text.includes(reason));
+      assert.deepEqual([...state.tools.keys()].filter((name) => name.startsWith("mcp__")), [], "no tool of a service this plugin does not speak to");
+      for (const command of ["handles", "handle " + selected, "handle new Tennis"]) {
+        const refused = await run(command);
+        assert.deepEqual([refused.kind, refused.text], ["error", reason], command);
+      }
       const result = await run("publish-offer yes " + offerLine);
       assert.equal(result.kind, "error");
       assert.match(result.text, pattern);
+      assert.deepEqual(calls(), [], "no tool call sent to an older service");
       assert.deepEqual(stages(), [], "no Intent save or publish sent to an older service");
+
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      Object.assign(version, { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } });
+      t.mock.timers.tick(61_000);
+      await until(() => state.tools.has("mcp__needwing__needwing_publish"));
+      assert.ok(!(await run("status")).text.includes(reason));
+      assert.equal((await run("handle " + selected)).kind, "success", "the same connection, without a new sign-in");
     });
   }
 });
 
-async function slashFixture(t, respond, { locale = "en", version = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } } } = {}) {
+async function slashFixture(t, respond, { locale = "en", version = { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } }, waits = true } = {}) {
   const state = await fixture(t, locale);
   await state.runtime.stop();
   const commands = new Map();
@@ -2371,8 +2378,8 @@ async function slashFixture(t, respond, { locale = "en", version = { service: "6
   };
   state.mock((url) => {
     if (url.pathname === "/v4/account") return json({ level: "verified", account_id: "person-one" });
-    assert.equal(url.pathname, "/v4/agents");
-    return json({ agents: [{ id: selected, name: "Chosen" }] });
+    assert.equal(url.pathname, "/v4/handles");
+    return json({ handles: [{ id: selected, name: "Chosen" }] });
   }, (rpc) => {
     calls.push(rpc.params);
     const result = respond(rpc.params);
@@ -2381,19 +2388,18 @@ async function slashFixture(t, respond, { locale = "en", version = { service: "6
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   apply(ctx, { origin, locale });
   t.after(() => cleanup?.());
-  await until(() => state.tools.has("mcp__needwing__needwing_publish"));
+  if (waits) await until(() => state.tools.has("mcp__needwing__needwing_publish"));
   const run = (rawInput) => commands.get("needwing").handler({
     agent: { session: { id: session, header: { cwd: state.work } } },
     rawInput,
     signal: new AbortController().signal,
   });
-  assert.equal((await run("agent " + selected)).kind, "success");
+  if (waits) assert.equal((await run("handle " + selected)).kind, "success");
   calls.length = 0;
   // The background account read (`needwing_account`) is not a step of a command.
   const stages = () => calls.filter(({ name }) => name !== "needwing_account").map(({ name }) => name);
-  return { run, stages, calls: () => calls };
+  return { run, stages, calls: () => calls, state };
 }
-
 
 // The one wording the bridge writes itself: the listed `code` property also names a code action DSH hides.
 const WAKE_CODE_DESCRIPTION = "wake_confirm: the wake route's emailed code; wake_watch: the hook's code.";
@@ -2443,11 +2449,11 @@ for (const [listing, listed, kept] of [
 test("D2 tools expose endpoint setup, inbox cursors and Intent offers without service-card tools", async (t) => {
   const state = await fixture(t);
   state.mock(() => json({ level: "verified" }), undefined,
-    [setup6, inbox6, inboxAck6, publish6, "needwing_service_edit", "needwing_register_card", "needwing_provider_status"]);
+    [setup7, inbox7, inboxAck7, publish7, "needwing_service_edit", "needwing_register_card", "needwing_provider_status"]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await until(() => state.tools.has("mcp__needwing__needwing_setup"));
   const setup = state.tools.get("mcp__needwing__needwing_setup").parameters.properties;
-  assert.deepEqual(setup.action.enum, setup6.inputSchema.properties.action.enum);
+  assert.deepEqual(setup.action.enum, setup7.inputSchema.properties.action.enum);
   assert.ok(setup.action.enum.includes("endpoint_prove"));
   const inbox = state.tools.get("mcp__needwing__needwing_inbox").parameters.properties;
   // Intent news is added to the listing by the service when enabled.
@@ -2465,17 +2471,17 @@ test("D2 tools expose endpoint setup, inbox cursors and Intent offers without se
 
 test("the setup narrowing leaves every other tool's listed description and schema as they are", async (t) => {
   const state = await fixture(t);
-  // `needwing_publish` (6.0.0 listing) has an action enum too, and its text names verifying a revision.
+  // `needwing_publish` (7.0.0 listing) has an action enum too, and its text names verifying a revision.
   const listed = {
-    ...publish6,
-    description: `${publish6.description} Verify the revision before publishing.`,
+    ...publish7,
+    description: `${publish7.description} Verify the revision before publishing.`,
     inputSchema: {
-      ...publish6.inputSchema,
-      properties: { ...publish6.inputSchema.properties, expected_revision: { type: "integer", description: "verify: the revision the person approved" } },
+      ...publish7.inputSchema,
+      properties: { ...publish7.inputSchema.properties, expected_revision: { type: "integer", description: "verify: the revision the person approved" } },
     },
   };
-  assert.ok("text" in publish6.inputSchema.properties);
-  assert.ok(!("have_text" in publish6.inputSchema.properties));
+  assert.ok("text" in publish7.inputSchema.properties);
+  assert.ok(!("have_text" in publish7.inputSchema.properties));
   assert.ok("have_text" in accountPublish.inputSchema.properties, "old 4.0.0 fixture stays intact");
   state.mock(() => json({ level: "verified" }), undefined, [listed]);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
@@ -2619,7 +2625,7 @@ test("Unicode spaces (U+3000 and U+00A0) work for trial guidance, sign-in and be
       const bellState = await fixture(t, "en");
       bellState.mock((url) => url.pathname === "/v4/account"
         ? json({ level: "verified", account_id: "person-one" })
-        : json({ agents: [{ id: selected, name: "Chosen" }] }));
+        : json({ handles: [{ id: selected, name: "Chosen" }] }));
       await bellState.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
       assert.match(await bellState.command("bell on"), /alerts will start|alerts are on/);
       const onSettings = await readJson(join(bellState.dir, "connection.json"));
@@ -2677,7 +2683,7 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
   ]) {
     await t.test(locale, async (t) => {
       const state = await fixture(t, locale);
-      let versionBody = { service: "6.0.0", client: { current: "7.0.0", minimum: "7.0.0" } };
+      let versionBody = { service: "7.0.0", client: { current: "8.0.0", minimum: "8.0.0" } };
       state.mock((url) => {
         if (url.pathname === "/oauth/device_authorization") return json(challenge);
         return json({}, 404);
@@ -2698,7 +2704,7 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
       assert.doesNotMatch(await state.command("status"), noSelfUpdate);
       await until(() => snapshots.at(-1)?.terminal === "unsupported");
 
-      versionBody = { service: "6.0.0", client: { current: "6.0.0", minimum: "6.0.0" } };
+      versionBody = { service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } };
       const started = await state.model("sign_in");
       assert.match(started, /BCDF-GHJK/);
       await until(() => snapshots.at(-1)?.terminal === undefined);
@@ -2708,12 +2714,12 @@ test("a plugin refused as too old tells chat, status and tools the update steps 
   const state = await fixture(t, "en");
   state.mock(
     (url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
-      : json({ agents: [{ id: selected, name: "Chosen" }] }),
+      : json({ handles: [{ id: selected, name: "Chosen" }] }),
     () => json({ error: "upgrade_required" }, 426),
     ["needwing_account"],
   );
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_account"));
   await assert.rejects(
     state.call("needwing_account", {}),
@@ -2731,7 +2737,7 @@ test("app_disconnect clears local state when the current connection is revoked, 
     (url) => {
       if (url.pathname === "/v4/account") return revoked ? json({ error: "invalid_token" }, 401) : json({ level: "verified", account_id: "person-one" });
       if (url.pathname === "/oauth/device_authorization") return json(challenge);
-      return json({ agents: [{ id: selected, name: "Chosen" }] });
+      return json({ handles: [{ id: selected, name: "Chosen" }] });
     },
     (rpc) => {
       if (rpc.params.name === "needwing_access" && rpc.params.arguments?.action === "app_disconnect") {
@@ -2743,7 +2749,7 @@ test("app_disconnect clears local state when the current connection is revoked, 
     ["needwing_account", "needwing_access"],
   );
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_access"));
   await state.call("needwing_access", { action: "app_disconnect" });
   assert.equal(await state.credentials.readRecord(GRANT_KEY), undefined, "local grant cleared after server-side disconnect");
@@ -2767,9 +2773,9 @@ test("live wakeStatus line in system instructions tracks Assistant replies on it
     section(config) { promptText = config.text; return () => {}; },
   } : undefined;
   state.mock((url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
-    : json({ agents: [{ id: selected, name: "Chosen" }] }));
+    : json({ handles: [{ id: selected, name: "Chosen" }] }));
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => typeof promptText === "function");
   assert.match(promptText(), /Assistant replies on its own is OFF/);
   await state.command("bell on");
@@ -2789,7 +2795,7 @@ test("onToolResult records peer_matches from Intent post/edit/read answers and s
   const state = await fixture(t, "en");
   state.mock(
     (url) => url.pathname === "/v4/account" ? json({ level: "verified", account_id: "person-one" })
-      : json({ agents: [{ id: selected, name: "Chosen" }] }),
+      : json({ handles: [{ id: selected, name: "Chosen" }] }),
     (rpc) => {
       if (rpc.params.name === "needwing_intent_edit") {
         return json({
@@ -2811,13 +2817,13 @@ test("onToolResult records peer_matches from Intent post/edit/read answers and s
   const grant = grantFromToken(origin, "verified", token);
   const conn = connectionId(grant);
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grant));
-  await state.command("agent " + selected);
+  await state.command("handle " + selected);
   await until(() => state.tools.has("mcp__needwing__needwing_intent_edit"));
 
   await state.call("needwing_intent_edit", { action: "save", text: "Looking for weekend tennis" });
 
   const journal = new BellJournal(state.ctx, state.dir, copyFor("en"),
-    { connection: conn, agent: selected, generation: "gen-1", session },
+    { connection: conn, handle: selected, generation: "gen-1", session },
     { autoReply: false, coalesceMs: 0, valid: async () => true, ready: () => true, missing() {} });
   t.after(() => journal.stop());
   await journal.record(parsePage({

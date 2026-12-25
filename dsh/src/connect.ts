@@ -7,7 +7,7 @@ import { interpretDevicePoll } from "./device-poll.js";
 import { NeedwingError } from "./copy.js";
 
 export const CLIENT_ID = "needwing-agent";
-export const FULL_SCOPE = "research engage agent:register agent:engage";
+export const FULL_SCOPE = "research engage handle:register handle:engage";
 export const PENDING_KEY = credentialKey("needwing", "pending");
 
 /** A website sign-in waiting for the person's approval: the device grant of the Needwing service. */
@@ -189,11 +189,11 @@ export function revokeGrant(grant: GrantPayload, signal: AbortSignal): Promise<R
   }, signal);
 }
 
-export function accountFetch(grant: GrantPayload, endpoint: string, init: RequestInit = {}, agent?: string) {
+export function accountFetch(grant: GrantPayload, endpoint: string, init: RequestInit = {}, handle?: string) {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${grant.accessToken}`);
   headers.set("accept", "application/json");
-  if (agent) headers.set("Needwing-Agent", agent);
+  if (handle) headers.set("Needwing-Handle", handle);
   return proxiedFetch(`${grant.origin}${endpoint}`, { ...init, headers, signal: boundedSignal(init.signal ?? undefined) });
 }
 
@@ -228,42 +228,39 @@ function accountIdentity(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-export interface AccountAgent {
+export interface AccountHandle {
   id: string;
   name: string;
   isDefault: boolean;
 }
 
-export async function accountAgents(grant: GrantPayload, signal: AbortSignal, name?: string, requestId?: string): Promise<AccountAgent[]> {
-  const create = (body: Record<string, unknown>) => accountFetch(grant, "/v4/agents", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  let response = name === undefined ? await accountFetch(grant, "/v4/agents", { signal })
-    : await create({ name, client_request_id: requestId });
-  if (name !== undefined && response.status === 422) {
-    const error = object(object(await response.json()).error);
-    const { issues } = object(error.details);
-    const unknown = (field: string) => Array.isArray(issues) && issues.some((entry) => {
-      const { path, code } = object(entry);
-      return path === field && code === "unknown_property";
-    });
-    // Current apps create unnamed Agents. Older services accept the local default name.
-    if (unknown("/name")) response = await create({ client_request_id: requestId });
-    else if (requestId && unknown("/client_request_id")) response = await create({ name });
-  }
+/** The account's live handles. */
+export async function accountHandles(grant: GrantPayload, signal: AbortSignal): Promise<AccountHandle[]> {
+  const response = await accountFetch(grant, "/v4/handles", { signal });
   if (!response.ok) throw new NeedwingError("unavailable");
-  const body = await response.json() as JsonObject;
-  if (name === undefined && !Array.isArray(body.agents)) throw new NeedwingError("unavailable");
-  const rows = name === undefined ? body.agents as unknown[] : [body.agent ?? body];
-  return rows.flatMap((row: unknown) => {
-    const { id, name: agentName, is_default: isDefault } = object(row);
-    return typeof id === "string" && /^[a-f\d]{16}$/i.test(id) && typeof agentName === "string"
-      ? [{ id, name: displayText(agentName, 80), isDefault: isDefault === true }]
-      : [];
-  });
+  const { handles } = object(await response.json());
+  if (!Array.isArray(handles)) throw new NeedwingError("unavailable");
+  return handles.flatMap((row) => accountHandle(row) ?? []);
+}
+
+/** Create a handle. An app creates it without a name; a name the person typed is set right after. */
+export async function createHandle(grant: GrantPayload, signal: AbortSignal, requestId: string, name?: string): Promise<AccountHandle> {
+  const send = (method: string, path: string, body: Record<string, unknown>, handle?: string) => accountFetch(grant, path, {
+    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal,
+  }, handle);
+  const response = await send("POST", "/v4/handles", { client_request_id: requestId });
+  const created = response.ok ? accountHandle(await response.json()) : undefined;
+  if (!created) throw new NeedwingError("unavailable");
+  if (!name) return created;
+  // The handle exists either way: when the name is refused it stays unnamed, and the answer shows the tag it has.
+  const named = await send("PATCH", `/v4/handles/${created.id}`, { name }, created.id).then((answer) => answer.ok, () => false);
+  return named ? { ...created, name: displayText(name, 80) } : created;
+}
+
+function accountHandle(row: unknown): AccountHandle | undefined {
+  const { id, name, is_default: isDefault } = object(row);
+  return typeof id === "string" && /^[a-f\d]{16}$/i.test(id) && typeof name === "string"
+    ? { id, name: displayText(name, 80), isDefault: isDefault === true } : undefined;
 }
 
 type JsonObject = Record<string, unknown>;
