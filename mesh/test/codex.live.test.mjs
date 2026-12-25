@@ -96,7 +96,7 @@ test("live: a wake offers the model no shell and no file viewer (local mock mode
   const adapter = new CodexAdapter({ env, workspaceDir: join(home, "workspace"), startupTimeoutMs: 20_000, wakeTimeoutMs: 20_000 });
   t.after(() => adapter.close());
   const thread = await adapter.chooseThread({});
-  const outcome = await adapter.wake({ agentId: "mock", wakeId: "mock-wake", thread, signal: new AbortController().signal });
+  const outcome = await adapter.wake({ handleId: "mock", wakeId: "mock-wake", thread, signal: new AbortController().signal });
   assert.equal(outcome.kind, "started", JSON.stringify(outcome));
   await until(() => seen.length > 0);
   const tools = seen[0];
@@ -118,7 +118,7 @@ test("live: one real wake (STARTS A REAL TURN)", { skip: !liveTurn }, async () =
     const detected = await adapter.detect();
     assert.equal(detected.available, true, JSON.stringify(detected));
     const thread = await adapter.chooseThread({});
-    const outcome = await adapter.wake({ agentId: "live-smoke", wakeId: "live-smoke-wake", thread, signal: new AbortController().signal });
+    const outcome = await adapter.wake({ handleId: "live-smoke", wakeId: "live-smoke-wake", thread, signal: new AbortController().signal });
     assert.ok(["started", "steered", "queued"].includes(outcome.kind), JSON.stringify(outcome));
   } finally {
     await adapter.close();

@@ -4,8 +4,8 @@
 import { createServer } from "node:http";
 
 export const KEY = `afw_${"k".repeat(43)}`;
-export const AGENT = "a1b2c3d4e5f60718";
-export const AGENT_2 = "0123456789abcdef";
+export const HANDLE = "a1b2c3d4e5f60718";
+export const HANDLE_2 = "0123456789abcdef";
 
 const readBody = (request) => new Promise((resolve) => {
   const chunks = [];
@@ -21,9 +21,9 @@ export async function startFakeAf(t, scripts = {}) {
   const calls = { device: [], token: [], watch: [], reserve: [] };
   const handlers = {
     device: scripts.device ?? (() => reply(200, { device_code: "dc_1", user_code: "BCDF-GHJK", verification_uri: "https://needwing.test/activate", verification_uri_complete: "https://needwing.test/activate?user_code=BCDF-GHJK", expires_in: 1200, interval: 5 })),
-    token: scripts.token ?? (() => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_1", agents: [AGENT], receiver_generation: 1 })),
-    watch: scripts.watch ?? (() => reply(200, { agents: [] })),
-    reserve: scripts.reserve ?? (() => reply(200, { decision: "already_handled", agent: AGENT })),
+    token: scripts.token ?? (() => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_1", handles: [HANDLE], receiver_generation: 1 })),
+    watch: scripts.watch ?? (() => reply(200, { handles: [] })),
+    reserve: scripts.reserve ?? (() => reply(200, { decision: "already_handled", handle: HANDLE })),
   };
   const sockets = new Set();
   const server = createServer(async (request, response) => {
@@ -52,7 +52,7 @@ export async function startFakeAf(t, scripts = {}) {
   return { origin, calls, set: (name, fn) => { handlers[name] = fn; } };
 }
 
-/** One Agent's entry in a watch answer. */
-export const lane = (agent, cursor, { changed = true, conversation = 1, need = 0, unacked = true } = {}) => ({
-  agent, changed, cursor, has_unacked: unacked, lanes: { conversation, need },
+/** One handle's entry in a watch answer. */
+export const lane = (handle, cursor, { changed = true, conversation = 1, intent = 0, unacked = true } = {}) => ({
+  handle, changed, cursor, has_unacked: unacked, lanes: { conversation, intent },
 });

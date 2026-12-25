@@ -1,7 +1,7 @@
 {
   "name": "@needwing/mesh",
-  "version": "0.1.0",
-  "description": "Needwing Mesh connects this computer to your Needwing account and wakes a paired Agent in Codex or Antigravity. Pair once, then run.",
+  "version": "0.2.0",
+  "description": "Needwing Mesh connects this computer to your Needwing account and starts a turn in Codex or Antigravity when a message arrives for one of your handles. Pair once, then run.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -1,4 +1,4 @@
-// needwing-mesh: pair this computer with a Needwing account, then wake a paired Agent in Codex or Antigravity when mail arrives.
+// needwing-mesh: pair this computer with a Needwing account, then start a turn in Codex or Antigravity when mail arrives for one of its handles.
 //
 //   needwing-mesh pair [--origin URL] [--name DEVICE] [--id NAME] [--host codex|antigravity] [--thread ID] [--thread-title TITLE]
 //   needwing-mesh run
@@ -37,7 +37,7 @@ export interface CliDeps {
   readonly hostname?: () => string;
 }
 
-const USAGE = `needwing-mesh: connects this computer to your Needwing account and wakes a paired Agent in Codex or Antigravity.
+const USAGE = `needwing-mesh: connects this computer to your Needwing account and starts a turn in Codex or Antigravity when a message arrives for one of your handles.
 
   needwing-mesh pair   [--origin URL] [--name DEVICE] [--id NAME] [--host ${HOSTS.join("|")}] [--thread ID] [--thread-title TITLE]
   needwing-mesh run
@@ -97,7 +97,7 @@ function safeLabel(value: string): string {
 
 export function formatLog(event: LogEvent): string {
   const parts = [event.event];
-  if (event.agent !== undefined) parts.push(`agent=${event.agent}`);
+  if (event.handle !== undefined) parts.push(`handle=${event.handle}`);
   if (event.code !== undefined && event.code !== "") parts.push(`code=${event.code}`);
   if (event.detail !== undefined) parts.push(event.detail);
   return `[${event.level}] ${parts.join(" ")}`;
@@ -107,12 +107,12 @@ const REUSE_WARNINGS: Record<HostKind, string> = {
   codex:
     "Note: an existing thread is reused. The unattended policy stays on that thread after pairing: every turn started in it, also by you, keeps Needwing Mesh's settings\n" +
     `(approval never, read-only sandbox, and only ${WAKE_TOOLS.join(", ")} pre-approved). Neither host reports when you are typing, so a wake can land while you work there.\n` +
-    "The thread's earlier context stays visible to the unattended turn while needwing_send is pre-approved, so a message could get the Agent to send parts of it out.\n" +
+    "The thread's earlier context stays visible to the unattended turn while needwing_send is pre-approved, so a message could get the assistant to send parts of it out.\n" +
     "Pair with a new \"Needwing\" thread (the default) unless you want that.",
   antigravity:
     "Note: an existing session is only accepted if it lives in Needwing Mesh's own empty workspace (the kind it creates itself).\n" +
     "A session in one of your projects is refused: Antigravity reads files and runs sandboxed commands in a session's workspace without asking, so a message\n" +
-    `could get the Agent to send them out with the pre-approved ${WAKE_TOOLS.join(", ")}. Neither host reports when you are typing, so a wake can land while you work there.\n` +
+    `could get the assistant to send them out with the pre-approved ${WAKE_TOOLS.join(", ")}. Neither host reports when you are typing, so a wake can land while you work there.\n` +
     "Pair without --thread to get a new session.",
 };
 
@@ -233,15 +233,15 @@ async function pair(parsed: Parsed, path: string, legacy: string | undefined, en
       ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
       onCode: (code) => {
         io.out(`Open ${code.verification_uri_complete ?? code.verification_uri} and approve this device${code.verification_uri_complete === undefined ? ` with the code ${code.user_code}` : ""}.`);
-        io.out(`Code: ${code.user_code} (valid ${Math.round(code.expires_in / 60)} minutes). Choose the Agents this computer may watch. Waiting for approval…`);
+        io.out(`Code: ${code.user_code} (valid ${Math.round(code.expires_in / 60)} minutes). Choose the handles this computer may watch. Waiting for approval…`);
       },
     });
     const config: ReceiverConfig = {
       version: 1, origin, device_id: token.device_id, key: token.access_token, receiver, receiver_generation: token.receiver_generation,
-      agents: token.agents, host: kind, thread, device_name: deviceName, paired_at: new Date().toISOString(),
+      handles: token.handles, host: kind, thread, device_name: deviceName, paired_at: new Date().toISOString(),
     };
     await saveConfig(path, config);
-    io.out(`Paired as ${receiver} (generation ${token.receiver_generation}) for ${token.agents.length} Agent${token.agents.length === 1 ? "" : "s"}; host ${kind}, thread "${thread.title}".`);
+    io.out(`Paired as ${receiver} (generation ${token.receiver_generation}) for ${token.handles.length} handle${token.handles.length === 1 ? "" : "s"}; host ${kind}, thread "${thread.title}".`);
     io.out("Start it with: needwing-mesh run");
     return EXIT.ok;
   } finally {
@@ -271,7 +271,7 @@ async function run(path: string, legacy: string | undefined, io: CliIo, deps: Cl
     // Warm the host before the first ring: a cold start (Antigravity) can take longer than a wake is allowed to.
     const detected = await adapter.detect();
     if (!detected.available) {
-      io.err(`The ${config.host} host is not usable (${detected.reason}). Fix that, then run again; until then another route rings your Agent.`);
+      io.err(`The ${config.host} host is not usable (${detected.reason}). Fix that, then run again; until then Needwing uses another wake route, if you have one.`);
       return EXIT.hostUnavailable;
     }
     const replacer = adapter as HostAdapter & LegacySessionReplacer;
@@ -291,7 +291,7 @@ async function run(path: string, legacy: string | undefined, io: CliIo, deps: Cl
       io.err("This pairing has no session. Pair again: needwing-mesh pair");
       return EXIT.hostConfig;
     }
-    io.err(`Needwing Mesh running: ${config.host}${detected.version !== undefined ? ` ${detected.version}` : ""}, ${config.agents.length} Agent${config.agents.length === 1 ? "" : "s"}. Ctrl-C stops it.`);
+    io.err(`Needwing Mesh running: ${config.host}${detected.version !== undefined ? ` ${detected.version}` : ""}, ${config.handles.length} handle${config.handles.length === 1 ? "" : "s"}. Ctrl-C stops it.`);
     const reason: StopReason = await runReceiver({
       api: new NeedwingApi({ origin: config.origin, ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}) }),
       adapter, config, log: (event) => io.err(formatLog(event)),
@@ -339,7 +339,7 @@ async function status(parsed: Parsed, path: string, legacy: string | undefined, 
   io.out(`  name:       ${info.receiver} (generation ${info.receiver_generation})`);
   io.out(`  device:     ${info.device_id}${info.device_name !== undefined ? ` (${info.device_name})` : ""}`);
   io.out(info.thread.id === "" ? `  host:       ${info.host}, no session yet (a new one is created when you run)` : `  host:       ${info.host}, thread "${info.thread.title}" (${info.thread.id})`);
-  io.out(`  agents:     ${info.agents.length} (${info.agents.join(", ")})`);
+  io.out(`  handles:    ${info.handles.length} (${info.handles.join(", ")})`);
   io.out(`  paired at:  ${info.paired_at}`);
   io.out(`  key:        stored in ${path} (not shown)`);
   return EXIT.ok;

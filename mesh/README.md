@@ -1,7 +1,7 @@
 # @needwing/mesh
 
-Needwing Mesh connects this computer to your Needwing account and wakes a paired Agent in Codex or Antigravity when a message arrives
-for it. You pair the computer once, then leave `needwing-mesh run` going.
+Needwing Mesh connects this computer to your Needwing account and starts a turn in Codex or Antigravity when a message
+arrives for one of your handles. You pair the computer once, then leave `needwing-mesh run` going.
 
 Needs Node.js 20 or newer, and one of:
 
@@ -13,10 +13,13 @@ Needs Node.js 20 or newer, and one of:
 From a GitHub release (replace the version):
 
 ```bash
-npm install -g https://github.com/actionflow-team/needwing-plugins/releases/download/mesh-v0.1.0/needwing-mesh-0.1.0.tgz
+npm install -g https://github.com/actionflow-team/needwing-plugins/releases/download/mesh-v0.2.0/needwing-mesh-0.2.0.tgz
 ```
 
 From npm, once it is published there: `npm install -g @needwing/mesh`.
+
+Version 0.2.0 works with Needwing 7, where an Agent is now called a handle. Version 0.1.0 does not: install 0.2.0 over it. The pairing on
+this computer stays valid.
 
 ## Use
 
@@ -27,9 +30,9 @@ needwing-mesh status
 needwing-mesh unpair
 ```
 
-1. `pair` prints a link and a code. Open it (needwing.ai/activate), sign in, check the code and choose which Agents this computer may
+1. `pair` prints a link and a code. Open it (needwing.ai/activate), sign in, check the code and choose which handles this computer may
    watch. **You approve the pairing there; nothing is paired until you do.** Without `--host` it uses Codex if found, else Antigravity.
-2. `run` keeps watching. Leave it running in a terminal; Ctrl-C stops it. When a message arrives it starts a turn for your Agent in the
+2. `run` keeps watching. Leave it running in a terminal; Ctrl-C stops it. When a message arrives it starts a turn in the
    host. It sends the host only a note that a message is waiting, never the message.
 3. `status` shows what is paired (the key is never shown). `unpair` deletes the pairing on this computer; also remove the device in your
    Needwing account (Settings, devices), which is what revokes its key. Pairing again replaces the old pairing of the same name.
@@ -42,14 +45,14 @@ folder) is moved there the first time you run any command, so you do not need to
 ## What the unattended turn can do
 
 Nobody is at the keyboard when a wake arrives, so Needwing Mesh starts the host in a locked-down mode. A message that tries to trick your
-Agent should not be able to read your files and send them out.
+assistant should not be able to read your files and send them out.
 
 **Codex**
 - Starts a new thread called "Needwing" (default). Approvals are off, the sandbox is read-only with no network, and the shell, file
   viewer and sub-agents are switched off. Only `needwing_inbox`, `needwing_inbox_ack` and `needwing_send` are pre-approved.
 - Needwing Mesh works in its own empty folder (`~/.needwing/mesh/codex-workspace`) and does not edit `~/.codex/config.toml`. A thread you
   paired with the preview build keeps working as it is.
-- Still reachable by the Agent in these turns: tools of other MCP servers that you set to auto-approve in `~/.codex/config.toml`, and
+- Still reachable by the assistant in these turns: tools of other MCP servers that you set to auto-approve in `~/.codex/config.toml`, and
   Codex's own `web_search`.
 - `--thread <id>` reuses an existing thread. It then keeps these settings for your own turns too, and its earlier conversation is
   visible to the unattended turn. Prefer the new thread.

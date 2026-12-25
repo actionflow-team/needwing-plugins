@@ -1,4 +1,4 @@
-// Pairing: the RFC 8628 device flow for a watch device. The owner approves at the verification URL and chooses the Agents; this module
+// Pairing: the RFC 8628 device flow for a watch device. The owner approves at the verification URL and chooses the handles; this module
 // only starts the flow, shows the code and polls the token endpoint at the pace the server sets.
 
 import { AbortedError, ApiError, NetworkError, type DeviceAuthorization, type NeedwingApi, type PairingToken } from "./api.js";

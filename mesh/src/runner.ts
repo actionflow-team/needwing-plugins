@@ -1,16 +1,16 @@
-// The receiver loop: one watch long poll for every covered Agent, a reserve when an Agent's counts change, and `adapter.wake` the moment
+// The receiver loop: one watch long poll for every covered handle, a reserve when a handle's counts change, and `adapter.wake` the moment
 // the answer is a grant.
 //
 // The wake arbiter counts the 30 s ring deadline from the offer (the grant), so nothing stands between the grant and `adapter.wake`.
 // Two independent loops keep that true: the WATCH loop (its cadence is the receiver lease: a call every 2 to 5 s plus the long poll, never a
-// gap above 15 s while running) and one DRIVER per Agent with something to decide (reserve, hold, grant). A slow wake of one Agent never
-// delays the lease or another Agent.
+// gap above 15 s while running) and one DRIVER per handle with something to decide (reserve, hold, grant). A slow wake of one handle never
+// delays the lease or another handle.
 //
 // Content-free (R1): the only things that cross are counts, cursors, a decision and a wake id; the host is given `wakePrompt(wakeId)`
 // through the adapter and nothing else. Nothing in `log` carries the watch key, a message or a host's output.
 
 import type { HostAdapter, WakeOutcome } from "./adapter.js";
-import { AbortedError, ApiError, WATCH_WAIT_MS, type NeedwingApi, type ReserveAnswer, type WatchAgentState } from "./api.js";
+import { AbortedError, ApiError, WATCH_WAIT_MS, type NeedwingApi, type ReserveAnswer, type WatchHandleState } from "./api.js";
 import type { ReceiverConfig } from "./config.js";
 import { realClock, type PairingClock } from "./pairing.js";
 import { randomUUID } from "node:crypto";
@@ -29,7 +29,7 @@ export interface RunnerTiming {
   readonly holdJitter: number;
   readonly holdMinMs: number;
   readonly holdMaxMs: number;
-  /** `409 arbiter_off`: the server does not ring receivers for this Agent yet. */
+  /** `409 arbiter_off`: the server does not ring receivers for this handle yet. */
   readonly arbiterOffRetryMs: number;
   /** After a host failure the receiver stops renewing its lease (so the arbiter rings someone else), then probes `detect()` before it resumes. */
   readonly hostCooldownBaseMs: number;
@@ -56,7 +56,7 @@ export const DEFAULT_TIMING: RunnerTiming = Object.freeze({
 export const MAX_GAP_MS = 15_000;
 
 export type LogEvent =
-  | { readonly level: "info" | "warn" | "error"; readonly event: string; readonly agent?: string; readonly code?: string; readonly detail?: string };
+  | { readonly level: "info" | "warn" | "error"; readonly event: string; readonly handle?: string; readonly code?: string; readonly detail?: string };
 
 export interface RunnerDeps {
   readonly api: NeedwingApi;
@@ -78,8 +78,8 @@ interface Target {
   attempts: number;
 }
 
-interface AgentState {
-  /** What the next watch hands back for this Agent: the newest cursor seen. */
+interface HandleState {
+  /** What the next watch hands back for this handle: the newest cursor seen. */
   sent: string | undefined;
   /** The last cursor a decision was made for (a grant, paused, already_handled, or a drop): the same news is never decided twice, whatever the watch says. */
   decided: string | undefined;
@@ -104,7 +104,7 @@ class Runner {
   private readonly newKey: () => string;
   private readonly timing: RunnerTiming;
   private readonly log: (event: LogEvent) => void;
-  private readonly agents = new Map<string, AgentState>();
+  private readonly handles = new Map<string, HandleState>();
   private readonly drivers = new Set<Promise<void>>();
   private readonly stop = new AbortController();
   private stopReason: StopReason | undefined;
@@ -134,7 +134,7 @@ class Runner {
   }
 
   async run(): Promise<StopReason> {
-    this.adapter.onQueuedDelivered?.((agentId, _wakeId, outcome) => this.noteOutcome(agentId, outcome));
+    this.adapter.onQueuedDelivered?.((handleId, _wakeId, outcome) => this.noteOutcome(handleId, outcome));
     await this.watchLoop();
     await Promise.allSettled([...this.drivers]);
     return this.stopReason ?? "signal";
@@ -150,7 +150,7 @@ class Runner {
       try {
         const answer = await this.api.watch(this.config.key, { cursors: this.cursors(), waitMs: this.timing.waitMs }, this.stop.signal);
         failures = 0;
-        this.onWatch(answer.agents);
+        this.onWatch(answer.handles);
       } catch (error) {
         if (this.halted || error instanceof AbortedError) break;
         if (error instanceof ApiError && error.status === 401) {
@@ -170,50 +170,50 @@ class Runner {
 
   private cursors(): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const [agent, state] of this.agents) if (state.sent !== undefined) out[agent] = state.sent;
+    for (const [handle, state] of this.handles) if (state.sent !== undefined) out[handle] = state.sent;
     return out;
   }
 
-  private onWatch(answers: readonly WatchAgentState[]): void {
-    const live = new Set(answers.map((answer) => answer.agent));
-    for (const [agent, state] of this.agents) {
-      if (!live.has(agent)) {
+  private onWatch(answers: readonly WatchHandleState[]): void {
+    const live = new Set(answers.map((answer) => answer.handle));
+    for (const [handle, state] of this.handles) {
+      if (!live.has(handle)) {
         state.target = undefined;
         state.nudge?.abort();
-        this.agents.delete(agent);
+        this.handles.delete(handle);
       }
     }
     for (const answer of answers) {
-      let state = this.agents.get(answer.agent);
+      let state = this.handles.get(answer.handle);
       if (state === undefined) {
         state = { sent: undefined, decided: undefined, target: undefined, driving: false, nudge: undefined };
-        this.agents.set(answer.agent, state);
+        this.handles.set(answer.handle, state);
       }
       if (answer.changed && state.target?.cursor !== answer.cursor && state.decided !== answer.cursor) {
         // Something new: a NEW decision, so a new idempotency key (the old target's key belongs to the older cursor).
         state.target = { cursor: answer.cursor, key: undefined, dueAt: this.clock.now(), attempts: 0 };
         state.nudge?.abort();
-      } else if (!answer.changed && state.target !== undefined && answer.lanes.conversation + answer.lanes.need === 0) {
-        // The counts say nothing is new any more (the Agent read it by another route): stop asking.
+      } else if (!answer.changed && state.target !== undefined && answer.lanes.conversation + answer.lanes.intent === 0) {
+        // The counts say nothing is new any more (the messages were read by another route): stop asking.
         state.target = undefined;
         state.nudge?.abort();
       }
       state.sent = answer.cursor;
-      if (state.target !== undefined && !state.driving) this.startDriver(answer.agent, state);
+      if (state.target !== undefined && !state.driving) this.startDriver(answer.handle, state);
     }
   }
 
-  // ---- one Agent's decision ---------------------------------------------------------------------------------------------
+  // ---- one handle's decision ---------------------------------------------------------------------------------------------
 
-  private startDriver(agent: string, state: AgentState): void {
+  private startDriver(handle: string, state: HandleState): void {
     state.driving = true;
-    const driver = this.drive(agent, state).catch((error: unknown) => {
-      this.log({ level: "error", event: "driver_failed", agent, detail: error instanceof Error ? error.name : "unknown" });
+    const driver = this.drive(handle, state).catch((error: unknown) => {
+      this.log({ level: "error", event: "driver_failed", handle, detail: error instanceof Error ? error.name : "unknown" });
     }).finally(() => { this.drivers.delete(driver); });
     this.drivers.add(driver);
   }
 
-  private async drive(agent: string, state: AgentState): Promise<void> {
+  private async drive(handle: string, state: HandleState): Promise<void> {
     try {
       while (!this.halted && state.target !== undefined) {
         const target = state.target;
@@ -233,21 +233,21 @@ class Runner {
         const askedAt = Date.now();
         try {
           answer = await this.api.reserve(this.config.key, {
-            agent, cursor: target.cursor, idempotency_key: target.key, receiver_generation: this.config.receiver_generation,
+            handle, cursor: target.cursor, idempotency_key: target.key, receiver_generation: this.config.receiver_generation,
           }, this.stop.signal);
         } catch (error) {
           if (this.halted || error instanceof AbortedError) return;
-          this.onReserveError(agent, state, target, error);
+          this.onReserveError(handle, state, target, error);
           continue;
         }
-        await this.onDecision(agent, state, target, answer, askedAt);
+        await this.onDecision(handle, state, target, answer, askedAt);
       }
     } finally {
       state.driving = false;
     }
   }
 
-  private onReserveError(agent: string, state: AgentState, target: Target, error: unknown): void {
+  private onReserveError(handle: string, state: HandleState, target: Target, error: unknown): void {
     if (error instanceof ApiError) {
       if (error.status === 401) {
         this.log({ level: "error", event: "key_revoked", code: error.code });
@@ -256,12 +256,12 @@ class Runner {
       }
       if (error.status === 404) {
         // Not covered by this device (or the watch is off): nothing to ring for. Wait for the next change.
-        this.log({ level: "warn", event: "reserve_not_found", agent, code: error.code });
+        this.log({ level: "warn", event: "reserve_not_found", handle, code: error.code });
         this.finish(state, target);
         return;
       }
       if (error.status === 409 && error.code === "arbiter_off") {
-        this.log({ level: "info", event: "arbiter_off", agent });
+        this.log({ level: "info", event: "arbiter_off", handle });
         target.key = undefined;
         target.dueAt = this.clock.now() + this.timing.arbiterOffRetryMs;
         return;
@@ -276,18 +276,18 @@ class Runner {
       }
       if (error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
         // 422 and the like: a request the server will never accept. Drop it (retrying would loop) and wait for the next change.
-        this.log({ level: "error", event: "reserve_rejected", agent, code: error.code || String(error.status) });
+        this.log({ level: "error", event: "reserve_rejected", handle, code: error.code || String(error.status) });
         this.finish(state, target);
         return;
       }
     }
     // A network failure, a timeout, a 429 or a 5xx: the answer is unknown, so the SAME key asks again (the server keeps its answer for a day).
     target.attempts += 1;
-    this.log({ level: "warn", event: "reserve_failed", agent, code: error instanceof ApiError ? String(error.status) : "network", detail: `retry ${target.attempts}` });
+    this.log({ level: "warn", event: "reserve_failed", handle, code: error instanceof ApiError ? String(error.status) : "network", detail: `retry ${target.attempts}` });
     target.dueAt = this.clock.now() + this.backoff(target.attempts, error instanceof ApiError ? error.retryAfterSeconds : undefined);
   }
 
-  private async onDecision(agent: string, state: AgentState, target: Target, answer: ReserveAnswer, askedAt: number): Promise<void> {
+  private async onDecision(handle: string, state: HandleState, target: Target, answer: ReserveAnswer, askedAt: number): Promise<void> {
     target.key = undefined;
     switch (answer.decision) {
       case "grant": {
@@ -296,11 +296,11 @@ class Runner {
         // carries that deadline (and shutdown) so a queued wake never outlives the ring.
         const left = Math.max(1, RING_DEADLINE_MS - (Date.now() - askedAt));
         const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(left)]);
-        const outcome = await this.adapter.wake({ agentId: agent, wakeId: answer.wake_id, thread: this.config.thread, signal }).catch(
+        const outcome = await this.adapter.wake({ handleId: handle, wakeId: answer.wake_id, thread: this.config.thread, signal }).catch(
           (): WakeOutcome => ({ kind: "failed", reason: "protocol_error" }),
         );
-        this.log({ level: outcome.kind === "failed" ? "warn" : "info", event: "wake", agent, code: outcome.kind === "failed" ? outcome.reason : outcome.kind });
-        this.noteOutcome(agent, outcome);
+        this.log({ level: outcome.kind === "failed" ? "warn" : "info", event: "wake", handle, code: outcome.kind === "failed" ? outcome.reason : outcome.kind });
+        this.noteOutcome(handle, outcome);
         this.finish(state, target);
         return;
       }
@@ -308,23 +308,23 @@ class Runner {
         const base = Math.min(this.timing.holdMaxMs, Math.max(this.timing.holdMinMs, answer.retry_after_seconds * 1000));
         target.attempts = 0;
         target.dueAt = this.clock.now() + base * (1 + this.timing.holdJitter * this.random());
-        this.log({ level: "info", event: "hold", agent, code: answer.reason });
+        this.log({ level: "info", event: "hold", handle, code: answer.reason });
         return;
       }
       case "paused":
       case "already_handled":
-        this.log({ level: "info", event: answer.decision, agent });
+        this.log({ level: "info", event: answer.decision, handle });
         this.finish(state, target);
         return;
       case "fenced_out":
-        this.log({ level: "error", event: "fenced_out", agent });
+        this.log({ level: "error", event: "fenced_out", handle });
         this.halt("fenced_out");
         return;
     }
   }
 
   /** This target is decided; a NEWER one (the cursor moved while we asked) stays. */
-  private finish(state: AgentState, target: Target): void {
+  private finish(state: HandleState, target: Target): void {
     state.decided = target.cursor;
     if (state.target === target) state.target = undefined;
   }
@@ -332,14 +332,14 @@ class Runner {
   // ---- the host -----------------------------------------------------------------------------------------------------------
 
   /** A wake outcome (now, or later through `onQueuedDelivered`) feeds the crash-loop guard. */
-  private noteOutcome(agent: string, outcome: WakeOutcome): void {
+  private noteOutcome(handle: string, outcome: WakeOutcome): void {
     if (outcome.kind !== "failed") {
       this.hostFailures = 0;
       return;
     }
     if (outcome.reason === "thread_gone" || outcome.reason === "policy_refused") {
       // Not transient: asking again changes nothing. Stop; the user fixes the pairing, and meanwhile the arbiter rings other routes.
-      this.log({ level: "error", event: outcome.reason, agent });
+      this.log({ level: "error", event: outcome.reason, handle });
       this.halt(outcome.reason);
       return;
     }
@@ -348,7 +348,7 @@ class Runner {
     const step = Math.min(this.timing.hostCooldownCapMs, this.timing.hostCooldownBaseMs * 2 ** (this.hostFailures - 1));
     this.cooldownUntil = this.clock.now() + step * (0.75 + 0.5 * this.random());
     this.needsProbe = true;
-    this.log({ level: "warn", event: "host_cooldown", agent, code: outcome.reason, detail: `failure ${this.hostFailures}` });
+    this.log({ level: "warn", event: "host_cooldown", handle, code: outcome.reason, detail: `failure ${this.hostFailures}` });
   }
 
   /**

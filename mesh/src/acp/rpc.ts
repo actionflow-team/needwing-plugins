@@ -2,7 +2,7 @@
 // A minimal JSON-RPC 2.0 peer for the Agent Client Protocol stdio transport: one JSON message per line, UTF-8,
 // no embedded newlines, nothing but ACP messages on stdout; stderr is logging only and is drained and dropped here
 // (it can carry host output, and this receiver never records host output).
-// Spec: https://github.com/agentclientprotocol/agent-client-protocol/blob/main/docs/protocol/v1/transports.mdx
+// Spec: https://github.com/agentclientprotocol/handle-client-protocol/blob/main/docs/protocol/v1/transports.mdx
 
 import { StringDecoder } from "node:string_decoder";
 import type { Readable, Writable } from "node:stream";
