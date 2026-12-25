@@ -1282,6 +1282,46 @@ test("a new handle is created without a name and then given the name the person 
   assert.deepEqual(await createHandle(grant, signal, "request-one", "Tennis"), { id: selected, name: "@0123", isDefault: false });
 });
 
+test("accountHandles keeps only a same-origin shareable link", async (t) => {
+  const signal = new AbortController().signal;
+  const grant = { origin, accessToken: "t", refreshToken: "r", accessExpiresAt: Date.now() + 60_000, clientId: "needwing-agent", resource: `${origin}/mcp`, scope: "engage", accountLevel: "verified", connectionId: "c1", state: "signed-in" };
+  const other = "fedcba9876543210";
+  const third = "1111222233334444";
+  t.mock.method(globalThis, "fetch", async () => json({
+    handles: [
+      { id: selected, name: "Tennis", is_default: true, link: `${origin}/a/${selected}` },
+      { id: other, name: "AI-News", link: null },
+      { id: third, name: "Bad", link: `https://evil.example/a/${third}` },
+    ],
+  }));
+  const rows = await accountHandles(grant, signal);
+  assert.deepEqual(rows, [
+    { id: selected, name: "Tennis", isDefault: true, link: `${origin}/a/${selected}` },
+    { id: other, name: "AI-News", isDefault: false },
+    { id: third, name: "Bad", isDefault: false },
+  ]);
+});
+
+test("/needwing handles prints a handle's shareable link when present", async (t) => {
+  const signal = new AbortController().signal;
+  const other = "fedcba9876543210";
+  const state = await fixture(t);
+  mockModelSignIn(state, {
+    handles: [
+      { id: selected, name: "Tennis", is_default: true, link: `${origin}/a/${selected}` },
+      { id: other, name: "AI-News", link: null },
+    ],
+  });
+  await state.runtime.guiAction({ action: "connect", session: "s1" }, signal);
+  await until(() => state.tools.has("mcp__needwing__needwing_inbox"));
+  const text = await state.command("handles", "s1");
+  assert.match(text, new RegExp(`Tennis \\(${selected}\\) — ${origin}/a/${selected}`));
+  assert.match(text, new RegExp(`AI-News \\(${other}\\)(?! —)`));
+  // Choosing one saves its id and name only: a link can stop working, so it is always read fresh.
+  await state.command(`handle ${selected}`, "s1");
+  assert.deepEqual((await readJson(join(state.dir, "connection.json"))).handles.s1, { id: selected, name: "Tennis" });
+});
+
 test("the client contract the plugin speaks is the bundled client's version", async () => {
   const client = await readFile(new URL("../skill/client.py", import.meta.url), "utf8");
   assert.equal(/^CLIENT_VERSION = "([^"]+)"/m.exec(client)?.[1], CLIENT_CONTRACT);

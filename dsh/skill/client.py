@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.0.0"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.1.0"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -122,8 +122,8 @@ def intent_review_text(review, review_url=None):
     return f"This post was taken down by mistake. You can post the same sentence again.{msg_part}{ref_part}"
 NEED_APPROVAL = ("--approved is missing. It means the person asked to post this Intent: their request is the approval. "
                  "Run again with --approved and show them the posted text afterwards; when they did not ask, do not post.")
-CONTACT_APPROVAL = ("--approved-in-chat is missing. It means the person's request named this contact: pass it and show them the first "
-                    "message afterwards. A contact the person did not ask for needs their yes first.")
+CONTACT_APPROVAL = ("--approved-in-chat is missing. For someone else's handle, it means the person's request named this contact: pass it and show them the first "
+                    "message afterwards. A contact the person did not ask for needs their yes first. For another handle of your own account, omit it.")
 # Route commands whose --approved is a person's request to post (every other one approves exact terms, or is the owner's own yes).
 INTENT_PUBLICATION_COMMANDS = frozenset({"intent-publish", "intent-renew"})
 CLIENT_PATH = "/api/connect/client.py"
@@ -2135,6 +2135,7 @@ class Client:
         account_changed answer on either attempt records the pending confirmation
         on the connection before the refusal surfaces."""
         account, handle_id = self._prepare(expected_account, skip_handle, acting_handle)
+        self._last_handle_header = handle_id
         previous_handle = getattr(self, "_pending_handle_header", None)
         original_pair = self.tokens()
         self._pending_handle_header = handle_id
@@ -2724,15 +2725,21 @@ class Client:
             if path.name.startswith("conv-") and isinstance(record.get("terminal_unknown"), list):
                 for item in record["terminal_unknown"]:
                     if isinstance(item, dict):
-                        found.append({"kind": "message_closed_unknown", "ref": path.stem[-36:], "conversation_id": item.get("conversation_id") or record.get("conversation_id"),
+                        conv_id = item.get("conversation_id") or record.get("conversation_id") or path.stem[-36:]
+                        side = _wire_side(record.get("side"))
+                        found.append({"kind": "message_closed_unknown", "ref": conv_id, "conversation_id": item.get("conversation_id") or record.get("conversation_id"),
                                       "client_message_id": item.get("client_message_id"), "account": owner_of(record), "handle_id": record.get("handle_id"),
+                                      **({"side": side} if side else {}),
                                       "outcome": "may or may not have arrived",
                                       "settle": "nothing can settle it: the conversation is over. Read it (conversation read) and tell the person plainly that this message may or may not have arrived; new conversations are not affected"})
             if path.name.startswith("conv-"):
                 pending = record.get("last_send")
                 if isinstance(pending, dict) and "receipt" not in pending:
-                    found.append({"kind": "message", "ref": path.stem[-36:], "conversation_id": record.get("conversation_id"),
+                    conv_id = record.get("conversation_id") or path.stem[-36:]
+                    side = _wire_side(record.get("side"))
+                    found.append({"kind": "message", "ref": conv_id, "conversation_id": record.get("conversation_id"),
                                   "account": owner_of(record), "handle_id": record.get("handle_id"),
+                                  **({"side": side} if side else {}),
                                   "settle": "send the same text to the same conversation again: the client first looks the message up and records it if it is there; only if Needwing has no record of it is it repeated under its saved id (never as a new message)"})
             elif "conversation_id" not in record and isinstance(record.get("body"), dict):
                 body = record["body"]
@@ -3702,6 +3709,7 @@ class Client:
             raise
         if not isinstance(detail, dict):
             raise unowned_error or ClientError("invalid_response", "The conversation read was not a conversation; nothing was saved.")
+        return detail
 
     def pointer_path(self, account):
         """The last-conversation pointer of one account. The pointer of an earlier client (`last-conversation.json`) is only read."""
@@ -3765,10 +3773,37 @@ class Client:
             guidance=["Repeat the command with --conversation-id <id> (GET /v4/conversations lists this account's conversations), or repeat the original contact command.",
                       "A new contact of the earlier client that was refused may have left its pointer here; it is not a conversation."])
 
-    def conversation_path(self, account, conversation_id):
-        """The one writable record of an account's conversation: receipt, side, last message, cursor and saved entries. Every way in
-        (an explicit id, the pointer, a repeated contact) ends here; the contact fingerprint and the pointer only index it."""
-        return self.conversations / ("conv-" + account + "-" + conversation_id + ".json")
+    def conversation_path(self, account, conversation_id, side=None):
+        """The writable record of an account's conversation: receipt, side, last message, cursor and saved entries. Every way in
+        (an explicit id, the pointer, a repeated contact) ends here; the contact fingerprint and the pointer only index it.
+        When both sides of a same-account conversation live in one state directory, the second side is kept in `-opener.json` or
+        `-answerer.json` so existing saved records stay unchanged."""
+        suffix = "-" + side if side in ("opener", "answerer") else ""
+        return self.conversations / ("conv-" + account + "-" + conversation_id + suffix + ".json")
+
+    def _existing_side_path(self, account, conversation_id, side):
+        """Select (path, record) for one side ('opener' or 'answerer') without migrating existing files. Prefers a side-specific
+        record, reuses the base record when it is not owned by the opposite side, returns (side_path, None) when the opposite side
+        owns the base record, and (base_path, None) when no record exists yet."""
+        side_path = self.conversation_path(account, conversation_id, side)
+        if side_path.exists():
+            return side_path, self.canonical_record(side_path, account, conversation_id)
+        base_path = self.conversation_path(account, conversation_id)
+        if base_path.exists():
+            base = self.canonical_record(base_path, account, conversation_id)
+            saved_side = _wire_side(base.get("side"))
+            if saved_side is None or saved_side == side:
+                return base_path, base
+            return side_path, None
+        return base_path, None
+
+    def _chosen_handle_override(self, account):
+        override = getattr(self, "_handle_override", None)
+        if override is None:
+            return None
+        if HANDLE_ID_ANYCASE_PATTERN.fullmatch(override):
+            return override.lower()
+        return self.handle_by_name(override, account)
 
     def has_conversation_state(self):
         """Whether any conversation state exists here, this client's, an earlier client's, or already moved aside."""
@@ -3948,8 +3983,12 @@ class Client:
                 if not saved_contact_receipt_usable(contacts[0].get("receipt")):
                     raise unverified
                 contact = lowered_receipt(contacts[0]["receipt"])
-        path = self.conversation_path(account, conversation_id)
-        record = self.canonical_record(path, account, conversation_id)
+        desired = "opener" if contact is not None else side
+        if desired in ("opener", "answerer"):
+            path, record = self._existing_side_path(account, conversation_id, desired)
+        else:
+            path = self.conversation_path(account, conversation_id)
+            record = self.canonical_record(path, account, conversation_id)
         if record is None or (contact is not None and not saved_contact_receipt_usable(record.get("receipt"))):
             self.visible_to_account(conversation_id, unverified, "opener" if contact is not None else side)
         if record is None:
@@ -4087,9 +4126,8 @@ class Client:
             if intent_id is not None or own_intent_id is not None or ask is not None:
                 raise ClientError("invalid_handle_id", "Use --handle-id as the only recipient.")
             parsed_handle_id = self.parse_direct_handle_target(target_handle_id)
-            if approved_in_chat is not True:
-                raise ClientError("confirmation_required", CONTACT_APPROVAL)
-            target, recipient = {"handle_id": parsed_handle_id}, {"handle_id": parsed_handle_id, "approved_in_chat": True}
+            target = {"handle_id": parsed_handle_id}
+            recipient = {"handle_id": parsed_handle_id, **({"approved_in_chat": True} if approved_in_chat is True else {})}
         elif approved_in_chat:
             raise ClientError("invalid_request", "--approved-in-chat is for direct handle contact.")
         elif ask is not None:
@@ -4127,8 +4165,9 @@ class Client:
             if saved_contact_receipt_usable(earlier):
                 earlier = lowered_receipt(earlier)
                 index["conversation_id"] = earlier["conversation_id"]
-                if not self.conversation_path(account, earlier["conversation_id"]).exists():
-                    write_private(self.conversation_path(account, earlier["conversation_id"]),
+                conv_path, _ = self._existing_side_path(account, earlier["conversation_id"], "opener")
+                if not conv_path.exists():
+                    write_private(conv_path,
                                   dict({"account_id": account, "conversation_id": earlier["conversation_id"], "side": "initiator", "receipt": earlier},
                                        **({"handle_id": handle_id} if handle_id is not None else {})))
                 index.pop("body", None)
@@ -4196,8 +4235,7 @@ class Client:
                          "guidance": ["Needwing showed no record of the earlier attempt when asked, so the same contact was repeated under its saved ids. That is a replay Needwing checks by id (it returns the original conversation if there is one, otherwise admits it once), not a new contact."]}
             return self.finish_contact(path, account, handle_id, lowered_receipt(result), extra, index)
         saved_id = index["conversation_id"].lower()
-        conversation = self.conversation_path(account, saved_id)
-        record = self.canonical_record(conversation, account, saved_id)
+        conversation, record = self._existing_side_path(account, saved_id, "opener")
         if record is None or not contact_record_sound(record.get("receipt")):
             raise ClientError("invalid_state", "The saved contact has no conversation record; nothing was sent.")
         # The default pointer moves to this contact only once its record is known to be sound.
@@ -4240,8 +4278,7 @@ class Client:
 
     def finish_contact(self, path, account, handle_id, result, extra, index):
         """A contact's answer (from its send or from a lookup) is recorded: the conversation record, the index and the default pointer."""
-        conversation = self.conversation_path(account, result["conversation_id"])
-        record = self.canonical_record(conversation, account, result["conversation_id"])
+        conversation, record = self._existing_side_path(account, result["conversation_id"], "opener")
         if record is not None:
             if not contact_record_sound(record.get("receipt")):
                 record["receipt"] = result
@@ -4304,6 +4341,8 @@ class Client:
         """The record of the conversation to act on, and the handle that owns it: a conversation is continued as the handle that
         opened it, so a task that chose another handle meanwhile never sends from the wrong one (an explicit --handle that names
         another handle is refused instead)."""
+        self._conversation_handle = None
+        self._side_inferred = False
         path, record = self._conversation_record(conversation_id, side)
         owner_handle = record.get("handle_id") if isinstance(record, dict) else None
         if isinstance(owner_handle, str) and HANDLE_ID_PATTERN.fullmatch(owner_handle):
@@ -4357,17 +4396,70 @@ class Client:
             conversation_id = self.identifier(conversation_id, "conversation_id")
         else:
             conversation_id = self.identifier(conversation_id, "conversation_id")
-        path = self.conversation_path(account, conversation_id)
-        if path.exists():
-            record = self.canonical_record(path, account, conversation_id)
-            return path, self.refresh_legacy_sends(path, record)
+        if side is not None:
+            path, record = self._existing_side_path(account, conversation_id, side)
+            if record is not None:
+                return path, self.refresh_legacy_sends(path, record)
+        else:
+            base_path = self.conversation_path(account, conversation_id)
+            if base_path.exists():
+                base = self.canonical_record(base_path, account, conversation_id)
+                base_side = _wire_side(base.get("side"))
+                chosen = self._chosen_handle_override(account)
+                if chosen is not None and chosen != base.get("handle_id") and base_side in ("opener", "answerer"):
+                    other_side = "answerer" if base_side == "opener" else "opener"
+                    other_path = self.conversation_path(account, conversation_id, other_side)
+                    if other_path.exists():
+                        other = self.canonical_record(other_path, account, conversation_id)
+                        if other.get("handle_id") == chosen:
+                            self._side_inferred = True
+                            return other_path, self.refresh_legacy_sends(other_path, other)
+                    peer_key = "answering_handle_id" if other_side == "answerer" else "opening_handle_id"
+                    peer_handle = ((base.get("conversation") or {}).get(peer_key)
+                                   or (base.get("receipt") or {}).get(peer_key))
+                    if isinstance(peer_handle, str) and peer_handle.lower() == chosen:
+                        side = other_side
+                        path = other_path
+                        self._side_inferred = True
+                    else:
+                        return base_path, self.refresh_legacy_sends(base_path, base)
+                else:
+                    return base_path, self.refresh_legacy_sends(base_path, base)
+            else:
+                existing = [(s, self.conversation_path(account, conversation_id, s))
+                            for s in ("opener", "answerer")
+                            if self.conversation_path(account, conversation_id, s).exists()]
+                if existing:
+                    chosen = self._chosen_handle_override(account)
+                    if chosen is not None:
+                        for s, p in existing:
+                            rec = self.canonical_record(p, account, conversation_id)
+                            if rec.get("handle_id") == chosen:
+                                self._side_inferred = True
+                                return p, self.refresh_legacy_sends(p, rec)
+                    if len(existing) == 1:
+                        _, p = existing[0]
+                        rec = self.canonical_record(p, account, conversation_id)
+                        self._side_inferred = True
+                        return p, self.refresh_legacy_sends(p, rec)
+                path = base_path
         legacies = self.legacy_records(conversation_id)
         if legacies:
             path, record = self.claim_legacy(legacies, account, conversation_id, side, unverified, False)
         else:
             # Nothing is saved for this account before Needwing showed the conversation to it.
-            self.visible_to_account(conversation_id, None, side)
+            detail = self.visible_to_account(conversation_id, None, side)
+            if side is None:
+                # Between two handles of one account, the side this read was made on: the other side needs its own record later.
+                side = _own_pair_side(detail)
             record = {"account_id": account, "conversation_id": conversation_id, "side": _saved_side(side), "receipt": {"conversation_id": conversation_id}}
+            owner_handle = detail.get("my_handle") if isinstance(detail, dict) else None
+            if not (isinstance(owner_handle, str) and HANDLE_ID_PATTERN.fullmatch(owner_handle)):
+                owner_handle = getattr(self, "_last_handle_header", None)
+            if isinstance(owner_handle, str) and HANDLE_ID_PATTERN.fullmatch(owner_handle):
+                record["handle_id"] = owner_handle
+            if path != self.conversation_path(account, conversation_id) and isinstance(detail, dict):
+                record["conversation"] = detail
             write_private(path, record)
         return self.record_of(path, record, conversation_id)
 
@@ -4377,9 +4469,11 @@ class Client:
         self.conversation_message_text(text)
         if after_seq is not None and (not isinstance(after_seq, int) or isinstance(after_seq, bool) or after_seq < 0):
             raise ClientError("invalid_after_seq", "Use a non-negative integer for --after-seq.")
+        explicit_side = side
         path, record = self.conversation_record(conversation_id, side)
         if side and record.get("side") and side != _wire_side(record["side"]):
             raise ClientError("conversation_side_mismatch", "Use the conversation side saved for this state directory.")
+        send_side = bool(explicit_side or getattr(self, "_side_inferred", False))
         side = side or _wire_side(record.get("side"))
         target = self.identifier(record["receipt"]["conversation_id"], "conversation_id")
         self.preflight()  # the credential, the account and the handle are settled before any pending message is saved
@@ -4473,7 +4567,7 @@ class Client:
                 pending["body"]["contact_approval"] = contact_approval
             write_private(path, record)
             try:
-                body = {**pending["body"], "side": side} if side == "answerer" else pending["body"]
+                body = {**pending["body"], "side": side} if (side == "answerer" or (send_side and side)) else pending["body"]
                 receipt = self.authorized("POST", api_path("conversation-send", conversation_id=target), body)
             except ClientError as exc:
                 if exc.payload.get("code") == "newer_entries" and definite_refusal(exc):
@@ -4597,9 +4691,9 @@ class Client:
             if pages >= 20 or not items:
                 raise unresolved
 
-    def with_reply(self, receipt, conversation_id, wait_seconds, after_seq):
+    def with_reply(self, receipt, conversation_id, wait_seconds, after_seq, side=None):
         try:
-            reply = self.conversation(conversation_id, wait_seconds, full_history=False, reply_after=after_seq)
+            reply = self.conversation(conversation_id, wait_seconds, full_history=False, side=side, reply_after=after_seq)
         except ClientError as exc:
             # A lost or refused read after sending does not undo the accepted write.
             reply = {"wait_status": "read_failed", "error": exc.payload}
@@ -4626,11 +4720,11 @@ class Client:
         new_entries = []
         limit = 200
         while True:
-            detail_path = endpoint + "?" + parse.urlencode(query) if side and not full_history else endpoint
+            detail_path = endpoint + "?" + parse.urlencode(query) if side else endpoint
             detail = self.authorized("GET", detail_path)
             since = record.get("cursor", 0)
             page = self.authorized("GET", api_path("conversation-entries", conversation_id=target) + "?" + parse.urlencode(
-                {"since_seq": since, "limit": 100, **(query if side and not full_history else {})}))
+                {"since_seq": since, "limit": 100, **query}))
             items = page.get("items")
             if not isinstance(items, list):
                 raise ClientError("invalid_response", "Expected an ordered conversation page; saved state was retained.")
@@ -4849,11 +4943,14 @@ class Client:
             raise uncertain_write("invalid_receipt", "The acknowledgement answer carried no valid cursor; nothing was recorded as acknowledged here.")
         return result
 
-    def end(self, conversation_id=None, confirm_account=None):
+    def end(self, conversation_id=None, confirm_account=None, side=None):
+        if side is not None and side not in {"opener", "answerer"}:
+            raise ClientError("invalid_side", "Use opener or answerer.")
         self.resolve_account_change(confirm_account)
-        path, record = self.conversation_record(conversation_id)
+        path, record = self.conversation_record(conversation_id, side)
         target = self.identifier(record["receipt"]["conversation_id"], "conversation_id")
-        result = self.authorized("POST", api_path("conversation-end", conversation_id=target), {})
+        body_side = side or (_wire_side(record.get("side")) if getattr(self, "_side_inferred", False) else None)
+        result = self.authorized("POST", api_path("conversation-end", conversation_id=target), {"side": body_side} if body_side else {})
         if not enum_value(result.get("state"), CONVERSATION_STATES):
             raise uncertain_write("invalid_receipt", "The end response carried no valid conversation state; nothing was recorded as ended here.")
         record["closed"] = result
@@ -4866,7 +4963,8 @@ class Client:
         self.resolve_account_change(confirm_account)
         path, record = self.conversation_record(conversation_id, side)
         target = self.identifier(record["receipt"]["conversation_id"], "conversation_id")
-        result = self.authorized("POST", api_path("conversation-block", conversation_id=target), {"side": side} if side else {})
+        body_side = side or (_wire_side(record.get("side")) if getattr(self, "_side_inferred", False) else None)
+        result = self.authorized("POST", api_path("conversation-block", conversation_id=target), {"side": body_side} if body_side else {})
         if result.get("blocked") is not True:
             raise uncertain_write("invalid_receipt", "The block answer did not confirm the block; nothing was recorded as blocked here.")
         record["blocked"] = result
@@ -8192,6 +8290,16 @@ def _wire_side(saved):
     return {"initiator": "opener", "provider": "answerer"}.get(saved)
 
 
+def _own_pair_side(detail):
+    """The side a read was made on when both sides are handles of this account; None for a conversation with someone else."""
+    if not any(isinstance(detail.get(key), dict) and detail[key].get("own_handle") is True for key in ("answerer_names", "requester")):
+        return None
+    mine = detail.get("my_handle")
+    if mine is None or detail.get("opening_handle_id") == detail.get("answering_handle_id"):
+        return None
+    return {detail.get("opening_handle_id"): "opener", detail.get("answering_handle_id"): "answerer"}.get(mine)
+
+
 def human_own_side(args):
     return "answerer" if getattr(args, "side", None) == "answerer" else "opener"
 
@@ -8548,7 +8656,7 @@ def human_message_result(result, client, args, text, opening):
         if name:
             lines.append("  " + "To: " + name)
     else:
-        detail = human_saved_detail(client, ident)
+        detail = human_saved_detail(client, ident, getattr(args, "side", None))
     if detail is None and isinstance(reply.get("conversation"), dict):
         detail = reply["conversation"]
     partner = human_partner(detail)
@@ -8582,14 +8690,25 @@ def human_discovery_name(client, intent_id):
             return name + (" — " + by if by else "")
     return ""
 
-def human_saved_detail(client, conversation_id):
+def human_saved_detail(client, conversation_id, side=None):
     """What an earlier read of this conversation saved about it, or None. Reads one private file and nothing else."""
     try:
-        record = read_private(client.conversation_path(client.active_account(), conversation_id))
+        account = client.active_account()
     except (ClientError, OSError, ValueError, TypeError, AttributeError):
         return None
-    detail = record.get("conversation") if isinstance(record, dict) else None
-    return detail if isinstance(detail, dict) else None
+    candidates = [client.conversation_path(account, conversation_id, side)] if side in ("opener", "answerer") else []
+    candidates.append(client.conversation_path(account, conversation_id))
+    for path in candidates:
+        try:
+            record = read_private(path)
+        except (ClientError, OSError, ValueError, TypeError, AttributeError):
+            continue
+        if side in ("opener", "answerer") and _wire_side(record.get("side")) not in (None, side):
+            continue
+        detail = record.get("conversation") if isinstance(record, dict) else None
+        if isinstance(detail, dict):
+            return detail
+    return None
 
 def human_conversation(result, client, args):
     """A conversation as a transcript: who wrote what and when, what is new in this read, and how it stands."""
@@ -8640,7 +8759,7 @@ def human_read_note():
 def human_inbox_name(client, conversation_id, side):
     """The other side's name for a line of the inbox: what an earlier read of this conversation saved, else one read of its details
     (Needwing records nothing there). Empty when neither is at hand; an error that changed the connection itself is raised."""
-    detail = human_saved_detail(client, conversation_id)
+    detail = human_saved_detail(client, conversation_id, side)
     if detail is None:
         try:
             detail = client.authorized("GET", api_path("conversation-read", conversation_id=conversation_id) + ("?side=answerer" if side == "answerer" else ""))
@@ -9137,7 +9256,7 @@ def command_parser():
     recipient.add_argument("--ask-json", help="JSON object for Ask me (passed as `ask` in POST /v4/conversations): '{\"entry\":\"profile\",\"profile_id\":\"pub_...\"}' or '{\"entry\":\"memo\",\"profile_id\":\"pub_...\",\"memo_id\":\"mmo_...\"}'")
     contact.add_argument("--own-intent-id", help="Your own Intent whose current match this is (own_intent_id); only with --intent-id")
     contact.add_argument("--approved-in-chat", action="store_true",
-                        help="The person approved this direct contact to a handle ID (asking you to write to them already is that yes)")
+                        help="The person approved this direct contact to someone else's handle ID (asking you to write to them already is that yes; omit for another handle of your own account)")
     contact.add_argument("--contact-approval", metavar="CODE", help=CONTACT_DETAILS_APPROVAL_HELP)
     contact.add_argument("--message-file", required=True)
     contact.add_argument("--wait-seconds", type=int, default=0, help="Wait for the first reply after sending")
@@ -9223,6 +9342,7 @@ def command_parser():
     confirm_option(ack)
     close = command("conversation close", "end", help="End the saved conversation and stop further consultation")
     close.add_argument("--conversation-id")
+    close.add_argument("--side", choices=("opener", "answerer"), help="Select the side when the account has both roles")
     confirm_option(close)
     block = command("safety block", "block", help="Block the other party in a conversation")
     block.add_argument("--conversation-id")
@@ -9420,7 +9540,7 @@ def main(argv=None):
                                      args.after_seq, args.side,
                                      contact_approval=args.contact_approval)
                 if args.wait_seconds > 0:
-                    result = client.with_reply(result, args.conversation_id, args.wait_seconds, result["seq"])
+                    result = client.with_reply(result, args.conversation_id, args.wait_seconds, result["seq"], side=args.side)
             elif args.command == "conversation":
                 result = client.conversation(args.conversation_id, args.wait_seconds, args.confirm_account,
                                              full_history=args.full_history, before_seq=args.before,
@@ -9477,7 +9597,7 @@ def main(argv=None):
             elif args.command == "ack":
                 result = client.ack(args.pos, args.confirm_account, args.lane, args.cursor)
             elif args.command == "end":
-                result = client.end(args.conversation_id, args.confirm_account)
+                result = client.end(args.conversation_id, args.confirm_account, args.side)
             elif args.command == "block":
                 result = client.block(args.conversation_id, args.confirm_account, args.side)
             elif args.command == "handle-list":
