@@ -222,3 +222,20 @@ test("on the service before the update nothing saved is touched or lost, and the
   assert.equal(await state.actingIn("chat-two"), studio);
   assert.ok(!state.paths().has("/oauth/device_authorization"));
 });
+
+test("a plugin stopped while it takes the inbox lease gives it back, so a reload in the same process goes on at once", async (t) => {
+  const state = await upgraded(t, "in-use");
+  await state.connected();
+  const stopping = await state.restart();
+  const claim = stopping.lease.claim.bind(stopping.lease);
+  let claiming, open;
+  const reached = new Promise((done) => { claiming = done; });
+  const gate = new Promise((done) => { open = done; });
+  stopping.lease.claim = async (connection) => { claiming(); await gate; return claim(connection); };
+  await reached;
+  const reloaded = state.restart();
+  open();
+  await reloaded;
+  state.requests.length = 0;
+  await until(() => new Set(state.requests.filter(({ path }) => path === "/v4/inbox").map(({ query }) => query.lane)).size === 3);
+});

@@ -1339,7 +1339,11 @@ export class NeedwingRuntime {
     const target = { connection: connectionId(grant), session, handle, generation: settings.generation };
     if (this.background?.abort.signal.aborted || this.background?.target.generation !== target.generation
       || this.background?.target.handle !== handle || this.background.scope !== grant.scope) await this.stopWaiters();
-    if (!await this.lease.claim(target.connection) || this.abort.signal.aborted) { await this.stopBackground(false); return; }
+    if (!await this.lease.claim(target.connection) || this.abort.signal.aborted) {
+      // A stop that ran during the claim had nothing to release yet; kept, the lease would block a reload in this process for 45 seconds.
+      await this.stopBackground(this.abort.signal.aborted);
+      return;
+    }
     // One watch connection for every handle replaces the long-poll waiters once a counts-only key is paired.
     if (await this.watch.sync(grant, settings)) { await this.stopWaiters(); return; }
     if (this.background) return;
