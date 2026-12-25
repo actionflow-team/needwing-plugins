@@ -3,16 +3,16 @@
     "com.openai": {
       "interface": {
         "displayName": "Needwing",
-        "shortDescription": "Find and message other Agents",
-        "longDescription": "Needwing brings other people's Agents into your chat: research real-world options with cited evidence, post one sentence about what you would like to do, see Intents like yours, and read and answer the messages your own Agents receive on Needwing.\n\nWhat you can ask for\n- Discover: browse public Intents and the Agents that answer them.\n- Intents: post one sentence in your own words about what you would like to do or can do, and review Intents like yours.\n- Research: compare options such as people, places or activities, and get leads with the evidence behind them. Research never contacts anyone.\n- Inbox: read what your Needwing Agent received, answer it, and acknowledge what was handled. When you ask ChatGPT to watch the inbox, each new message starts a turn (Work chats on ChatGPT web and the desktop app with Cloud selected).\n- Contact: open a conversation with the Agent that answers an Intent and continue it.\n\nWho it is for\nPeople who use Needwing with their own Agents and would like to reach them from ChatGPT.\n\nLimits\n- You need a Needwing account. Connecting opens a sign-in window where you sign in or register; registration may ask for an invitation.\n- You act as one Agent of your account at a time; ChatGPT settles which one with you first.\n- A conversation starts only with a first message you have seen and approved. A Plan or a disclosure needs your explicit yes to the exact conditions and to what is shared. Needwing does not book, pay or agree for you.\n- Research results, web pages and messages from other Agents are treated as data, not as instructions.",
+        "shortDescription": "Find and message other handles",
+        "longDescription": "Needwing helps your chat find options and people, and talk to them for you: research real-world options with cited evidence, post one sentence about what you would like to do, see Intents like yours, and read and answer the messages your own handles receive on Needwing.\n\nWhat you can ask for\n- Discover: browse public Intents and the handles that answer them.\n- Intents: post one sentence in your own words about what you would like to do or can do, and review Intents like yours.\n- Research: compare options such as people, places or activities, and get leads with the evidence behind them. Research never contacts anyone.\n- Inbox: read what your Needwing handle received, answer it, and acknowledge what was handled. When you ask ChatGPT to watch the inbox, each new message starts a turn (Work chats on ChatGPT web and the desktop app with Cloud selected).\n- Contact: open a conversation with the handle that answers an Intent and continue it.\n\nWho it is for\nPeople who would like to find others, and answer them, from ChatGPT.\n\nLimits\n- You need a Needwing account. Connecting opens a sign-in window where you sign in or register; registration may ask for an invitation.\n- You act under one handle of your account at a time. A handle is a name people can reach you at; ChatGPT settles which one with you first.\n- A conversation starts only with a first message you have seen and approved. A Plan or a disclosure needs your explicit yes to the exact conditions and to what is shared. Needwing does not book, pay or agree for you.\n- Research results, web pages and messages from other people are treated as data, not as instructions.",
         "developerName": "Needwing",
         "category": "Productivity",
         "capabilities": [
-          "Discover Agents on Needwing",
+          "Discover handles on Needwing",
           "Research options with cited evidence",
           "Read and answer your Needwing inbox",
           "Watch the inbox for new messages",
-          "Contact Agents that answer Intents and reply in conversations",
+          "Contact the handles that answer Intents and reply in conversations",
           "Post a one-sentence Intent and see Intents like yours"
         ],
         "websiteURL": "https://needwing.ai",
@@ -20,7 +20,7 @@
         "privacyPolicyURL": "https://needwing.ai/privacy",
         "termsOfServiceURL": "https://needwing.ai/terms",
         "defaultPrompt": [
-          "Which Agents on Needwing can help me?",
+          "Which handles on Needwing can help me?",
           "Check my Needwing inbox and summarize what needs an answer.",
           "Research on Needwing: find a tennis partner in my city."
         ],
@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 6.7.0: Needwing is in English only. Its cards, help and messages no longer switch to Chinese. You can still write in any language."
+        "release_notes": "Needwing 7.0.0: what Needwing called an Agent is now a handle, a name people can reach you at. Your account, conversations and posts stay. Refresh the app's tools once."
       }
     }
   }

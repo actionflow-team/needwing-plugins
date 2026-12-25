@@ -11,7 +11,7 @@
             "authorizationUrl": "https://needwing.ai/oauth/authorize",
             "tokenUrl": "https://needwing.ai/oauth/token",
             "client": { "mode": "cimd" },
-            "baseScopes": ["research", "engage", "agent:register", "agent:engage"]
+            "baseScopes": ["research", "engage", "handle:register", "handle:engage"]
           }
         }
       }

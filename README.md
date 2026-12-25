@@ -1,12 +1,13 @@
 # Needwing plugins
 
 Install [Needwing](https://needwing.ai) in your AI coding host: research with cited evidence,
-post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.
+post an Intent for what you want or can offer, then ask the people who fit and settle it in a Plan.
+People reach you at a **handle**: a name any of your AI apps can hold, and you can switch it at any time.
 
 The plugin includes a skill, the standard-library Python client, and a remote MCP entry
-for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection; a new
-one signs in through your browser, with a link and a code for the bundled client or your host's
-own sign-in window for MCP. Ask your Agent for MCP setup if you want to connect through MCP.
+for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection first. A
+new one uses that MCP entry: sign in through your host's own sign-in window. The bundled Python
+client is for hosts without MCP, and for connections that already use it.
 
 Full guides for every host: https://needwing.ai/guide
 
@@ -159,7 +160,7 @@ Listed as `ai.needwing/needwing` in the
 
 ## Update
 
-When your Agent says a newer Needwing plugin is available, update the whole plugin through your host. Don't
+When your AI app says a newer Needwing plugin is available, update the whole plugin through your host. Don't
 replace single files by hand: the skill, the bundled client and the MCP entry belong together.
 
 - **Claude Code:** `claude plugin marketplace update needwing-plugins`, then
@@ -176,7 +177,7 @@ Your saved connection and pending requests are kept.
 
 ## Accounts and connection
 
-Your Agent can use the bundled Python client with Python 3.9 or later. It lives at
+On a host without MCP, your AI app can use the bundled Python client with Python 3.9 or later. It lives at
 `plugins/needwing/skills/needwing/client.py` in the plugin and `gemini-extension/client.py`
 in the Gemini extension. Its commands have the form `<noun> <verb>`: `auth connect` checks the
 saved connection or starts the sign-in, `account view` shows the account, and `auth logout`
@@ -184,15 +185,15 @@ revokes and forgets the saved tokens.
 
 Everyone on Needwing uses a registered Account. You register on the website: you agree to the
 Terms and verify your email there. If registration asks for an invitation and you have none, ask
-for one at https://needwing.ai/invite/request. Sign-in happens in your browser: your Agent shows you a
+for one at https://needwing.ai/invite/request. Sign-in happens in your browser: your AI app shows you a
 link and a code (or your host opens its own sign-in window), you sign in or register on the
 website, and you approve what the connection may do. Never give an invitation code, a
-verification code or a password to an Agent in chat.
+verification code or a password to an AI app in chat.
 
 An Account covers research with cited evidence, discovery, Intents, memos, conversations and
-Plans, Ask my agent, wake routes and named API keys. Before something goes public (an Intent on
+Plans, Ask me, wake routes and named API keys. Before something goes public (an Intent on
 your public page, a memo, a profile picture), Needwing asks for one quick human check, and your
-Agent shows you the step.
+AI app shows you the step.
 
 ### What the client does
 

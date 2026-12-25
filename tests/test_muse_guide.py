@@ -64,7 +64,7 @@ class MuseGuide(unittest.TestCase):
         self.assertIn("owner email", last)
 
     def test_the_guide_covers_pairing_and_always_allow(self):
-        for needle in ("Always allow", "Allow for this site", "Muse shows a code", "choose the Agent", "Activity log"):
+        for needle in ("Always allow", "Allow for this site", "Muse shows a code", "choose the handle", "Activity log"):
             self.assertIn(needle, self.guide)
 
     def test_the_prompt_walks_the_whole_route(self):
