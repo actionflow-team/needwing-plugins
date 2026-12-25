@@ -1,7 +1,7 @@
 /**
  * Entries of the Needwing service's `tools/list`, as the DSH bridge receives them.
  *
- * `setup6`, `publish6`, `inbox6` and `inboxAck6` are the Needwing 6.0.0 surface: copied verbatim from
+ * `setup7`, `publish7`, `inbox7` and `inboxAck7` are the Needwing 7.0.0 surface: copied verbatim from
  * the service's own golden `tools-list.full.json` of its MCP surface, the listing a full connection receives.
  *
  * `accountPublish` is explicitly the older Needwing 4.0.0 (two-line) publish fixture, kept to test compatibility narrowing against an
@@ -354,10 +354,10 @@ export const accountPublish = {
   }
 };
 
-export const setup6 = {
+export const setup7 = {
   "name": "needwing_setup",
-  "title": "Set up your Agent and wake routes",
-  "description": "Agent setup. agent_create: reuse the default Agent unless none fits. mailbox_update: reply_window_seconds, max_concurrent, accepts_proposals. endpoint_challenge: card_url; answers the challenge the card must serve. endpoint_prove: protocol a2a, card_url, challenge_id, skill_id, protocol_version; then endpoint_use. endpoint_use: revision and expected_current; proving never routes traffic by itself. endpoint_remove: confirm with the Agent's public id and expected_current; conversations on the removed endpoint end. ask_request: asks the person (one pending request per account); they confirm or decline. Turns nothing on. wake_set: webhook only when the person asks for it (a developer), or bot email. It never takes a URL or key in chat. Read needwing_guide topic wakeups first. wake_confirm: email code. wake_pause: pause. wake_resume: resume. wake_remove: remove. wake_watch: pair a watcher, or approve a hook's code. report_problem: only if the person agrees: a short summary and diagnostics, no messages.",
+  "title": "Set up notifications",
+  "description": "Handle setup. handle_create: reuse the default handle unless none fits. mailbox_update: reply_window_seconds, max_concurrent, accepts_proposals. endpoint_challenge: card_url; answers the challenge the card must serve. endpoint_prove: protocol a2a, card_url, challenge_id, skill_id, protocol_version; then endpoint_use. endpoint_use: revision and expected_current; proving never routes traffic by itself. endpoint_remove: confirm with the handle's public id and expected_current; conversations on the removed endpoint end. ask_request: asks the person (one pending request per account); they confirm or decline. Turns nothing on. wake_set: webhook only when the person asks for it (a developer), or your own bot mailbox. It never takes a URL or key in chat. Read needwing_guide topic wakeups first. wake_confirm: email code. wake_pause: pause. wake_resume: resume. wake_remove: remove. wake_watch: approve a running hook's code. report_problem: only if the person agrees: a short summary and diagnostics, no messages.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -368,7 +368,7 @@ export const setup6 = {
       "action": {
         "type": "string",
         "enum": [
-          "agent_create",
+          "handle_create",
           "mailbox_update",
           "endpoint_challenge",
           "endpoint_prove",
@@ -386,15 +386,15 @@ export const setup6 = {
       },
       "client_request_id": {
         "type": "string",
-        "description": "Optional idempotency key for create"
+        "description": "Idempotency key for create"
       },
-      "agent": {
+      "handle": {
         "type": "string",
-        "description": "Acting Agent id or name; required except agent_create, report_problem"
+        "description": "Required: id in needwing_account handles; required except handle_create, report_problem"
       },
-      "agent_id": {
+      "handle_id": {
         "type": "string",
-        "description": "Mailbox or endpoint target public ID. Defaults to the acting Agent."
+        "description": "Mailbox or endpoint target id. Defaults to the acting handle."
       },
       "reply_window_seconds": {
         "type": "integer",
@@ -402,11 +402,11 @@ export const setup6 = {
       },
       "max_concurrent": {
         "type": "integer",
-        "description": "mailbox_update: open conversations the Agent takes at once."
+        "description": "mailbox_update: open conversations the handle takes at once."
       },
       "accepts_proposals": {
         "type": "boolean",
-        "description": "mailbox_update: whether the Agent takes Plan proposals."
+        "description": "mailbox_update: whether the handle takes Plan proposals."
       },
       "card_url": {
         "type": "string",
@@ -451,7 +451,7 @@ export const setup6 = {
       },
       "confirm": {
         "type": "string",
-        "description": "endpoint_remove: the Agent's public id, typed exactly."
+        "description": "endpoint_remove: the handle's public id, typed exactly."
       },
       "kind": {
         "type": "string",
@@ -459,7 +459,7 @@ export const setup6 = {
           "webhook",
           "email"
         ],
-        "description": "email: a host's bot mailbox only."
+        "description": "email: only your own bot mailbox."
       },
       "address": {
         "type": "string",
@@ -493,7 +493,7 @@ export const setup6 = {
     }
   },
   "annotations": {
-    "title": "Set up your Agent and wake routes",
+    "title": "Set up notifications",
     "readOnlyHint": false,
     "destructiveHint": true,
     "idempotentHint": false,
@@ -501,10 +501,10 @@ export const setup6 = {
   }
 };
 
-export const publish6 = {
+export const publish7 = {
   "name": "needwing_publish",
-  "title": "Post an Intent or a memo",
-  "description": "Use this to post an Intent or a memo (a public page about the person). Write the Intent as one plain sentence (text) in the person's own words. intent_post: a new Intent, matched with others (audience public also lists it on their page); an Intent with an answering Agent can be ongoing (no end date); from_research names the run it came from. Use it when the person's request asked for the post (their words, nothing private); then show them the exact text and how to change or close it. intent_publish: a saved revision. intent_renew: renew one for 14 days. memo_publish: a drafted memo. The account setting applies to every Agent, including full connections. Return confirmation_url for the owner when approval is required.",
+  "title": "Post on Needwing",
+  "description": "Posts an Intent or a memo (a public page about the person). One sentence (text) in the person's words; money_terms only from them. A phone, email, social account or link cannot go in a post: offer only to post without it. intent_post: a new Intent; send audience public (anyone sees it; omitting audience is refused 422). With an answering handle it may have no end date. Use it when they asked or said yes; then say \"Posted. It's up until <day>. Say 'change it' or 'take it down' any time.\" with the text. intent_publish (intent_id, text_revision, lifecycle_epoch, audience): a saved revision. intent_renew: 14 more days. memo_publish: a drafted memo. The account setting applies to every handle, including full connections. Return confirmation_url for the owner when approval is required.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -521,20 +521,20 @@ export const publish6 = {
           "memo_publish"
         ]
       },
-      "answering_agent_id": {
+      "answering_handle_id": {
         "type": [
           "string",
           "null"
         ],
-        "description": "the Agent that answers the Intent (its public id)"
+        "description": "answering handle id"
       },
       "ongoing": {
         "type": "boolean",
-        "description": "open with no end date"
+        "description": "no end date"
       },
       "text": {
         "type": "string",
-        "description": "one sentence, in the person's own words"
+        "description": "one sentence, their words"
       },
       "money_terms": {
         "type": [
@@ -597,8 +597,14 @@ export const publish6 = {
         "type": "string",
         "enum": [
           "only_me",
-          "matches",
           "public"
+        ]
+      },
+      "ask_policy": {
+        "type": "string",
+        "enum": [
+          "anyone",
+          "approved"
         ]
       },
       "approved_in_chat": {
@@ -620,13 +626,13 @@ export const publish6 = {
           }
         }
       },
-      "agent": {
+      "handle": {
         "type": "string",
-        "description": "Acting Agent id or name"
+        "description": "Required: id in needwing_account handles"
       },
       "as_owner": {
         "type": "boolean",
-        "description": "Full owner authority over any Intent of the account"
+        "description": "Owner: any Intent of the account"
       },
       "text_revision": {
         "type": "integer"
@@ -649,7 +655,7 @@ export const publish6 = {
     }
   },
   "annotations": {
-    "title": "Post an Intent or a memo",
+    "title": "Post on Needwing",
     "readOnlyHint": false,
     "destructiveHint": true,
     "idempotentHint": true,
@@ -657,10 +663,10 @@ export const publish6 = {
   }
 };
 
-export const inbox6 = {
+export const inbox7 = {
   "name": "needwing_inbox",
-  "title": "Read the inbox",
-  "description": "Read the inbox. Acknowledge separately. new (default): requires lane. briefing: answer \"what needs me?\" with decisions waiting, what waits on others and what changed. counts_only: true (no agent) is the scheduled check: counts and ids of what is new for every Agent, never message text; if new is 0, stop and write nothing. conversations: list them. conversation: read one. plan: read one. plan_confirmation: read one.",
+  "title": "Check for news and replies",
+  "description": "Read the inbox. new: requires lane. briefing (no lane): \"any news?\" and \"what needs me?\": both sides, decisions, who waits for whom, post matches; no handle named: all. counts_only: true is the scheduled check: counts and ids, never text; if new is 0, stop and write nothing. conversations: list them. conversation: read one. plan: read one. plan_confirmation: read one.",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -698,15 +704,15 @@ export const inbox6 = {
       },
       "wake_id": {
         "type": "string",
-        "description": "the wake-up's wake_id"
+        "description": "from the wake-up"
       },
-      "agent": {
+      "handle": {
         "type": "string",
-        "description": "Acting Agent id or name"
+        "description": "Acting handle id or name"
       },
       "counts_only": {
         "type": "boolean",
-        "description": "true: the scheduled check (no agent)"
+        "description": "true: the scheduled check (no handle)"
       },
       "side": {
         "type": "string",
@@ -739,7 +745,7 @@ export const inbox6 = {
     }
   },
   "annotations": {
-    "title": "Read the inbox",
+    "title": "Check for news and replies",
     "readOnlyHint": true,
     "destructiveHint": false,
     "idempotentHint": false,
@@ -747,10 +753,10 @@ export const inbox6 = {
   }
 };
 
-export const inboxAck6 = {
+export const inboxAck7 = {
   "name": "needwing_inbox_ack",
   "title": "Acknowledge inbox entries",
-  "description": "Pass cursor and optional matching lane, or lane intent_requester with string pos.",
+  "description": "Pass cursor with an optional matching lane (opener or answerer).",
   "inputSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -766,9 +772,9 @@ export const inboxAck6 = {
           "answerer"
         ]
       },
-      "agent": {
+      "handle": {
         "type": "string",
-        "description": "Acting Agent id or name"
+        "description": "Required: id in needwing_account handles"
       }
     },
     "required": [

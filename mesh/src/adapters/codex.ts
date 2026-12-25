@@ -55,7 +55,7 @@ export const CODEX_UNATTENDED_FEATURES = Object.freeze({ shell_tool: false, view
  * GAP (protocol): `approvalPolicy: "never"` + a read-only sandbox does NOT let an MCP tool run. Vendor source
  * `codex-rs/codex-mcp/src/mcp/mod.rs::mcp_permission_prompt_is_auto_approved` auto-approves an MCP prompt only when the tool's
  * `approval_mode` is `approve`, or the policy is `never` AND the sandbox allows full disk write. Otherwise the prompt is unanswerable
- * and the call is cancelled, so the Agent could never reach `needwing_inbox`. We do not loosen the sandbox. Instead the Needwing MCP
+ * and the call is cancelled, so the assistant could never reach `needwing_inbox`. We do not loosen the sandbox. Instead the Needwing MCP
  * server's tools are approved by config (`mcp_servers.<name>.default_tools_approval_mode` / `.tools.<tool>.approval_mode`, enum
  * auto|prompt|writes|approve; the key is recognised by 0.172.0). It is passed as `-c` launch overrides on our own dedicated child, so
  * it applies to this child only and never edits the user's config.toml.
@@ -219,7 +219,7 @@ interface Session {
 
 /** One wake as the adapter carries it: the request plus the absolute deadline fixed when `wake()` was called. */
 interface WakeContext {
-  readonly agentId: string;
+  readonly handleId: string;
   readonly wakeId: string;
   readonly threadId: string;
   readonly signal: AbortSignal | undefined;
@@ -252,7 +252,7 @@ export class CodexAdapter implements HostAdapter {
   private liveSession?: Session;
   private closed = false;
   private readonly queue = new Map<string, QueuedWake[]>();
-  private readonly listeners: Array<(agentId: string, wakeId: string, outcome: WakeOutcome) => void> = [];
+  private readonly listeners: Array<(handleId: string, wakeId: string, outcome: WakeOutcome) => void> = [];
 
   constructor(private readonly options: CodexAdapterOptions = {}) {
     this.command = options.command ?? "codex";
@@ -316,13 +316,13 @@ export class CodexAdapter implements HostAdapter {
   }
 
   async wake(request: WakeRequest): Promise<WakeOutcome> {
-    const ctx: WakeContext = { agentId: request.agentId, wakeId: request.wakeId, threadId: request.thread.id, signal: request.signal, expiresAt: Date.now() + this.queuedMaxAgeMs };
+    const ctx: WakeContext = { handleId: request.handleId, wakeId: request.wakeId, threadId: request.thread.id, signal: request.signal, expiresAt: Date.now() + this.queuedMaxAgeMs };
     const outcome = await this.safeDeliver(ctx);
     this.options.log?.({ event: "wake", outcome: outcome.kind, ...(outcome.kind === "failed" ? { reason: outcome.reason } : {}), threadId: request.thread.id });
     return outcome;
   }
 
-  onQueuedDelivered(listener: (agentId: string, wakeId: string, outcome: WakeOutcome) => void): void {
+  onQueuedDelivered(listener: (handleId: string, wakeId: string, outcome: WakeOutcome) => void): void {
     this.listeners.push(listener);
   }
 
@@ -467,7 +467,7 @@ export class CodexAdapter implements HostAdapter {
     // Abort and the deadline are checked first: a wake nobody waits for any more must not sit in the queue.
     if (ctx.signal?.aborted || Date.now() >= ctx.expiresAt) return failed("timeout");
     const list = this.queue.get(ctx.threadId) ?? [];
-    if (list.some((entry) => entry.agentId === ctx.agentId && entry.wakeId === ctx.wakeId)) return { kind: "queued" };
+    if (list.some((entry) => entry.handleId === ctx.handleId && entry.wakeId === ctx.wakeId)) return { kind: "queued" };
     if (this.queuedCount() >= this.queueMax) return failed("host_unavailable");
     const entry: QueuedWake = { ...ctx };
     // The timer runs to the wake's own absolute deadline, never `now + max age`, so queueing again cannot extend it.
@@ -503,7 +503,7 @@ export class CodexAdapter implements HostAdapter {
     list.splice(index, 1);
     if (list.length === 0) this.queue.delete(entry.threadId);
     this.disarm(entry);
-    this.emit(entry.agentId, entry.wakeId, failed("timeout"));
+    this.emit(entry.handleId, entry.wakeId, failed("timeout"));
   }
 
   private dropAllQueued(reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): void {
@@ -511,14 +511,14 @@ export class CodexAdapter implements HostAdapter {
     this.queue.clear();
     for (const entry of all) {
       this.disarm(entry);
-      this.emit(entry.agentId, entry.wakeId, failed(reason));
+      this.emit(entry.handleId, entry.wakeId, failed(reason));
     }
   }
 
-  private emit(agentId: string, wakeId: string, outcome: WakeOutcome): void {
+  private emit(handleId: string, wakeId: string, outcome: WakeOutcome): void {
     for (const listener of this.listeners) {
       try {
-        listener(agentId, wakeId, outcome);
+        listener(handleId, wakeId, outcome);
       } catch {
         // a listener must not break delivery
       }
@@ -538,12 +538,12 @@ export class CodexAdapter implements HostAdapter {
         // Still busy: safeDeliver re-queued it under its ORIGINAL deadline. Keep the rest behind it, in order.
         for (const rest of list.slice(index + 1)) {
           const again = this.enqueue(rest);
-          if (again.kind !== "queued") this.emit(rest.agentId, rest.wakeId, again);
+          if (again.kind !== "queued") this.emit(rest.handleId, rest.wakeId, again);
         }
         return;
       }
       this.options.log?.({ event: "wake", outcome: outcome.kind, ...(outcome.kind === "failed" ? { reason: outcome.reason } : {}), threadId });
-      this.emit(entry.agentId, entry.wakeId, outcome);
+      this.emit(entry.handleId, entry.wakeId, outcome);
     }
   }
 

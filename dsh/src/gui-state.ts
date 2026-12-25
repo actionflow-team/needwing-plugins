@@ -14,7 +14,7 @@ export function conversationCursor(value: unknown) {
 
 /**
  * Who wrote an entry, from the fields the service sends with every entry since Needwing 4.0.0: `author` (a person writing on the
- * website, an Agent, or Needwing itself for a system entry) and, for an Agent, the side it wrote on. Items carry no sender name, so
+ * website, an AI app, or Needwing itself for a system entry) and, for an app, the side it wrote on. Items carry no sender name, so
  * the browser client words each of these in its own language (`from_<name>` in its string tables).
  */
 export const ROW_SOURCES = ["needwing", "person", "asking_agent", "answering_agent", "intent_news"] as const;
@@ -56,7 +56,7 @@ export interface InboxRow {
   from?: RowSource;
   about?: RowAbout;
   time?: number;
-  /** Used by the index to tell what the Agent already read; never shown or sent to the browser. */
+  /** Used by the index to tell what the assistant already read; never shown or sent to the browser. */
   conversation?: string;
   seq?: number;
   intentId?: string;
@@ -135,7 +135,7 @@ export function inboxRows(body: Record<string, unknown>): InboxRow[] {
   return rows;
 }
 
-export interface GuiAgent {
+export interface GuiHandle {
   id: string;
   name?: string;
   isDefault?: boolean;
@@ -145,8 +145,8 @@ export interface GuiAgent {
 export type GuiAction =
   | { action: "connect"; session?: string } | { action: "read"; session: string; requestId: string }
   | { action: "alerts"; session?: string; value: boolean } | { action: "autoReply"; session?: string; value: boolean }
-  | { action: "agents" }
-  | { action: "agent"; id: string }
+  | { action: "handles" }
+  | { action: "handle"; id: string }
   | { action: "disconnect"; confirmed: true };
 
 export function guiAction(input: unknown): GuiAction | undefined {
@@ -158,8 +158,8 @@ export function guiAction(input: unknown): GuiAction | undefined {
       ? { action, session: chat, requestId } : undefined;
     case "alerts":
     case "autoReply": return typeof value === "boolean" && (session === undefined || chat) ? { action, value, session: chat } : undefined;
-    case "agents": return { action };
-    case "agent": return typeof id === "string" && /^[a-f\d-]{4,64}$/i.test(id) ? { action, id } : undefined;
+    case "handles": return { action };
+    case "handle": return typeof id === "string" && /^[a-f\d-]{4,64}$/i.test(id) ? { action, id } : undefined;
     case "disconnect": return confirmed === true ? { action, confirmed } : undefined;
     default: return undefined;
   }
@@ -176,7 +176,7 @@ export function guiAuth(
   const operation = pending?.operation;
   const active = operation;
   const terminal = notice === "expired" || notice === "denied" || notice === "accountMismatch" || notice === "cancelled"
-    || notice === "unsupported" ? notice : undefined;
+    || notice === "unsupported" || notice === "serviceOld" ? notice : undefined;
   const usable = state === "limited" || state === "verified" || state === "owner";
   // A stored trial connection (`trialEnded`) is fixed like a lost one: the person signs in again, with an account.
   const problem = issue === "scopeInsufficient" ? issue : state === "reconnectNeeded" || state === "trialEnded" ? state : undefined;

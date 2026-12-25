@@ -52,12 +52,12 @@ export function boundedSignal(signal?: AbortSignal, timeout = 10_000): AbortSign
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 /** The oldest service contract this plugin works with. */
-const OLDEST_SERVICE_CONTRACT = [6, 0, 0, undefined] as const;
+const OLDEST_SERVICE_CONTRACT = [7, 0, 0, undefined] as const;
 /**
  * The newest client contract this plugin speaks: the version of the bundled `skill/client.py` (a test keeps them equal). A service whose
  * minimum is above it needs a newer plugin. Raise it with each Skill sync, and publish at least a day before the service raises its minimum.
  */
-export const CLIENT_CONTRACT = "6.7.0";
+export const CLIENT_CONTRACT = "7.0.0";
 
 function parseSemver(value: unknown): readonly [number, number, number, string | undefined] | undefined {
   if (typeof value !== "string") return undefined;
@@ -90,8 +90,8 @@ export async function checkServiceVersion(origin: string, signal: AbortSignal): 
   };
   const service = parseSemver(result?.service);
   if (!service) throw new NeedwingError("unavailable");
-  if (service[0] < 6) return "service_old";
-  if (service[0] > 6) return "plugin_old";
+  if (service[0] < OLDEST_SERVICE_CONTRACT[0]) return "service_old";
+  if (service[0] > OLDEST_SERVICE_CONTRACT[0]) return "plugin_old";
   const current = parseSemver(result.client?.current);
   if (!current || compareSemver(current, OLDEST_SERVICE_CONTRACT) < 0) return "service_old";
   if (result.client?.minimum !== undefined) {

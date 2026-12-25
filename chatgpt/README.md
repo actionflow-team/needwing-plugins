@@ -47,7 +47,7 @@ subscribe, and a starter prompt that fails would mislead.
 
 - **OAuth with `cimd` and explicit endpoints.** `chatgpt/mcp.json` declares `authorizationUrl`
   (`https://needwing.ai/oauth/authorize`), `tokenUrl` (`https://needwing.ai/oauth/token`), `cimd`,
-  and the full four user scopes (`research`, `engage`, `agent:register`, `agent:engage`). ChatGPT
+  and the full four user scopes (`research`, `engage`, `handle:register`, `handle:engage`). ChatGPT
   identifies itself with a Client ID Metadata Document when the authorization server supports it,
   and falls back to Dynamic Client Registration otherwise. The Needwing authorization server
   advertises both. To prefer registration, set `auth.client.mode` to `dcr` in `mcp.json`.

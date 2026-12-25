@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { EXIT, runCli } from "../lib/cli.js";
 import { loadConfig, saveConfig } from "../lib/config.js";
-import { AGENT, KEY, lane, reply, startFakeAf } from "./support/fake-af.mjs";
+import { HANDLE, KEY, lane, reply, startFakeAf } from "./support/fake-af.mjs";
 import { fakeHost, wakes } from "./support/fake-adapter.mjs";
 import { scratch, until } from "./support/fixture.mjs";
 
@@ -23,17 +23,17 @@ async function setup(t, scripts) {
 }
 const paired = (server, extra = {}) => ({
   version: 1, origin: server.origin, device_id: "dev_1", key: KEY, receiver: "codex-box", receiver_generation: 1,
-  agents: [AGENT], host: "codex", thread: { id: "thr_1", title: "Needwing" }, paired_at: "2026-12-08T00:00:00.000Z", ...extra,
+  handles: [HANDLE], host: "codex", thread: { id: "thr_1", title: "Needwing" }, paired_at: "2026-12-08T00:00:00.000Z", ...extra,
 });
 
 test("pair: detects the host, makes a new Needwing thread, shows the code, stores the pairing 0600 and never prints the key", async (t) => {
-  const s = await setup(t, { token: () => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_7", agents: [AGENT], receiver_generation: 2 }) });
+  const s = await setup(t, { token: () => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_7", handles: [HANDLE], receiver_generation: 2 }) });
   const host = fakeHost();
   const code = await runCli(["pair", "--origin", s.server.origin, "--name", "my-laptop"], { env: s.env, io: s.io, clock: instant, createAdapter: () => host, hostname: () => "box" });
   assert.equal(code, EXIT.ok);
   const config = await loadConfig(s.path);
   assert.deepEqual({ ...config, paired_at: undefined }, {
-    version: 1, origin: s.server.origin, device_id: "dev_7", key: KEY, receiver: "codex-box", receiver_generation: 2, agents: [AGENT],
+    version: 1, origin: s.server.origin, device_id: "dev_7", key: KEY, receiver: "codex-box", receiver_generation: 2, handles: [HANDLE],
     host: "codex", thread: { id: "thr_new", title: "Needwing" }, device_name: "my-laptop", paired_at: undefined,
   });
   assert.equal((await stat(s.path)).mode & 0o777, 0o600);
@@ -155,8 +155,8 @@ test("pair: a denied code stores nothing; no usable host and a bad --host fail b
 
 test("run: warms the host with detect() first, then reserves and wakes; the key is sent only as a bearer and never printed", async (t) => {
   const s = await setup(t, {
-    watch: (call) => reply(200, { agents: [lane(AGENT, "1.1", { changed: call.cursor?.[AGENT] !== "1.1" })] }),
-    reserve: () => reply(200, { decision: "grant", agent: AGENT, wake_id: "wk_cli" }),
+    watch: (call) => reply(200, { handles: [lane(HANDLE, "1.1", { changed: call.cursor?.[HANDLE] !== "1.1" })] }),
+    reserve: () => reply(200, { decision: "grant", handle: HANDLE, wake_id: "wk_cli" }),
   });
   await saveConfig(s.path, paired(s.server));
   const host = fakeHost();
@@ -187,7 +187,7 @@ test("run: not paired, fenced out, a revoked key and a gone thread have their ow
   assert.equal(await runCli(["run"], { env: a.env, io: a.io, createAdapter: () => fakeHost() }), EXIT.failed);
   assert.match(a.err.join("\n"), /not paired/);
 
-  const fenced = await setup(t, { watch: () => reply(200, { agents: [lane(AGENT, "2.1")] }), reserve: () => reply(200, { decision: "fenced_out", agent: AGENT }) });
+  const fenced = await setup(t, { watch: () => reply(200, { handles: [lane(HANDLE, "2.1")] }), reserve: () => reply(200, { decision: "fenced_out", handle: HANDLE }) });
   await saveConfig(fenced.path, paired(fenced.server));
   assert.equal(await runCli(["run"], { env: fenced.env, io: fenced.io, createAdapter: () => fakeHost(), timing: FAST }), EXIT.fencedOut);
   assert.match(fenced.err.join("\n"), /pair again/i);
@@ -196,7 +196,7 @@ test("run: not paired, fenced out, a revoked key and a gone thread have their ow
   await saveConfig(revoked.path, paired(revoked.server));
   assert.equal(await runCli(["run"], { env: revoked.env, io: revoked.io, createAdapter: () => fakeHost(), timing: FAST }), EXIT.keyRevoked);
 
-  const gone = await setup(t, { watch: () => reply(200, { agents: [lane(AGENT, "3.1")] }), reserve: () => reply(200, { decision: "grant", agent: AGENT, wake_id: "wk" }) });
+  const gone = await setup(t, { watch: () => reply(200, { handles: [lane(HANDLE, "3.1")] }), reserve: () => reply(200, { decision: "grant", handle: HANDLE, wake_id: "wk" }) });
   await saveConfig(gone.path, paired(gone.server));
   assert.equal(await runCli(["run"], { env: gone.env, io: gone.io, createAdapter: () => fakeHost({ outcomes: [{ kind: "failed", reason: "thread_gone" }] }), timing: FAST }), EXIT.hostConfig);
 });
@@ -209,7 +209,7 @@ test("status shows the pairing without the key, as text and as JSON; unpair remo
   s.out.length = 0;
   assert.equal(await runCli(["status"], { env: s.env, io: s.io }), EXIT.ok);
   assert.match(s.out.join("\n"), /codex-box \(generation 1\)/);
-  assert.match(s.out.join("\n"), new RegExp(AGENT));
+  assert.match(s.out.join("\n"), new RegExp(HANDLE));
   assert.equal(s.out.join("\n").includes(KEY), false);
   s.out.length = 0;
   assert.equal(await runCli(["status", "--json"], { env: s.env, io: s.io }), EXIT.ok);
@@ -298,7 +298,7 @@ test("run: a Codex pairing is not touched, and an Antigravity host that cannot m
 });
 
 test("pair again after a migration does not try to reuse the dropped session", async (t) => {
-  const s = await setup(t, { token: () => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_7", agents: [AGENT], receiver_generation: 2 }) });
+  const s = await setup(t, { token: () => reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_7", handles: [HANDLE], receiver_generation: 2 }) });
   await saveConfig(s.path, AGY_PAIRED(s.server, { id: "", title: "Needwing" }));
   const host = fakeHost();
   host.kind = "antigravity";

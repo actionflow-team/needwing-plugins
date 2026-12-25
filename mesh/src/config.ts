@@ -20,8 +20,8 @@ export interface ReceiverConfig {
   /** This computer's stable identity on the server (the `receiver` field of the pairing API); pairing the same name again makes the next generation. */
   readonly receiver: string;
   readonly receiver_generation: number;
-  /** Public ids of the Agents the owner approved for this device. */
-  readonly agents: readonly string[];
+  /** Public ids of the handles the owner approved for this device. */
+  readonly handles: readonly string[];
   readonly host: HostKind;
   readonly thread: ThreadRef;
   readonly device_name?: string;
@@ -59,7 +59,7 @@ export function legacyConfigPath(env: NodeJS.ProcessEnv = process.env): string |
 }
 
 const WATCH_KEY = /^afw_[A-Za-z0-9_-]{43}$/;
-const AGENT_ID = /^[0-9a-f]{16}$/;
+const HANDLE_ID = /^[0-9a-f]{16}$/;
 const RECEIVER = /^[A-Za-z0-9._:-]{1,64}$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -74,7 +74,9 @@ export function parseConfig(raw: unknown): ReceiverConfig {
   if (typeof raw.key !== "string" || !WATCH_KEY.test(raw.key)) bad("key");
   if (typeof raw.receiver !== "string" || !RECEIVER.test(raw.receiver)) bad("receiver");
   if (typeof raw.receiver_generation !== "number" || !Number.isSafeInteger(raw.receiver_generation) || raw.receiver_generation < 1) bad("receiver_generation");
-  if (!Array.isArray(raw.agents) || raw.agents.length === 0 || !raw.agents.every((id) => typeof id === "string" && AGENT_ID.test(id))) bad("agents");
+  // A pairing made before Needwing 7 stored these ids as `agents`; it stays valid, and the next save writes `handles`.
+  const handles = raw.handles ?? raw.agents;
+  if (!Array.isArray(handles) || handles.length === 0 || !handles.every((id) => typeof id === "string" && HANDLE_ID.test(id))) bad("handles");
   if (raw.host !== "codex" && raw.host !== "antigravity") bad("host");
   const thread = raw.thread;
   // An empty id means "no session yet": only Antigravity, after a migration from the preview folder (`run` makes a new session).
@@ -90,7 +92,7 @@ export function parseConfig(raw: unknown): ReceiverConfig {
     key: raw.key as string,
     receiver: raw.receiver as string,
     receiver_generation: raw.receiver_generation as number,
-    agents: raw.agents as string[],
+    handles: handles as string[],
     host: raw.host as HostKind,
     thread: { id: t.id as string, title: t.title as string },
     ...(typeof raw.device_name === "string" ? { device_name: raw.device_name } : {}),

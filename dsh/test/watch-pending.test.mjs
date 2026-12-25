@@ -16,10 +16,10 @@ process.env.NEEDWING_WATCH_WAIT_MS = "0";
 const A = "a".repeat(16);
 const WAKE = "0b9d4f9e-7c2c-4c8e-9c0b-6d1a2f3b4c5d";
 const origin = "https://offline.invalid";
-const key = { secret: `afw_${"A".repeat(43)}`, deviceId: "device", connection: "connection", origin, receiver: "dsh-test", generation: 3, agents: [A] };
+const key = { secret: `afw_${"A".repeat(43)}`, deviceId: "device", connection: "connection", origin, receiver: "dsh-test", generation: 3, handles: [A] };
 
 // Match the service: ack never moves arrival cursors; unread alone does not imply changed.
-function service(t, snapshot, reserve = () => json({ decision: "grant", agent: A, wake_id: WAKE })) {
+function service(t, snapshot, reserve = () => json({ decision: "grant", handle: A, wake_id: WAKE })) {
   const calls = { watch: 0, reserve: [] };
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const parsed = new URL(url);
@@ -30,7 +30,7 @@ function service(t, snapshot, reserve = () => json({ decision: "grant", agent: A
     assert.equal(parsed.pathname, "/v4/inbox/watch");
     const { cursor = "7.0", unread = true } = snapshot(++calls.watch);
     const sent = JSON.parse(parsed.searchParams.get("cursor") ?? "{}");
-    return json({ agents: [{ agent: A, cursor, has_unacked: unread, changed: unread && sent[A] !== cursor }] });
+    return json({ handles: [{ handle: A, cursor, has_unacked: unread, changed: unread && sent[A] !== cursor }] });
   });
   return calls;
 }
@@ -45,7 +45,7 @@ function runner(t, stored, canWake = () => true) {
     key, signal: abort.signal,
     loadCursors: async () => stored.cursors ?? {}, loadPending: async () => stored.pending ?? {},
     saveCursors: async (cursors, pending) => { Object.assign(stored, { cursors, pending }); },
-    canWake, wake: async (agent, wakeId) => { woken.push({ agent, wakeId }); return true; },
+    canWake, wake: async (handle, wakeId) => { woken.push({ handle, wakeId }); return true; },
     onStopped: () => {}, log: () => {},
   });
   return { woken, close };
@@ -110,7 +110,7 @@ test("an acknowledged newer arrival clears the older pending wake", async (t) =>
 test("capacity exhausted during a hold defers the retry until a fresh unread watch", async (t) => {
   let available = true;
   const calls = service(t, () => ({}), (n) => {
-    if (n > 1) return json({ decision: "grant", agent: A, wake_id: WAKE });
+    if (n > 1) return json({ decision: "grant", handle: A, wake_id: WAKE });
     available = false;
     return json({ decision: "hold", retry_after_seconds: 0 });
   });
@@ -158,12 +158,12 @@ async function controller(t, saved, quota) {
   const agent = { status: "idle", session: { snapshotEvents: () => events }, followup(message) {
     messages.push(message); events.push({ type: "agent/inbox/spliced", data: { inserted: [message] } });
   } };
-  const settings = { connection: "connection", generation: "g1", session: "chat", bell: "on", agents: { chat: { id: A } } };
+  const settings = { connection: "connection", generation: "g1", session: "chat", bell: "on", handles: { chat: { id: A } } };
   const host = {
     dir, origin, signal: new AbortController().signal,
     ctx: { credentials, logger: { warn() {} }, sessionController: { async resolveAgent() { return { agent }; } }, sessions: { async flush() { return true; } } },
     copy: (await import("../lib/copy.js")).copyFor("en"), settings: () => settings,
-    grant: async () => signedIn, ownsLease: async () => true, tick() {}, sessionMissing() {},
+    grant: async () => signedIn, ownsLease: async () => true, tick() {}, sessionMissing() {}, async assertFits() {},
   };
   instance = new WatchController(host);
   await instance.sync(signedIn, settings);

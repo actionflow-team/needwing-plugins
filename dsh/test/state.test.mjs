@@ -5,7 +5,7 @@ import test from "node:test";
 import { copyFor } from "../lib/copy.js";
 import { GRANT_KEY, grantRecord } from "../lib/grant.js";
 import { WaiterLease } from "../lib/lease.js";
-import { appendMissingFields, fillSessionAgent } from "../lib/mcp-bridge.js";
+import { appendMissingFields, fillSessionHandle } from "../lib/mcp-bridge.js";
 import { privateDirectory, testNumber, writeJson } from "../lib/state.js";
 import { MemoryCredentials, scratch } from "./support/fixture.mjs";
 
@@ -42,36 +42,36 @@ test("two hosts contend for one background lease and the second can take over af
   await second.release();
 });
 
-test("the text fallback exposes only bounded fields and the acting Agent", () => {
+test("the text fallback exposes only bounded fields and the acting handle", () => {
   const result = appendMissingFields({
     content: [{ type: "text", text: "Returned 2 items." }],
     structuredContent: {
       next_seq: 2, conversation_id: "conversation-a", refresh_token: "synthetic-sensitive-data",
       options: [{ id: "option-a", label: "untrusted field" }, { id: "x".repeat(500) }],
     },
-  }, copyFor("en"), "agent-a");
+  }, copyFor("en"), "handle-a");
   const prose = result.content.at(-1).text;
   assert.match(prose, /next_seq = 2/);
-  assert.match(prose, /Acting Agent: agent-a/);
+  assert.match(prose, /Acting handle: handle-a/);
   assert.match(prose, /option-a/);
   assert.doesNotMatch(prose, /sensitive|untrusted|x{500}/);
   assert.ok(prose.length < 1024);
 });
 
-test("the acting Agent label survives when its ID already occurs inside another ID", () => {
+test("the acting handle label survives when its ID already occurs inside another ID", () => {
   const projected = appendMissingFields({
     content: [{ type: "text", text: "conversation_id: desktop-0123456789abcdef" }],
-    structuredContent: { acting_agent: { id: "0123456789abcdef" } },
+    structuredContent: { acting_handle: { id: "0123456789abcdef" } },
   }, copyFor("en"), "0123456789abcdef");
-  assert.match(projected.content.at(-1).text, /Acting Agent: 0123456789abcdef/);
+  assert.match(projected.content.at(-1).text, /Acting handle: 0123456789abcdef/);
 });
 
 test("session binding enforcement leaves trials and explicitly unbound tools alone", () => {
   const selected = { id: "0123456789abcdef", name: "Selected" };
   const trial = {};
-  const list = { action: "agents" };
-  assert.equal(fillSessionAgent("needwing_inbox", trial, "trial", selected), trial);
-  assert.equal(fillSessionAgent("needwing_account", list, "verified", selected), list);
-  const explicit = { agent: "agent-chosen-in-model" };
-  assert.equal(fillSessionAgent("needwing_inbox", explicit, "verified"), explicit);
+  const list = { action: "handles" };
+  assert.equal(fillSessionHandle("needwing_inbox", trial, "trial", selected), trial);
+  assert.equal(fillSessionHandle("needwing_account", list, "verified", selected), list);
+  const explicit = { handle: "agent-chosen-in-model" };
+  assert.equal(fillSessionHandle("needwing_inbox", explicit, "verified"), explicit);
 });

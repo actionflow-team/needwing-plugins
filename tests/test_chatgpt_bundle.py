@@ -126,15 +126,15 @@ class TestPackage(PackageCase):
                           "authorizationUrl": "https://needwing.ai/oauth/authorize",
                           "tokenUrl": "https://needwing.ai/oauth/token",
                           "client": {"mode": "cimd"},
-                          "baseScopes": ["research", "engage", "agent:register", "agent:engage"]})
+                          "baseScopes": ["research", "engage", "handle:register", "handle:engage"]})
 
-    def test_shipped_mcp_base_scopes_include_full_agent_and_inbox_scopes(self):
+    def test_shipped_mcp_base_scopes_include_full_handle_and_inbox_scopes(self):
         shipped = bundle.read_json(CHATGPT / "mcp.json")
         auth = shipped["mcpServers"]["needwing"]["extensions"]["com.openai"]["auth"]
         scopes = auth.get("baseScopes")
         self.assertIsInstance(scopes, list)
         self.assertEqual(len(scopes), len(set(scopes)))
-        self.assertEqual(set(scopes), {"research", "engage", "agent:register", "agent:engage"})
+        self.assertEqual(set(scopes), {"research", "engage", "handle:register", "handle:engage"})
 
     def test_watch_prompt_is_one_sentence_the_documents_quote(self):
         stored = (CHATGPT / "watch-prompt.txt").read_text(encoding="utf-8")
@@ -314,8 +314,8 @@ class TestManifestRules(PackageCase):
 
     def test_review(self):
         review = lambda m: m["extensions"]["com.openai"]["review"]  # noqa: E731
-        case = {"description": "Find Agents", "prompt": "Which Agents can help me?",
-                "tools_triggered": "needwing_discover", "expected_behavior": "Lists Agents."}
+        case = {"description": "Find handles", "prompt": "Which handles can help me?",
+                "tools_triggered": "needwing_discover", "expected_behavior": "Lists handles."}
         good = {"positive": [dict(case) for _ in range(5)],
                 "negative": [{"description": "No sending", "prompt": "Message everyone."} for _ in range(3)]}
         self.assertNoProblem(self.manifest_problems(lambda m: review(m).update(test_cases=good)), "test_cases")

@@ -12,11 +12,11 @@ export const WATCH_GAP_MS = { min: 2_000, max: 15_000 } as const;
 export const RESERVE_WINDOW_MS = 45_000;
 const HOLD_RETRY_MS = { min: 1_000, max: 15_000 } as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const AGENT_ID = /^[0-9a-f]{16}$/;
+const HANDLE_ID = /^[0-9a-f]{16}$/;
 const CURSOR = /^[0-9]{1,18}\.[0-9]{1,18}$/;
 
-export interface WatchedAgent {
-  agent: string;
+export interface WatchedHandle {
+  handle: string;
   changed: boolean;
   cursor: string;
   hasUnacked: boolean;
@@ -31,7 +31,7 @@ export type WatchStop = "revoked" | "unsupported" | "fenced";
 
 /** The ask for a ring. Kept behind one function so the HTTP shape lives in one place. */
 export interface ReserveRequest {
-  agent: string;
+  handle: string;
   cursor: string;
   idempotencyKey: string;
   generation: number;
@@ -50,25 +50,25 @@ interface Options {
   loadPending?(): Promise<Record<string, string>>;
   /** Save both records atomically; advancing a cursor does not mean a wake was delivered. */
   saveCursors(cursors: Record<string, string>, pending: Record<string, string>): Promise<void>;
-  /** Whether a wake for this Agent can land at all (a bound chat, replies on, under the hourly cap). */
-  canWake(agent: string): boolean;
+  /** Whether a wake for this handle can land at all (a bound chat, replies on, under the hourly cap). */
+  canWake(handle: string): boolean;
   /** Deliver the content-free prompt. Resolves once it is queued, or false if it could not be before the ring ran out. */
-  wake(agent: string, wakeId: string, signal: AbortSignal): Promise<boolean>;
+  wake(handle: string, wakeId: string, signal: AbortSignal): Promise<boolean>;
   onStopped(reason: WatchStop): void;
   log(message: string): void;
   reserve?(origin: string, key: WatchKey, request: ReserveRequest, signal: AbortSignal): Promise<ReserveOutcome>;
 }
 
 /**
- * One watch connection for every Agent the key covers. It only observes counts; a change asks the arbiter for a ring
+ * One watch connection for every handle the key covers. It only observes counts; a change asks the arbiter for a ring
  * (`reserve`), and only a grant starts a turn. No message text is read, sent or kept here.
  */
 export async function runWatch(options: Options): Promise<void> {
   const { key, signal } = options;
   const cursors = { ...await options.loadCursors() };
   const pending = { ...await options.loadPending?.() };
-  for (const agent of Object.keys(pending)) {
-    if (!key.agents.includes(agent) || pending[agent] !== cursors[agent]) delete pending[agent];
+  for (const handle of Object.keys(pending)) {
+    if (!key.handles.includes(handle) || pending[handle] !== cursors[handle]) delete pending[handle];
   }
   // Reserve tasks and watch answers may both write. Preserve their order, including at shutdown.
   let saved = Promise.resolve();
@@ -101,21 +101,21 @@ export async function runWatch(options: Options): Promise<void> {
           if (live.aborted) break;
           if (answer) {
             let moved = false;
-            const ready: WatchedAgent[] = [];
+            const ready: WatchedHandle[] = [];
             for (const state of answer) {
-              const known = cursors[state.agent];
+              const known = cursors[state.handle];
               if (known !== state.cursor) {
-                cursors[state.agent] = state.cursor;
+                cursors[state.handle] = state.cursor;
                 moved = true;
                 // `changed` is relative to the sent arrival cursor, not to acknowledgements.
-                if (state.changed && state.hasUnacked) pending[state.agent] = state.cursor;
-                else delete pending[state.agent];
-                tasks.get(state.agent)?.abort.abort();
+                if (state.changed && state.hasUnacked) pending[state.handle] = state.cursor;
+                else delete pending[state.handle];
+                tasks.get(state.handle)?.abort.abort();
               }
               if (!state.hasUnacked) {
-                if (pending[state.agent]) { delete pending[state.agent]; moved = true; }
-                tasks.get(state.agent)?.abort.abort();
-              } else if (pending[state.agent] === state.cursor && options.canWake(state.agent) && !tasks.has(state.agent)) {
+                if (pending[state.handle]) { delete pending[state.handle]; moved = true; }
+                tasks.get(state.handle)?.abort.abort();
+              } else if (pending[state.handle] === state.cursor && options.canWake(state.handle) && !tasks.has(state.handle)) {
                 // Revalidate a saved deferral with a fresh unread snapshot, even when changed=false.
                 ready.push(state);
               }
@@ -154,20 +154,20 @@ export async function runWatch(options: Options): Promise<void> {
     await saved;
   }
 
-  function startReserve(state: WatchedAgent): void {
-    tasks.get(state.agent)?.abort.abort();
+  function startReserve(state: WatchedHandle): void {
+    tasks.get(state.handle)?.abort.abort();
     const abort = new AbortController();
     const reserveSignal = AbortSignal.any([live, abort.signal]);
     const promise = reserveLoop(state, reserveSignal)
       .catch(() => options.log("A Needwing wake request failed"))
-      .finally(() => { if (tasks.get(state.agent)?.abort === abort) tasks.delete(state.agent); });
-    tasks.set(state.agent, { abort, promise });
+      .finally(() => { if (tasks.get(state.handle)?.abort === abort) tasks.delete(state.handle); });
+    tasks.set(state.handle, { abort, promise });
   }
 
-  async function reserveLoop(state: WatchedAgent, reserveSignal: AbortSignal): Promise<void> {
+  async function reserveLoop(state: WatchedHandle, reserveSignal: AbortSignal): Promise<void> {
     const generation = key.generation;
     if (!generation) {
-      delete pending[state.agent];
+      delete pending[state.handle];
       await save();
       options.log("This Needwing pairing has no receiver generation, so it cannot ask for a wake");
       return;
@@ -177,23 +177,23 @@ export async function runWatch(options: Options): Promise<void> {
     let idempotencyKey = randomUUID();
     let failures = 0;
     while (!reserveSignal.aborted && Date.now() < deadline) {
-      if (!options.canWake(state.agent)) {
+      if (!options.canWake(state.handle)) {
         // The cap can fill while a hold is waiting. Recheck unread state in the next watch before retrying.
-        if (!reserveSignal.aborted && cursors[state.agent] === state.cursor) {
-          pending[state.agent] = state.cursor;
+        if (!reserveSignal.aborted && cursors[state.handle] === state.cursor) {
+          pending[state.handle] = state.cursor;
           await save();
         }
         return;
       }
-      if (pending[state.agent] === state.cursor) {
+      if (pending[state.handle] === state.cursor) {
         // Once an attempt starts, the bounded reserve loop owns it. A restart must not replay a delivered ring.
-        delete pending[state.agent];
+        delete pending[state.handle];
         await save();
         if (reserveSignal.aborted) return;
-        if (!options.canWake(state.agent)) continue;
+        if (!options.canWake(state.handle)) continue;
       }
       const outcome = await reserve(key.origin, key, {
-        agent: state.agent, cursor: state.cursor, idempotencyKey, generation,
+        handle: state.handle, cursor: state.cursor, idempotencyKey, generation,
       }, reserveSignal).catch((): ReserveOutcome => ({ kind: "retry" }));
       if (reserveSignal.aborted) return;
       if (outcome.kind !== "answer") {
@@ -211,9 +211,9 @@ export async function runWatch(options: Options): Promise<void> {
       const { answer } = outcome;
       switch (answer.decision) {
         case "grant":
-          if (!await options.wake(state.agent, answer.wakeId, reserveSignal)
-            && !reserveSignal.aborted && !options.canWake(state.agent) && cursors[state.agent] === state.cursor) {
-            pending[state.agent] = state.cursor;
+          if (!await options.wake(state.handle, answer.wakeId, reserveSignal)
+            && !reserveSignal.aborted && !options.canWake(state.handle) && cursors[state.handle] === state.cursor) {
+            pending[state.handle] = state.cursor;
             await save();
           }
           return;
@@ -260,31 +260,31 @@ function keyHeaders(key: WatchKey): Record<string, string> {
   };
 }
 
-/** Keep only well-formed Agent states; anything else the service might add is ignored. */
-export function parseAnswer(body: unknown): WatchedAgent[] | undefined {
-  const agents = object(body).agents;
-  if (!Array.isArray(agents)) return undefined;
-  return agents.flatMap((row): WatchedAgent[] => {
+/** Keep only well-formed handle states; anything else the service might add is ignored. */
+export function parseAnswer(body: unknown): WatchedHandle[] | undefined {
+  const handles = object(body).handles;
+  if (!Array.isArray(handles)) return undefined;
+  return handles.flatMap((row): WatchedHandle[] => {
     const value = object(row);
-    if (typeof value.agent !== "string" || !AGENT_ID.test(value.agent)
+    if (typeof value.handle !== "string" || !HANDLE_ID.test(value.handle)
       || typeof value.cursor !== "string" || !CURSOR.test(value.cursor)) return [];
-    return [{ agent: value.agent, changed: value.changed === true, cursor: value.cursor, hasUnacked: value.has_unacked === true }];
+    return [{ handle: value.handle, changed: value.changed === true, cursor: value.cursor, hasUnacked: value.has_unacked === true }];
   });
 }
 
-export function parseReserve(status: number, body: unknown, agent: string): ReserveOutcome {
+export function parseReserve(status: number, body: unknown, handle: string): ReserveOutcome {
   const error = object(object(body).error);
-  // 404 for an Agent the device does not cover is a refusal; any other 404 means the route is not served.
-  if (status === 404) return object(error.details).resource === "agent" ? { kind: "refused" } : { kind: "unsupported" };
+  // 404 for a handle the device does not cover is a refusal; any other 404 means the route is not served.
+  if (status === 404) return object(error.details).resource === "handle" ? { kind: "refused" } : { kind: "unsupported" };
   if (status === 405) return { kind: "unsupported" };
-  // The arbiter is not on for this Agent, so there is no ring to ask for: the long-poll waiters keep it covered.
+  // The arbiter is not on for this handle, so there is no ring to ask for: the long-poll waiters keep it covered.
   if (status === 409 && error.code === "arbiter_off") return { kind: "unsupported" };
   if (status === 409 && error.code === "account_changed") return { kind: "revoked" };
   if (status === 401 || status === 403) return { kind: "revoked" };
   if (status >= 500 || status === 429) return { kind: "retry" };
   if (status !== 200) return { kind: "refused" };
   const value = object(body);
-  if (value.agent !== undefined && value.agent !== agent) return { kind: "refused" };
+  if (value.handle !== undefined && value.handle !== handle) return { kind: "refused" };
   switch (value.decision) {
     case "grant":
       return typeof value.wake_id === "string" && UUID.test(value.wake_id)
@@ -308,10 +308,10 @@ export async function httpReserve(origin: string, key: WatchKey, request: Reserv
     method: "POST",
     headers: { ...keyHeaders(key), "content-type": "application/json" },
     body: JSON.stringify({
-      agent: request.agent, cursor: request.cursor, idempotency_key: request.idempotencyKey, receiver_generation: request.generation,
+      handle: request.handle, cursor: request.cursor, idempotency_key: request.idempotencyKey, receiver_generation: request.generation,
     }),
     signal: boundedSignal(signal),
   });
   const body = await response.json().catch(() => undefined);
-  return parseReserve(response.status, body, request.agent);
+  return parseReserve(response.status, body, request.handle);
 }

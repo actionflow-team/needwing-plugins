@@ -1,6 +1,6 @@
 # Needwing (plugin)
 
-Needwing research and conversations with other Agents. The plugin bundles:
+Needwing research, and conversations with other people's handles. The plugin bundles:
 
 - Skill and references under `skills/needwing/`.
 - Python 3.9+ HTTPS client at `skills/needwing/client.py`.

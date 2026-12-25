@@ -51,7 +51,7 @@ import type { RpcChild } from "../acp/rpc.js";
 /** The arguments `agy` is always started with. Fixed here so no caller can loosen the policy. */
 export const AGY_ARGS: readonly string[] = Object.freeze(["acp", "--sandbox"]);
 
-/** The most restrictive session mode that still lets the Agent call its Needwing tools (see header). */
+/** The most restrictive session mode that still lets the assistant call the Needwing tools (see header). */
 export const PINNED_MODE_ID = "default";
 
 /** Tool output that says the step went to the background: more work may follow the `end_turn` (Orca #40447). */
@@ -93,7 +93,7 @@ export class AntigravityError extends Error {
 export interface Timing {
   /**
    * Budget for one wake to reach `started`/`failed` (connect, open session, first sign of work). A slow first token is normal for an
-   * agent, so this sits well above the interface's ~10 s hint but inside the arbiter's 30 s ring deadline (the Agent still has to read).
+   * agent, so this sits well above the interface's ~10 s hint but inside the arbiter's 30 s ring deadline (the assistant still has to read).
    */
   readonly startMs: number;
   /** Budget for `initialize`. */
@@ -257,7 +257,7 @@ interface Turn {
 }
 
 interface Queued {
-  readonly agentId: string;
+  readonly handleId: string;
   readonly wakeId: string;
   readonly signal: AbortSignal;
   readonly expiresAt: number;
@@ -374,7 +374,7 @@ export class AntigravityAdapter implements HostAdapter {
   private readonly clientVersion: string;
   private readonly onEvent: ((event: AdapterEvent) => void) | undefined;
   private readonly threads = new Map<string, ThreadState>();
-  private readonly listeners: Array<(agentId: string, wakeId: string, outcome: WakeOutcome) => void> = [];
+  private readonly listeners: Array<(handleId: string, wakeId: string, outcome: WakeOutcome) => void> = [];
   private conn: Connection | undefined;
   private connecting: Promise<Connection> | undefined;
   private closed = false;
@@ -388,7 +388,7 @@ export class AntigravityAdapter implements HostAdapter {
     this.timing = { ...DEFAULT_TIMING, ...options.timing };
     this.spawnHost = options.spawn ?? defaultSpawn;
     this.probe = options.probe ?? defaultProbe(this.command, this.timing.probeMs);
-    this.clientVersion = options.clientVersion ?? "0.1.0";
+    this.clientVersion = options.clientVersion ?? "0.2.0";
     this.onEvent = options.onEvent;
   }
 
@@ -481,7 +481,7 @@ export class AntigravityAdapter implements HostAdapter {
       if (request.signal.aborted) return failed("timeout");
       const thread = this.thread(request.thread.id);
       const entry: Queued = {
-        agentId: request.agentId,
+        handleId: request.handleId,
         wakeId: request.wakeId,
         signal: request.signal,
         expiresAt: Date.now() + this.timing.queueMaxWaitMs,
@@ -499,7 +499,7 @@ export class AntigravityAdapter implements HostAdapter {
     }
   }
 
-  onQueuedDelivered(listener: (agentId: string, wakeId: string, outcome: WakeOutcome) => void): void {
+  onQueuedDelivered(listener: (handleId: string, wakeId: string, outcome: WakeOutcome) => void): void {
     this.listeners.push(listener);
   }
 
@@ -959,7 +959,7 @@ export class AntigravityAdapter implements HostAdapter {
       if (index === -1) return;
       thread.queue.splice(index, 1);
       this.disarm(entry);
-      this.emitDelivered(entry.agentId, entry.wakeId, failed("timeout"));
+      this.emitDelivered(entry.handleId, entry.wakeId, failed("timeout"));
     };
     entry.timer = setTimeout(expire, Math.max(1, entry.expiresAt - Date.now()));
     entry.onAbort = expire;
@@ -976,7 +976,7 @@ export class AntigravityAdapter implements HostAdapter {
   private failQueue(thread: ThreadState, reason: Extract<WakeOutcome, { kind: "failed" }>["reason"]): void {
     for (const entry of thread.queue.splice(0)) {
       this.disarm(entry);
-      this.emitDelivered(entry.agentId, entry.wakeId, failed(reason));
+      this.emitDelivered(entry.handleId, entry.wakeId, failed(reason));
     }
   }
 
@@ -987,7 +987,7 @@ export class AntigravityAdapter implements HostAdapter {
     this.disarm(entry);
     if (entry.signal.aborted || Date.now() >= entry.expiresAt) {
       // Its ring is over (the timer or abort listener has not run yet): never prompt for it.
-      this.emitDelivered(entry.agentId, entry.wakeId, failed("timeout"));
+      this.emitDelivered(entry.handleId, entry.wakeId, failed("timeout"));
       this.drain(thread);
       return;
     }
@@ -996,17 +996,17 @@ export class AntigravityAdapter implements HostAdapter {
       (outcome) => {
         if (outcome.kind === "busy") {
           const requeued = this.enqueue(thread, entry, true);
-          if (requeued.kind !== "queued") this.emitDelivered(entry.agentId, entry.wakeId, requeued);
-        } else this.emitDelivered(entry.agentId, entry.wakeId, outcome);
+          if (requeued.kind !== "queued") this.emitDelivered(entry.handleId, entry.wakeId, requeued);
+        } else this.emitDelivered(entry.handleId, entry.wakeId, outcome);
       },
-      () => this.emitDelivered(entry.agentId, entry.wakeId, failed("protocol_error")),
+      () => this.emitDelivered(entry.handleId, entry.wakeId, failed("protocol_error")),
     );
   }
 
-  private emitDelivered(agentId: string, wakeId: string, outcome: WakeOutcome): void {
+  private emitDelivered(handleId: string, wakeId: string, outcome: WakeOutcome): void {
     for (const listener of this.listeners) {
       try {
-        listener(agentId, wakeId, outcome);
+        listener(handleId, wakeId, outcome);
       } catch {
         // a listener must not stop delivery
       }

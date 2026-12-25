@@ -9,7 +9,7 @@ import { linkedUrl } from "./http.js";
 export const WATCH_KEY = credentialKey("needwing", "watch");
 
 const SECRET = /^afw_[A-Za-z0-9_-]{43}$/;
-const AGENT_ID = /^[0-9a-f]{16}$/;
+const HANDLE_ID = /^[0-9a-f]{16}$/;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface WatchKey {
@@ -21,8 +21,8 @@ export interface WatchKey {
   /** The generation the pairing gave this receiver (`receiver_generation`); absent when the service predates reserve. */
   generation?: number;
   receiver: string;
-  /** Public ids of the Agents the owner let this device watch. */
-  agents: string[];
+  /** Public ids of the handles the owner let this device watch. */
+  handles: string[];
   /** The account the sign-in belonged to at pairing; sent as `Needwing-Expected-Account` so a moved sign-in never acts for another account. */
   accountId?: string;
 }
@@ -34,16 +34,18 @@ export function watchKeyRecord(key: WatchKey): CredentialRecord {
 export function asWatchKey(record: CredentialRecord | undefined, origin: string): WatchKey | undefined {
   if (record?.kind !== "grant") return undefined;
   const value = object(record.payload);
+  // Up to 0.4.x the watched ids were stored as `agents`; pairing again is not needed.
+  const handles = value.handles ?? value.agents;
   if (typeof value.secret !== "string" || !SECRET.test(value.secret) || value.origin !== origin
     || typeof value.deviceId !== "string" || typeof value.connection !== "string" || typeof value.receiver !== "string"
-    || !Array.isArray(value.agents)) return undefined;
+    || !Array.isArray(handles)) return undefined;
   const generation = typeof value.generation === "number" && Number.isSafeInteger(value.generation) && value.generation >= 1
     ? value.generation : undefined;
   return {
     secret: value.secret, deviceId: value.deviceId, connection: value.connection, origin, receiver: value.receiver,
     ...(generation ? { generation } : {}),
     ...(typeof value.accountId === "string" && ACCOUNT_ID.test(value.accountId) ? { accountId: value.accountId } : {}),
-    agents: value.agents.filter((id): id is string => typeof id === "string" && AGENT_ID.test(id)),
+    handles: handles.filter((id): id is string => typeof id === "string" && HANDLE_ID.test(id)),
   };
 }
 
@@ -85,7 +87,7 @@ export async function beginWatchPairing(origin: string, receiver: string, device
 export type WatchPairingStep =
   | { kind: "pending" | "slow-down"; intervalSeconds: number }
   | { kind: "denied" | "expired" | "failed" }
-  | { kind: "paired"; secret: string; deviceId: string; agents: string[]; generation?: number };
+  | { kind: "paired"; secret: string; deviceId: string; handles: string[]; generation?: number };
 
 /** One poll of `/oauth/token`. The secret is returned once by the service, so the caller stores it before anything else. */
 export async function pollWatchPairing(origin: string, challenge: WatchChallenge, signal: AbortSignal): Promise<WatchPairingStep> {
@@ -97,11 +99,11 @@ export async function pollWatchPairing(origin: string, challenge: WatchChallenge
   const step = interpretDevicePoll(response.status, body, challenge.intervalSeconds);
   if (step.kind !== "tokens") return step.kind === "pending" || step.kind === "slow-down" || step.kind === "denied" || step.kind === "expired"
     ? step : { kind: "failed" };
-  const { access_token: secret, device_id: deviceId, agents, receiver_generation: generation } = body;
-  if (typeof secret !== "string" || !SECRET.test(secret) || typeof deviceId !== "string" || !Array.isArray(agents)) return { kind: "failed" };
+  const { access_token: secret, device_id: deviceId, handles, receiver_generation: generation } = body;
+  if (typeof secret !== "string" || !SECRET.test(secret) || typeof deviceId !== "string" || !Array.isArray(handles)) return { kind: "failed" };
   return {
     kind: "paired", secret, deviceId,
-    agents: agents.filter((id): id is string => typeof id === "string" && AGENT_ID.test(id)),
+    handles: handles.filter((id): id is string => typeof id === "string" && HANDLE_ID.test(id)),
     ...(typeof generation === "number" && Number.isSafeInteger(generation) && generation >= 1 ? { generation } : {}),
   };
 }

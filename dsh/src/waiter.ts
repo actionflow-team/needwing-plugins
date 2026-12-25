@@ -1,6 +1,6 @@
 import type { CredentialProvider } from "@deepseek-ai/dsh-credentials";
 import { object, pause } from "./connect.js";
-import { asGrant, connectionId, GRANT_KEY, isAgentAccount, type GrantPayload } from "./grant.js";
+import { asGrant, connectionId, GRANT_KEY, isHandleAccount, type GrantPayload } from "./grant.js";
 import { conversationCursor, inboxRows, type InboxRow } from "./gui-state.js";
 import { boundedSignal, proxiedFetch } from "./http.js";
 import { refreshIfNeeded, requireReconnect } from "./refresh.js";
@@ -8,7 +8,7 @@ import { testNumber } from "./state.js";
 
 export const LANE_SCOPES = {
   opener: "engage",
-  answerer: "agent:engage",
+  answerer: "handle:engage",
   intent_requester: "research",
 } as const;
 export type InboxLane = keyof typeof LANE_SCOPES;
@@ -26,13 +26,13 @@ interface Options {
   dir: string;
   origin: string;
   connection: string;
-  agent?: string;
+  handle?: string;
   lane: InboxLane;
   signal: AbortSignal;
   loadCursor(): Promise<Cursor | undefined>;
   onPage(page: Page): Promise<void>;
   onReseed(): Promise<void>;
-  onStopped(reason: "agentRemoved" | "scopeInsufficient"): void;
+  onStopped(reason: "handleRemoved" | "scopeInsufficient"): void;
   onRefreshing(): void;
   onAuthState(): void;
 }
@@ -99,12 +99,12 @@ export async function runWaiter(options: Options): Promise<void> {
         draining = true;
         continue;
       }
-      if (response.status === 409 && error.code === "agent_required") {
+      if (response.status === 409 && error.code === "handle_required") {
         await pause(1_000, signal);
         continue;
       }
-      if (error.code === "agent_removed") {
-        options.onStopped("agentRemoved");
+      if (error.code === "handle_removed") {
+        options.onStopped("handleRemoved");
         return;
       }
       if (response.status === 403) {
@@ -138,7 +138,7 @@ function read(grant: GrantPayload, options: Options, cursor: Cursor | undefined,
   url.searchParams.set("wait_ms", String(wait));
   url.searchParams.set("limit", String(Math.min(256, testNumber("NEEDWING_INBOX_LIMIT", 100, 1))));
   const headers: Record<string, string> = { authorization: `Bearer ${grant.accessToken}`, accept: "application/json" };
-  if (isAgentAccount(grant.accountLevel) && options.agent) headers["Needwing-Agent"] = options.agent;
+  if (isHandleAccount(grant.accountLevel) && options.handle) headers["Needwing-Handle"] = options.handle;
   return proxiedFetch(url, { headers, signal: boundedSignal(options.signal, wait + 10_000) });
 }
 

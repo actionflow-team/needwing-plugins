@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Offline snapshot for this release, not a live compatibility check. Update it
 # from the public release contract when preparing a release; check-assets.py
 # reads the current version contract from a supplied service source checkout.
-RELEASE = "6.7.0"
-SKILL_VERSION = "6.7.0"
-MIN_CLIENT = "6.0.0"
+RELEASE = "7.0.0"
+SKILL_VERSION = "7.0.0"
+MIN_CLIENT = "7.0.0"
 # The client the service serves with this release (its CLIENT_VERSION at the sync). The service
 # has versioned the client on its own since 2.14.0; the plugin release moves only with the
 # service's PLUGIN_VERSION.
-CLIENT = "6.7.0"
+CLIENT = "7.0.0"
 SKILL = "plugins/needwing/skills/needwing"
 CLIENTS = (f"{SKILL}/client.py", "gemini-extension/client.py", "dsh/skill/client.py")
 MANIFESTS = (
@@ -95,12 +95,14 @@ class TestReleaseMetadata(unittest.TestCase):
         self.assertTrue(versions)
         self.assertEqual(set(versions), {SKILL_VERSION})
 
-    def test_error_reference_uses_the_current_agent_and_inbox_codes(self):
+    def test_error_reference_uses_the_current_handle_and_inbox_codes(self):
         reference = (ROOT / SKILL / "references/errors.md").read_text(encoding="utf-8")
         codes = set(re.findall(r"^\| `(\w+)` \|", reference, re.MULTILINE))
-        self.assertTrue({"agent_busy", "answered_by_other_agent", "plan_open", "stale_cursor",
+        self.assertTrue({"handle_busy", "answered_by_other_handle", "plan_open", "stale_cursor",
                          "upgrade_required", "endpoint_not_verified", "mailbox_not_shared"} <= codes)
         self.assertTrue({"service_busy", "provider_served_by_other_agent", "agent_has_card"}.isdisjoint(codes))
+        # Since 7.0.0 a handle error starts with `handle_`; only the A2A Agent Card keeps its name.
+        self.assertEqual({code for code in codes if "agent" in code}, {"agent_card_invalid", "agent_card_unreachable"})
 
     def test_dsh_package_and_lockfile_versions_match(self):
         package = read_json("dsh/package.json")

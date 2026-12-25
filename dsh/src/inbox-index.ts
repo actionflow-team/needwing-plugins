@@ -12,6 +12,7 @@ const empty = { unread: 0, rows: [] };
 type DisplayRow = Omit<InboxRow, "pos" | "lane" | "cursor"> & { key: string };
 type InboxSnapshot = { unread: number; rows: DisplayRow[] };
 
+// The `agent` columns hold the handle's id: they keep the name they had before 0.5.0, so an existing index is read as it is.
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS bucket (
     id INTEGER PRIMARY KEY, connection TEXT NOT NULL, agent TEXT NOT NULL,
@@ -95,7 +96,7 @@ function addTotal(db: DatabaseSync, connection: string, agent: string, delta: nu
   `).run(connection, agent, delta);
 }
 
-/** The lane the Agent writes on. The old bucket form is used only by the legacy index importer. */
+/** The lane the handle writes on. The old bucket form is used only by the legacy index importer. */
 const ownSide = (mailbox: string) => mailbox.startsWith("lane:")
   ? (mailbox.startsWith("lane:answerer:") ? "provider" : "initiator")
   : (mailbox ? "provider" : "initiator");
@@ -216,7 +217,7 @@ export function indexAcknowledgment(
 }
 
 /**
- * The Agent read these entries in its own turn (a conversation read or an inbox read): they are no longer news. Unread rows
+ * The assistant read these entries in its own turn (a conversation read or an inbox read): they are no longer news. Unread rows
  * for them leave the index and the chip, and a row that has not arrived yet is skipped when it does. The server's inbox
  * position is untouched; only an acknowledgment moves it.
  */
@@ -265,7 +266,7 @@ export function indexHandled(
 
 /**
  * Matches already shown in an Intent post/edit/read answer (`peer_matches`): suppress the matching `peer_match` inbox news item
- * for the same connection and Agent without acknowledging it on the server, so it stays readable in the inbox.
+ * for the same connection and handle without acknowledging it on the server, so it stays readable in the inbox.
  */
 export function indexHandledMatches(
   dir: string,

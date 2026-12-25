@@ -27,7 +27,14 @@ export interface BellTarget {
   connection: string;
   generation: string;
   session: string;
-  agent?: string;
+  handle?: string;
+}
+
+/** A target as 0.4.x wrote it: the handle's id was stored as `agent`. */
+export function savedTarget<T extends BellTarget | undefined>(saved: T): T {
+  if (!saved || !("agent" in saved)) return saved;
+  const { agent, ...target } = saved as BellTarget & { agent?: string };
+  return { ...target, handle: target.handle ?? agent } as T;
 }
 
 interface Delivery {
@@ -143,9 +150,9 @@ export class BellJournal {
       if (recovered) await this.save(file);
       const key = this.cursorKey(mailbox);
       const changed = JSON.stringify(file.cursors[key]) !== JSON.stringify(page.cursor);
-      const { connection, agent, generation } = this.target;
+      const { connection, handle, generation } = this.target;
       const projection = conversationCursor(page.cursor)?.bucket ?? "";
-      const { added, bellCount } = indexInboxPage(this.dir, connection, agent, projection, page.rows ?? [], autoReply ? generation : undefined);
+      const { added, bellCount } = indexInboxPage(this.dir, connection, handle, projection, page.rows ?? [], autoReply ? generation : undefined);
       const staged = this.stageIndexed(file, this.target, bellCount);
       if (changed || added || staged) {
         file.cursors[key] = page.cursor;
@@ -161,7 +168,7 @@ export class BellJournal {
       const key = this.cursorKey(mailbox);
       const oldBucket = conversationCursor(file.cursors[key])?.bucket;
       delete file.cursors[key];
-      if (oldBucket) clearIndexMailbox(this.dir, this.target.connection, this.target.agent, oldBucket);
+      if (oldBucket) clearIndexMailbox(this.dir, this.target.connection, this.target.handle, oldBucket);
       await this.save(file);
     }));
   }
@@ -198,7 +205,7 @@ export class BellJournal {
       const pending = file.pending;
       if (!pending || !sameTarget(pending.target, target)) return;
       if (!this.options.ready()) { this.schedule(RETRY_MS); return; }
-      // Nothing left to tell: the Agent read it all in its own turn, or the person acknowledged it.
+      // Nothing left to tell: the handle read it all in its own turn, or the person acknowledged it.
       if (!pending.delivery && pending.queue > 0 && indexedBellUnread(this.dir, target.connection).count <= 0) {
         delete file.pending;
         await this.save(file);
@@ -296,7 +303,7 @@ export class BellJournal {
 
   private recoverPending(file: Journal): boolean {
     const old = this.options.recoverFrom;
-    if (!old || old.connection !== this.target.connection || old.agent !== this.target.agent) return false;
+    if (!old || old.connection !== this.target.connection || old.handle !== this.target.handle) return false;
     this.stageIndexed(file, old, indexedBellCount(this.dir, old.connection, old.generation));
     const pending = file.pending;
     if (!pending || !sameTarget(pending.target, old)) return false;
@@ -305,12 +312,19 @@ export class BellJournal {
   }
 
   private cursorKey(mailbox?: string): string {
-    const { connection, agent } = this.target;
-    return inboxKey(connection, agent, mailbox);
+    const { connection, handle } = this.target;
+    return inboxKey(connection, handle, mailbox);
   }
 
   private load(): Promise<Journal> {
-    return readJson<Journal>(this.path).then((file) => file ?? { cursors: {}, sent: [] });
+    return readJson<Journal>(this.path).then((file) => {
+      const { pending } = file ?? {};
+      if (pending) {
+        pending.target = savedTarget(pending.target);
+        if (pending.delivery) pending.delivery.target = savedTarget(pending.delivery.target);
+      }
+      return file ?? { cursors: {}, sent: [] };
+    });
   }
 
   private save(file: Journal): Promise<void> { return writeJson(this.path, file, true); }
@@ -338,11 +352,11 @@ export async function clearInbox(dir: string, connection: string, clearCursors: 
 }
 
 function sameTarget(a: BellTarget | undefined, b: BellTarget): boolean {
-  return !!a && a.connection === b.connection && a.agent === b.agent && a.generation === b.generation && a.session === b.session;
+  return !!a && a.connection === b.connection && a.handle === b.handle && a.generation === b.generation && a.session === b.session;
 }
 
-function inboxKey(connection: string, agent?: string, mailbox?: string): string {
-  return JSON.stringify([connection, agent ?? "", mailbox ?? ""]);
+function inboxKey(connection: string, handle?: string, mailbox?: string): string {
+  return JSON.stringify([connection, handle ?? "", mailbox ?? ""]);
 }
 
 /** Import legacy unread metadata once under the grant lock. */
@@ -358,18 +372,18 @@ export async function migrateUnreadInbox(dir: string): Promise<void> {
   pruneNonActionable(dir);
 }
 
-export async function unreadInbox(dir: string, connection: string, agent?: string) {
+export async function unreadInbox(dir: string, connection: string, handle?: string) {
   const reader = new InboxProjection(dir);
-  try { return reader.read(connection, agent); }
+  try { return reader.read(connection, handle); }
   finally { reader.close(); }
 }
 
 /**
- * Called under the grant lock after a conversation or inbox read: those entries were read in the Agent's own turn, so
+ * Called under the grant lock after a conversation or inbox read: those entries were read in the handle's own turn, so
  * they stay out of the bell and the unread chip. Reads nothing from the body, only ids and positions.
  */
 export async function handledInbox(
-  dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
+  dir: string, connection: string, handle: string | undefined, args: Record<string, unknown>, result: unknown,
 ): Promise<number> {
   const structured = object(result);
   const reads: { conversation: string; seq: number }[] = [];
@@ -397,18 +411,18 @@ export async function handledInbox(
       addNews(item);
     }
   }
-  return indexHandled(dir, connection, agent, reads, news);
+  return indexHandled(dir, connection, handle, reads, news);
 }
 
 const MATCH_ID = /^[\w-]{1,64}$/;
 
 /**
  * Called under the grant lock after an Intent post, edit, publish, or read returns `peer_matches`: records each
- * `(own intent_id, peer intent_id)` pair for this connection and Agent so the same match arriving via `/v4/inbox`
+ * `(own intent_id, peer intent_id)` pair for this connection and handle so the same match arriving via `/v4/inbox`
  * does not count or ring. It stays readable in the inbox because nothing is acknowledged on the server.
  */
 export async function handledIntentMatches(
-  dir: string, connection: string, agent: string | undefined, result: unknown,
+  dir: string, connection: string, handle: string | undefined, result: unknown,
 ): Promise<number> {
   const structured = object(result);
   const peers = structured.peer_matches;
@@ -425,7 +439,7 @@ export async function handledIntentMatches(
       matches.push({ intentId, peerIntentId: peerId.toLowerCase() });
     }
   }
-  return indexHandledMatches(dir, connection, agent, matches);
+  return indexHandledMatches(dir, connection, handle, matches);
 }
 
 function pickBellDetails(
@@ -475,15 +489,15 @@ function formatBellNotice(
 
 /** Called under the grant lock when the server accepts an acknowledgment. */
 export async function acknowledgeInbox(
-  dir: string, connection: string, agent: string | undefined, args: Record<string, unknown>, result: unknown,
+  dir: string, connection: string, handle: string | undefined, args: Record<string, unknown>, result: unknown,
 ): Promise<void> {
   const { cursor, pos } = object(result);
   if (args.lane === "intent_requester") {
     if (typeof pos === "string" && /^\d{1,19}$/.test(pos)) {
-      indexAcknowledgment(dir, connection, agent, undefined, "intent_requester", pos);
+      indexAcknowledgment(dir, connection, handle, undefined, "intent_requester", pos);
     }
     return;
   }
   const accepted = conversationCursor(cursor);
-  if (accepted) indexAcknowledgment(dir, connection, agent, accepted.bucket, undefined, accepted.pos);
+  if (accepted) indexAcknowledgment(dir, connection, handle, accepted.bucket, undefined, accepted.pos);
 }

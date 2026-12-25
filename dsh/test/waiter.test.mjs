@@ -56,7 +56,7 @@ test("the opener waiter passes opaque cursors unchanged, and restarts at the boo
   const calls = [];
   let aborted = false;
   t.mock.method(globalThis, "fetch", async (url, request) => {
-    calls.push([Object.fromEntries(url.searchParams), request.headers.get("Needwing-Agent")]);
+    calls.push([Object.fromEntries(url.searchParams), request.headers.get("Needwing-Handle")]);
     switch (calls.length) {
       case 1: return json(conversation(4, { has_more: true }));
       case 2: return json({ error: { code: "stale_cursor" } }, 409);
@@ -66,7 +66,7 @@ test("the opener waiter passes opaque cursors unchanged, and restarts at the boo
         return json(conversation(1));
     }
   });
-  const done = runWaiter({ ...await fixture.options(), agent: "a-saved-agent" });
+  const done = runWaiter({ ...await fixture.options(), handle: "a-saved-agent" });
   await until(() => calls.length === 4);
   fixture.abort.abort();
   await done;
@@ -75,7 +75,7 @@ test("the opener waiter passes opaque cursors unchanged, and restarts at the boo
   assert.equal(fixture.pages.length, 2);
   assert.deepEqual(calls.map(([params]) => params.after), [undefined, cursor(4), undefined, cursor(1)]);
   assert.deepEqual(calls.map(([params]) => params.wait_ms), ["0", "0", "0", "20000"]);
-  assert.ok(calls.every(([params, agent]) => params.lane === "opener" && agent === "a-saved-agent"
+  assert.ok(calls.every(([params, handle]) => params.lane === "opener" && handle === "a-saved-agent"
     && Object.keys(params).every((key) => ["lane", "after", "wait_ms", "limit"].includes(key))));
 });
 
@@ -83,13 +83,13 @@ test("answerer waits select the answerer lane and stop on removal", async (t) =>
   const fixture = await setup(t);
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, request) => {
-    calls.push([Object.fromEntries(url.searchParams), request.headers.get("Needwing-Agent")]);
+    calls.push([Object.fromEntries(url.searchParams), request.headers.get("Needwing-Handle")]);
     return calls.length === 1 ? json({ lane: "answerer", next: "a.abc12345.2", items: [] })
-      : json({ error: { code: "agent_removed" } }, 410);
+      : json({ error: { code: "handle_removed" } }, 410);
   });
-  await runWaiter({ ...await fixture.options(), agent: "selected-agent", lane: "answerer" });
+  await runWaiter({ ...await fixture.options(), handle: "selected-agent", lane: "answerer" });
   assert.deepEqual(calls[1], [{ lane: "answerer", after: "a.abc12345.2", wait_ms: "55000", limit: "100" }, "selected-agent"]);
-  assert.deepEqual(fixture.stops, ["agentRemoved"]);
+  assert.deepEqual(fixture.stops, ["handleRemoved"]);
 });
 
 test("bare inbox 401 refreshes once and a later sign-in resumes the waiter after a refused refresh", async (t) => {
@@ -121,7 +121,7 @@ test("Intent polling sends its position map without a conversation cursor", asyn
     if (calls.length === 2) fixture.abort.abort();
     return json({ intent_news: { items: [], next_cursor: { intent_requester: "7" } } });
   });
-  await runWaiter({ ...await fixture.options(), agent: "selected-agent", lane: "intent_requester",
+  await runWaiter({ ...await fixture.options(), handle: "selected-agent", lane: "intent_requester",
     loadCursor: async () => ({ intent_requester: "7" }) });
   assert.deepEqual(calls, [
     { lane: "intent_requester", cursor: '{"intent_requester":"7"}', wait_ms: "0", limit: "100" },

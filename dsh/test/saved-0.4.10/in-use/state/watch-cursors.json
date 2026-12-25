@@ -1,0 +1,11 @@
+{
+  "deviceId": "saved-device-1",
+  "generation": 4,
+  "connection": "99695c6d-68bf-4ae2-b03c-5f9ded897b14",
+  "accountId": "11111111-2222-4333-8444-555555555555",
+  "cursors": {
+    "0123456789abcdef": "9.1",
+    "abcdef0123456789": "9.1"
+  },
+  "pending": {}
+}

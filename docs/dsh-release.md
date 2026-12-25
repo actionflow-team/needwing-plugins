@@ -6,11 +6,22 @@ This document lives outside `dsh/` so npm and the DeepSeek Harness Plugins page 
 
 Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing service raises its minimum client version. Fresh installs that apply a minimum package release age (such as pnpm's default) hold back a newly published version for about a day, so raising the service minimum earlier blocks new installs from connecting.
 
+0.5.0 is the owner's one exception: it speaks only to Needwing 7, whose release raises the minimum in the same step. Publish it right after that release. On an earlier service it keeps the saved connection, says that the service still runs an older version, and connects by itself within about a minute after the service is updated.
+
 ## Compatibility
 
-- Requires Needwing service and client contract `6.0.0`.
+- Requires Needwing service and client contract `7.0.0`, and no other major version of the service.
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
+
+## Changes in 0.5.0
+
+- Needwing 7.0.0 is required. What Needwing called an Agent is now a **handle**: the name a person uses on Needwing. The plugin uses the new tool actions, arguments, fields, header, routes, scopes and error codes, and says "handle" in the panel, the messages and the commands. `/needwing agents` and `/needwing agent` are now `/needwing handles` and `/needwing handle`. The bundled Skill and Python client are 7.0.0.
+- State saved by 0.4.x is read under the new names, and the next save writes only those: the sign-in, the default handle, the handle of each chat, the inbox places, a queued alert, a paired watch key and the request ids of saved offers. Nobody signs in again, chooses again or posts twice. 0.4.x does not read the new names, so going back to it loses the choice of handles. `dsh/test/saved-state.test.mjs` runs this on state that the published 0.4.10 package wrote.
+- The plugin asks for the service's version before it uses a saved connection. On a service before 7.0.0 it sends nothing else for that connection (only `/needwing disconnect` still revokes it), says why in the panel and in `/needwing status`, and checks again every minute.
+- A plugin that is stopped and loaded again in the same process goes on at once. Before, it could sit for up to 45 seconds without reading the inbox.
+- `/needwing handle new <name>` now gives the new handle that name. Before, the name was dropped, because Needwing creates a handle for an app without one. A name that Needwing refuses leaves the handle unnamed, and the answer says so.
+- A handle without a name is shown as `Unnamed handle (0123)` in the panel, no longer as `Agent`.
 
 ## Changes in 0.4.10
 

@@ -56,7 +56,7 @@ test("wake resumes the thread and starts a turn with the wake prompt and the ful
 
 test("the wake id is the only variable in anything sent to the host", async (t) => {
   const { adapter, read, thread } = await pair(t, "normal");
-  await adapter.wake(request(thread, "w-1", { agentId: "agent-secret-id" }));
+  await adapter.wake(request(thread, "w-1", { handleId: "agent-secret-id" }));
   const wire = JSON.stringify(await read());
   assert.ok(!wire.includes("agent-secret-id"));
   assert.ok(wire.includes(wakePrompt("w-1")));
@@ -96,12 +96,12 @@ test("every turn/start carries the pinned policy, including after a turn complet
 test("a turn the user is running is queued, then delivered once the thread is idle", async (t) => {
   const { adapter, calls, read, thread } = await stored(t, "user-busy", {}, { FAKE_USER_TURN_MS: "300" });
   const delivered = [];
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ agentId, wakeId, outcome }));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push({ handleId, wakeId, outcome }));
   assert.deepEqual(await adapter.wake(request(thread, "w-1")), { kind: "queued" });
   assert.equal((await calls("turn/start")).length, 0);
   assert.equal((await calls("turn/steer")).length, 0, "a turn we did not start is never steered");
   await until(() => delivered.length === 1);
-  assert.deepEqual(delivered[0], { agentId: "agent-1", wakeId: "w-1", outcome: { kind: "started" } });
+  assert.deepEqual(delivered[0], { handleId: "handle-1", wakeId: "w-1", outcome: { kind: "started" } });
   const methods = (await read()).map((entry) => entry.method);
   assert.ok(methods.indexOf("turn/start") > methods.indexOf("thread/resume"));
   const [start] = await calls("turn/start");
@@ -118,7 +118,7 @@ test("a thread waiting on approval is queued even when the running turn is ours"
 test("a queued wake that never gets an idle thread is dropped with failed/timeout", async (t) => {
   const { adapter, thread } = await stored(t, "user-busy", { queuedMaxAgeMs: 150 }, { FAKE_USER_TURN_MS: "60000" });
   const delivered = [];
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push(outcome));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push(outcome));
   assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
   await until(() => delivered.length === 1);
   assert.deepEqual(delivered[0], { kind: "failed", reason: "timeout" });
@@ -324,7 +324,7 @@ test("the effective config is read back and a host that still has a shell is ref
 test("an aborted request is never queued, and one aborted while queued is dropped with failed/timeout", async (t) => {
   const { adapter, thread } = await stored(t, "user-busy", {}, { FAKE_USER_TURN_MS: "60000" });
   const delivered = [];
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ wakeId, outcome }));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push({ wakeId, outcome }));
   const controller = new AbortController();
   assert.equal((await adapter.wake(request(thread, "w-1", { signal: controller.signal }))).kind, "queued");
   controller.abort();
@@ -342,7 +342,7 @@ test("an aborted request is never queued, and one aborted while queued is droppe
 test("a re-queued wake keeps its original deadline", async (t) => {
   const { adapter, thread } = await stored(t, "user-busy-twice", { queuedMaxAgeMs: 700 }, { FAKE_USER_TURN_MS: "250" });
   const delivered = [];
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ at: Date.now(), outcome }));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push({ at: Date.now(), outcome }));
   const began = Date.now();
   assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
   await until(() => delivered.length === 1, 4000);
@@ -382,7 +382,7 @@ test("turn/completed ends an active thread whose turn id we never saw", async (t
   // No thread/status/changed follows the completion here, so the turn/completed notification alone must free the thread.
   const { adapter, thread } = await stored(t, "user-busy", {}, { FAKE_USER_TURN_MS: "200", FAKE_NO_STATUS: "1" });
   const delivered = [];
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push(outcome));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push(outcome));
   assert.equal((await adapter.wake(request(thread, "w-1"))).kind, "queued");
   await until(() => delivered.length === 1);
   assert.deepEqual(delivered[0], { kind: "started" });

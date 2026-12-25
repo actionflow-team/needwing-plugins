@@ -34,11 +34,11 @@
         chip: 'Needwing', chipNew: '{n} new', chipReconnect: 'Reconnect', chipOff: 'Not connected',
         chipLabelNew: 'Needwing: {n} new messages', chipLabelOk: 'Needwing: connected', chipLabelProblem: 'Needwing: connection lost, reconnect', chipLabelOff: 'Needwing: not connected',
         newMessages: 'New messages', readThem: 'Have the assistant read them', readHelp: 'Starts one chat turn in this session.',
-        chooseAgentForMessages: 'Choose an Agent under More settings to receive messages',
-        emptyTitle: 'No new messages', emptyBody: 'When someone replies to your Agent, it shows up here.',
+        chooseHandleForMessages: 'Choose a handle under More settings to receive messages',
+        emptyTitle: 'No new messages', emptyBody: 'When someone replies to you, it shows up here.',
         settings: 'Settings', alerts: 'New-message alerts', alertsHelp: 'A notice and the chip in any open chat. Uses no model turns.',
         auto: 'Assistant replies on its own', autoHelp: 'Uses model turns, up to 6 per hour.',
-        agent: 'Agent', defaultAgentLabel: 'Default Agent for your chats', agentHelp: 'Chats use this Agent unless you choose another for that chat.', agentDefault: '{name} (default)',
+        unnamedHandle: 'Unnamed handle ({tag})', defaultHandleLabel: 'Default handle for your chats', handleHelp: 'Chats use this handle unless you choose another for that chat.', handleDefault: '{name} (default)',
         lost: 'Connection lost', signOut: 'Sign out', website: 'Open Needwing website', problem: 'Sign in again to keep getting new messages.',
         so1: 'Find people and services for what you need', so2: 'Get told here when someone replies', so3: 'Approve sign-in on the website; no password in chat',
         toastTitle: '{n} new messages on Needwing', toastTitleOne: '1 new message on Needwing', toastFrom: 'From {names}', and: ' and ', openPanel: 'Open', dismiss: 'Dismiss',
@@ -57,16 +57,17 @@
         about_entry_unknown: 'Delivery not confirmed', about_entry_skipped: 'A pending message was skipped',
         about_peer_match: 'Someone is looking for something like your post.', about_response: 'Someone answered your post', about_closed: 'Post closed', about_owner_notice: 'Your assistant posted something',
         about_news: 'News', about_update: 'Update',
-        select: 'Choose an Agent',
+        select: 'Choose a handle',
         unavailable: 'Can’t reach Needwing right now. Try again in a moment.', busy: 'Wait for the current action to finish and try again.',
-        sessionMissing: 'Open a chat first, then try again.', agentRequired: 'Choose the Agent for this chat under More settings, then try again.',
+        sessionMissing: 'Open a chat first, then try again.', handleRequired: 'Choose the handle for this chat under More settings, then try again.',
         reconnectNeeded: 'Reconnect Needwing, then try again.', unsupported: "Needwing needs an update first. Open Plugins → Needwing → Update, then say 'Connect Needwing' again.",
+        serviceOld: 'This plugin needs Needwing 7, and the Needwing service still runs an older version. Your account and settings are kept, and it connects by itself once the service is updated.',
         expired: 'This sign-in code expired.', denied: 'Sign-in was declined.', accountMismatch: 'Sign in with the same account you connected before.',
         cancelled: 'Sign-in was cancelled.', revokeFailed: 'Signed out here. To revoke this connection, open Needwing on the website.',
         trialEnded: 'This is an old trial connection. Reconnect Needwing, then sign in or register an account on the website.',
         expiresIn: 'The code expires in {n} minutes',
-        connectionIssue: 'Needwing is temporarily unavailable.', agentFallback: 'The Agent this chat used was removed, so it now uses your default Agent.',
-        removed: 'This Agent was removed. Choose another under More settings.',
+        connectionIssue: 'Needwing is temporarily unavailable.', handleFallback: 'The handle this chat used was removed, so it now uses your default handle.',
+        removed: 'This handle was removed. Choose another under More settings.',
         readQueued: 'The assistant is reading your messages.',
         readSaving: 'The assistant started reading. Retry to save the chat.', retrySave: 'Retry saving',
         readBusy: "The assistant is busy in this chat. Try again when it's done.",
@@ -86,11 +87,11 @@
         chip: 'Needwing', chipNew: '{n} 条新消息', chipReconnect: '重新连接', chipOff: '未连接',
         chipLabelNew: 'Needwing：{n} 条新消息', chipLabelOk: 'Needwing：已连接', chipLabelProblem: 'Needwing：连接已断开，请重新连接', chipLabelOff: 'Needwing：未连接',
         newMessages: '新消息', readThem: '让助手读给我听', readHelp: '会在当前会话里发起一轮对话。',
-        chooseAgentForMessages: '请在「更多设置」中选择一个 Agent，才能接收消息。',
-        emptyTitle: '没有新消息', emptyBody: '有人回复你的 Agent 时，会显示在这里。',
+        chooseHandleForMessages: '请在「更多设置」中选择一个 Handle，才能接收消息。',
+        emptyTitle: '没有新消息', emptyBody: '有人回复你时，会显示在这里。',
         settings: '设置', alerts: '新消息提醒', alertsHelp: '在任何打开的对话里显示提醒和状态，不占用模型轮次。',
         auto: '助手自动回复', autoHelp: '会占用模型轮次，每小时最多 6 次。',
-        agent: 'Agent', defaultAgentLabel: '对话默认使用的 Agent', agentHelp: '未单独选择 Agent 的对话会使用这个 Agent。', agentDefault: '{name}（默认）',
+        unnamedHandle: '未命名的 Handle（{tag}）', defaultHandleLabel: '对话默认使用的 Handle', handleHelp: '未单独选择 Handle 的对话会使用这个 Handle。', handleDefault: '{name}（默认）',
         lost: '连接已断开', signOut: '退出登录', website: '打开 Needwing 网站', problem: '重新登录后才能继续收到新消息。',
         so1: '帮你找到合适的人和服务', so2: '有人回复时在这里提醒你', so3: '在网站上批准登录，不在对话里输入密码',
         toastTitle: 'Needwing 有 {n} 条新消息', toastTitleOne: 'Needwing 有 1 条新消息', toastFrom: '来自 {names}', and: '和', openPanel: '打开', dismiss: '忽略',
@@ -109,16 +110,17 @@
         about_entry_unknown: '送达结果未确认', about_entry_skipped: '已跳过一条待确认消息',
         about_peer_match: '有人在找和你的帖子类似的内容。', about_response: '有人回应了你的帖子', about_closed: '帖子已关闭', about_owner_notice: '你的助手发了一条帖子',
         about_news: '有新动态', about_update: '会话更新',
-        select: '选择 Agent',
+        select: '选择 Handle',
         unavailable: '暂时无法连接 Needwing，请稍后重试。', busy: '请等待当前操作完成后重试。',
-        sessionMissing: '请先打开一个对话，再重试。', agentRequired: '请在「更多设置」中选择此对话使用的 Agent 后重试。',
+        sessionMissing: '请先打开一个对话，再重试。', handleRequired: '请在「更多设置」中选择此对话使用的 Handle 后重试。',
         reconnectNeeded: '请重新连接 Needwing 后重试。', unsupported: 'Needwing 需要先更新。打开「插件」→ Needwing → 更新，然后再说「连接 Needwing」。',
+        serviceOld: '此插件需要 Needwing 7，而 Needwing 服务仍是较早的版本。你的账号和设置都会保留，服务更新后会自动连接。',
         expired: '登录代码已过期。', denied: '登录请求已被拒绝。', accountMismatch: '请登录之前连接的同一个账号。',
         cancelled: '登录已取消。', revokeFailed: '此设备已退出。如需撤销该连接，请访问 Needwing 网站。',
         trialEnded: '这是旧版的试用连接。请重新连接 Needwing，然后在网站上登录或注册账号。',
         expiresIn: '代码 {n} 分钟内有效',
-        connectionIssue: 'Needwing 暂时不可用。', agentFallback: '这个对话之前使用的 Agent 已被移除，现在使用你的默认 Agent。',
-        removed: '此 Agent 已移除。请在「更多设置」中选择其他 Agent。',
+        connectionIssue: 'Needwing 暂时不可用。', handleFallback: '这个对话之前使用的 Handle 已被移除，现在使用你的默认 Handle。',
+        removed: '此 Handle 已移除。请在「更多设置」中选择其他 Handle。',
         readQueued: '助手正在读取你的消息。',
         readSaving: '助手已开始读取。请重试保存对话。', retrySave: '重试保存',
         readBusy: '助手正在这个对话里忙，稍后再试。',
@@ -198,7 +200,7 @@
           reads = new Map([...reads].filter(([, read]) => read.status !== 'readQueued'));
         }
         store.set({ ...next, reads, inboxRevision, online: true, toast, signIn: next.signIn, terminal: next.terminal,
-          issue: next.issue, account: next.account, agent: next.agent,
+          issue: next.issue, account: next.account, handle: next.handle,
           attemptDeadline: next.signIn?.expiresAt ?? before.attemptDeadline });
         if (!mounted) {
           mounted = true;
@@ -262,7 +264,7 @@
       const website = (s, path) => new URL(path, s.origin).href;
       const connectedCopy = (t, s) => {
         const signedIn = s.account ? t('signedInAs', { email: s.account }) : t('signedIn');
-        if (s.needsAgent) return h(Fragment, null, signedIn, ' ', t('chooseAgentForMessages'));
+        if (s.needsHandle) return h(Fragment, null, signedIn, ' ', t('chooseHandleForMessages'));
         const body = s.account ? t('connectedBody', { email: s.account }) : signedIn;
         return s.autoReply ? h(Fragment, null, body, ' ', t('connectedAuto')) : body;
       };
@@ -417,7 +419,7 @@
                   h('div', { className: 'nw-notice', 'data-tone': 'danger', role: 'alert' },
                     h(Icon, { name: 'alert' }), t(failure || 'unavailable')),
                   h('div', { className: 'nw-actions' },
-                    failure === 'unsupported'
+                    failure === 'unsupported' || failure === 'serviceOld'
                       ? h(Btn, { onClick: close }, t('close'))
                       : h(Btn, { variant: 'primary', onClick: () => openConnect(s.chat) }, t('newCode'))))
               : !signIn ? h('div', { className: 'nw-wait-row', role: 'status' },
@@ -473,7 +475,7 @@
       function Panel({ sessionId }) {
         const s = useStore(); const t = useT();
         const chat = sessionId ?? s.chat;
-        const marker = s.agentFallbacks?.[chat];
+        const marker = s.handleFallbacks?.[chat];
         const [dismissedFallback, dismissFallback] = useState();
         const seenFallback = () => {
           if (!marker || shownFallbacks.has(marker)) return true;
@@ -511,19 +513,19 @@
                 h('span', null, [s.auth === 'problem' ? t('lost') : undefined, s.account].filter(Boolean).join(' · ') || t('connected')))),
             h('a', { className: 'nw-iconbtn', href: website(s, '/console'), target: '_blank', rel: 'noreferrer',
               'aria-label': t('website'), title: t('website') }, h(Icon, { name: 'external' }))),
-          (s.auth === 'problem' || s.issue === 'agentRemoved' || s.issue === 'unavailable' || s.issue === 'collision' || s.issue === 'unsupported' || !s.online) &&
+          (s.auth === 'problem' || ['handleRemoved', 'unavailable', 'collision', 'unsupported', 'serviceOld'].includes(s.issue) || !s.online) &&
             h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, h(Icon, { name: 'alert' }),
               h('div', { className: 'nw-notice-stack' },
-                h('span', null, t(s.issue === 'agentRemoved' ? 'removed' : s.issue === 'unsupported' ? 'unsupported' : s.canReconnect ? 'problem' : 'connectionIssue')),
+                h('span', null, t(s.issue === 'handleRemoved' ? 'removed' : s.issue === 'unsupported' || s.issue === 'serviceOld' ? s.issue : s.canReconnect ? 'problem' : 'connectionIssue')),
                 s.canReconnect && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(chat) }, t('chipReconnect')))),
           showFallback && h('div', { className: 'nw-notice', role: 'status' },
-            h('span', null, t('agentFallback')),
+            h('span', null, t('handleFallback')),
             h(Btn, { variant: 'ghost', size: 'sm', onClick: () => { rememberFallback(); dismissFallback(marker); } }, t('dismiss'))),
           h('section', { className: 'nw-section', 'aria-labelledby': 'nw-new-h' },
             h('div', { className: 'nw-section-head' }, h('h3', { id: 'nw-new-h' }, t('newMessages')),
               s.unread > 0 && h('span', { className: 'nw-count' }, String(s.unread))),
-            s.needsAgent
-              ? h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, t('chooseAgentForMessages'))
+            s.needsHandle
+              ? h('div', { className: 'nw-notice', 'data-tone': 'wait', role: 'status' }, t('chooseHandleForMessages'))
               : s.unread === 0 && !readState
               ? h('div', { className: 'nw-group nw-empty' },
                   h('span', { className: 'nw-empty-icon' }, h(Icon, { name: 'inbox', size: 20 })),
@@ -535,14 +537,14 @@
                     h(Btn, { variant: 'primary', disabled: !chat || !s.online || s.auth !== 'connected' || readState?.inFlight || readState?.status === 'readQueued',
                       onClick: () => readMessages(chat) }, t(readState?.status === 'readSaving' ? 'retrySave' : 'readThem')),
                     h('span', { className: 'nw-meta', role: 'status' }, t(readState?.inFlight ? 'readHelp' : readState?.status || (chat ? 'readHelp' : 'sessionMissing')))))),
-          h(SettingsGroup, { t, s, chat, withAgent: !!s.canChooseAgent }),
+          h(SettingsGroup, { t, s, chat, withHandle: !!s.canChooseHandle }),
           h('div', { className: 'nw-panel-foot' },
             h(Btn, { variant: 'dangerGhost', size: 'sm', disabled: !s.online, onClick: () => store.set({ dialog: 'signOut' }) },
               h(Icon, { name: 'signout', size: 14 }), t('signOut'))));
       }
 
       // A row the plugin kept before 0.3.1 names its sender (`who`) or gives only the side it was written on. Since Needwing 4.0.0 an
-      // inbox item carries no name: the plugin records who wrote an entry (`from`: the other side's Agent, the other person or Needwing)
+      // inbox item carries no name: the plugin records who wrote an entry (`from`: the other side's AI app, the other person or Needwing)
       // and what it is (`about`), and the string tables above word each of them.
       const legacyFrom = (side) => side === 'provider' ? 'answering_agent' : side === 'initiator' ? 'asking_agent' : undefined;
 
@@ -568,27 +570,27 @@
             h('span', { className: 'nw-unread', 'aria-hidden': true })));
       }
 
-      function AgentPicker({ t, busy, write, agents }) {
-        const selected = agents.find(agent => agent.selected);
+      function HandlePicker({ t, busy, write, handles }) {
+        const selected = handles.find(handle => handle.selected);
         return h('div', { className: 'nw-row nw-setting nw-setting-stack' },
           h('div', { className: 'nw-row-body' },
-            h('label', { className: 'nw-setting-label', htmlFor: 'nw-agent' }, t('defaultAgentLabel')),
-            h('span', { className: 'nw-setting-help', id: 'nw-agh' }, t('agentHelp'))),
+            h('label', { className: 'nw-setting-label', htmlFor: 'nw-handle' }, t('defaultHandleLabel')),
+            h('span', { className: 'nw-setting-help', id: 'nw-hdh' }, t('handleHelp'))),
           h('span', { className: 'nw-select' },
-            h('select', { id: 'nw-agent', 'aria-describedby': 'nw-agh', value: selected?.id || '', disabled: busy,
-              onChange: event => write('agent', { id: event.target.value }) },
+            h('select', { id: 'nw-handle', 'aria-describedby': 'nw-hdh', value: selected?.id || '', disabled: busy,
+              onChange: event => write('handle', { id: event.target.value }) },
               h('option', { value: '', disabled: true }, t('select')),
-              agents.map(agent => {
-                const name = agent.name || t('agent');
-                return h('option', { key: agent.id, value: agent.id }, agent.isDefault ? t('agentDefault', { name }) : name);
+              handles.map(handle => {
+                const name = handle.name || t('unnamedHandle', { tag: handle.id.slice(0, 4) });
+                return h('option', { key: handle.id, value: handle.id }, handle.isDefault ? t('handleDefault', { name }) : name);
               })),
             h(Icon, { name: 'down' })));
       }
 
-      function SettingsGroup({ t, s, chat, withAgent, title }) {
+      function SettingsGroup({ t, s, chat, withHandle, title }) {
         const [saved, flash] = useSaved();
         const [busy, setBusy] = useState(false);
-        const [agents, setAgents] = useState([]);
+        const [handles, setHandles] = useState([]);
         const [error, setError] = useState();
         const scope = title ? 's' : 'p';
         const writable = s.online && s.auth === 'connected';
@@ -596,15 +598,15 @@
           setBusy(true); setError(undefined);
           try {
             await request(action, { session: chat, ...data });
-            if (action === 'agent') setAgents(items => items.map(item => ({ ...item, selected: item.id === data.id })));
+            if (action === 'handle') setHandles(items => items.map(item => ({ ...item, selected: item.id === data.id })));
             flash();
           }
           catch (failure) { setError(failure.message); }
           finally { setBusy(false); }
         };
-        const loadAgents = async (event) => {
+        const loadHandles = async (event) => {
           if (!event.currentTarget.open || !writable) return;
-          try { setAgents(await request('agents')); }
+          try { setHandles(await request('handles')); }
           catch (failure) { setError(failure.message); }
         };
         return h('section', { className: 'nw-section', 'aria-labelledby': 'nw-set-h' + scope },
@@ -619,9 +621,9 @@
                   h('span', { className: 'nw-setting-help', id: 'nw-' + key + scope }, t(label + 'Help'))),
                 h(Switch, { checked: s[key] ?? false, label: t(label), describedBy: 'nw-' + key + scope,
                   busy: busy || !writable, onChange: value => write(key, { value }) }))),
-            withAgent && h('details', { className: 'nw-disclosure nw-more', onToggle: loadAgents },
+            withHandle && h('details', { className: 'nw-disclosure nw-more', onToggle: loadHandles },
               h('summary', null, h(Icon, { name: 'chevron' }), t('more')),
-              h(AgentPicker, { t, busy: busy || !writable, write, agents }))),
+              h(HandlePicker, { t, busy: busy || !writable, write, handles }))),
           error && h('p', { className: 'nw-notice', 'data-tone': 'wait', role: 'alert' }, t(error)));
       }
 
@@ -686,7 +688,7 @@
                 h(Tile, {}),
                 h('div', { className: 'nw-row-body' },
                   h('span', { className: 'nw-setting-label' }, signedOut ? t('chipOff') : s.account ? t('signedInAs', { email: s.account }) : t('signedIn')),
-                  h('span', { className: 'nw-setting-help' }, signedOut ? t('entryLine') : s.agent)),
+                  h('span', { className: 'nw-setting-help' }, signedOut ? t('entryLine') : s.handle)),
                 signedOut && h(Btn, { variant: 'primary', size: 'sm', onClick: () => openConnect(s.lastChat) }, t('connect'))))));
       }
 

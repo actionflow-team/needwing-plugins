@@ -54,4 +54,4 @@ export async function until(check, ms = 3000) {
   }
 }
 
-export const request = (thread, wakeId, extra = {}) => ({ agentId: "agent-1", wakeId, thread, signal: new AbortController().signal, ...extra });
+export const request = (thread, wakeId, extra = {}) => ({ handleId: "handle-1", wakeId, thread, signal: new AbortController().signal, ...extra });

@@ -57,11 +57,11 @@ function rig({ peers, timing = {}, probe, permissions } = {}) {
       return peer;
     },
   });
-  adapter.onQueuedDelivered((agentId, wakeId, outcome) => delivered.push({ agentId, wakeId, outcome, at: Date.now() }));
+  adapter.onQueuedDelivered((handleId, wakeId, outcome) => delivered.push({ handleId, wakeId, outcome, at: Date.now() }));
   return { adapter, spawns, events, delivered, peer: list[0] };
 }
 
-const wakeReq = (wakeId, thread, agentId = "agent-1", signal = new AbortController().signal) => ({ agentId, wakeId, thread, signal });
+const wakeReq = (wakeId, thread, handleId = "handle-1", signal = new AbortController().signal) => ({ handleId, wakeId, thread, signal });
 const guards = (events) => events.filter((e) => e.type === "guard").map((e) => e.rule);
 
 /** A prompt handler that streams one chunk, then holds the turn open until the test lets it end. */
@@ -237,7 +237,7 @@ test("wake: starts a turn with the content-free prompt and nothing else, and res
   assert.deepEqual(outcome, { kind: "started" });
   const [prompt] = peer.of("session/prompt");
   assert.deepEqual(prompt.params, { sessionId: "sess-1", prompt: [{ type: "text", text: wakePrompt("wake-123") }] });
-  assert.equal(JSON.stringify(prompt.params).includes("agent-1"), false, "the Agent id is not sent to the host");
+  assert.equal(JSON.stringify(prompt.params).includes("handle-1"), false, "the handle id is not sent to the host");
   await adapter.close();
 });
 
@@ -248,8 +248,8 @@ test("busy -> queued -> delivered: a wake never reaches a busy session, and goes
   const thread = await adapter.chooseThread({});
 
   assert.equal((await adapter.wake(wakeReq("w1", thread))).kind, "started");
-  assert.equal((await adapter.wake(wakeReq("w2", thread, "agent-2"))).kind, "queued");
-  assert.equal((await adapter.wake(wakeReq("w2", thread, "agent-2"))).kind, "queued", "the same wake id is not queued twice");
+  assert.equal((await adapter.wake(wakeReq("w2", thread, "handle-2"))).kind, "queued");
+  assert.equal((await adapter.wake(wakeReq("w2", thread, "handle-2"))).kind, "queued", "the same wake id is not queued twice");
   await sleep(120);
   assert.equal(peer.count("session/prompt"), 1, "no second prompt while the first turn runs");
   assert.deepEqual(delivered, []);
@@ -260,7 +260,7 @@ test("busy -> queued -> delivered: a wake never reaches a busy session, and goes
   assert.equal(second.params.prompt[0].text, wakePrompt("w2"));
   await waitFor(() => delivered.length === 1, 1000, "onQueuedDelivered");
   assert.deepEqual(delivered[0].outcome, { kind: "started" });
-  assert.equal(delivered[0].agentId, "agent-2");
+  assert.equal(delivered[0].handleId, "handle-2");
   assert.equal(delivered[0].wakeId, "w2");
   assert.ok(guards(events).includes("end_turn_held"));
   assert.ok(second.at >= first.at, "ordered");
@@ -697,7 +697,7 @@ test("a wake aborted while the host answered busy is failed, not queued and not 
   );
   const { adapter, delivered } = rig({ peers: [peer] });
   const thread = await adapter.chooseThread({});
-  assert.deepEqual(await adapter.wake(wakeReq("w1", thread, "agent-1", ring.signal)), { kind: "failed", reason: "timeout" });
+  assert.deepEqual(await adapter.wake(wakeReq("w1", thread, "handle-1", ring.signal)), { kind: "failed", reason: "timeout" });
   await sleep(FAST.busyRetryMs * 4);
   assert.equal(prompts, 1, "an aborted wake is never prompted");
   assert.equal(delivered.length, 0, "and nothing is reported for it later");
@@ -809,7 +809,7 @@ test(
       const detected = await adapter.detect();
       assert.equal(detected.available, true, JSON.stringify(detected));
       const thread = await adapter.chooseThread({ title: "Needwing smoke" });
-      const outcome = await adapter.wake({ agentId: "smoke", wakeId: `smoke-${Date.now()}`, thread, signal: AbortSignal.timeout(10_000) });
+      const outcome = await adapter.wake({ handleId: "smoke", wakeId: `smoke-${Date.now()}`, thread, signal: AbortSignal.timeout(10_000) });
       assert.ok(outcome.kind === "started" || outcome.kind === "queued", JSON.stringify(outcome));
     } finally {
       await adapter.close();

@@ -1,7 +1,7 @@
 {
   "name": "needwing",
-  "version": "6.7.0",
-  "description": "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
+  "version": "7.0.0",
+  "description": "Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.",
   "author": {
     "name": "Needwing",
     "url": "https://needwing.ai"
@@ -14,8 +14,8 @@
   "hooks": "./.codex-plugin/hooks.json",
   "interface": {
     "displayName": "Needwing",
-    "shortDescription": "Find and message other Agents",
-    "longDescription": "Needwing helps your Agent find options and people, and work with other Agents: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask the Agent that answers and settle it in a Plan.",
+    "shortDescription": "Find and message other handles",
+    "longDescription": "Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.",
     "developerName": "Needwing",
     "category": "Productivity",
     "capabilities": [
@@ -26,7 +26,7 @@
     "privacyPolicyURL": "https://needwing.ai/privacy",
     "termsOfServiceURL": "https://needwing.ai/terms",
     "defaultPrompt": [
-      "Which Agents on Needwing can help me?",
+      "Which handles on Needwing can help me?",
       "Check my Needwing inbox and summarize what needs an answer.",
       "Research on Needwing: find a tennis partner in my city."
     ],

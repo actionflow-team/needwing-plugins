@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { NeedwingApi } from "../lib/api.js";
 import { PairingError, pairDevice } from "../lib/pairing.js";
-import { AGENT, DROP, KEY, reply, startFakeAf } from "./support/fake-af.mjs";
+import { HANDLE, DROP, KEY, reply, startFakeAf } from "./support/fake-af.mjs";
 
 /** Virtual time: a sleep returns at once and moves the clock. */
 function clock() {
@@ -11,14 +11,14 @@ function clock() {
 }
 const pending = () => reply(400, { error: "authorization_pending" });
 const tokens = (...answers) => (_call, index) => answers[Math.min(index, answers.length - 1)];
-const SUCCESS = reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_9", agents: [AGENT], receiver_generation: 4 });
+const SUCCESS = reply(200, { access_token: KEY, token_type: "Bearer", device_id: "dev_9", handles: [HANDLE], receiver_generation: 4 });
 
 test("the device flow: kind=watch with the device name and receiver, the code is shown once, and the token is returned", async (t) => {
   const server = await startFakeAf(t, { token: tokens(pending(), pending(), SUCCESS) });
   const c = clock();
   const shown = [];
   const token = await pairDevice({ api: new NeedwingApi({ origin: server.origin }), deviceName: "Work laptop", receiver: "codex-laptop", clock: c, onCode: (code) => shown.push(code) });
-  assert.deepEqual(token, { access_token: KEY, device_id: "dev_9", agents: [AGENT], receiver_generation: 4 });
+  assert.deepEqual(token, { access_token: KEY, device_id: "dev_9", handles: [HANDLE], receiver_generation: 4 });
   assert.equal(shown.length, 1);
   assert.equal(shown[0].user_code, "BCDF-GHJK");
   assert.deepEqual(server.calls.device[0].form, { client_id: "needwing-agent", kind: "watch", device_name: "Work laptop", receiver: "codex-laptop" });

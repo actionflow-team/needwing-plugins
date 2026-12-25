@@ -3,12 +3,12 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ConfigError, configPath, deleteConfig, describeConfig, legacyConfigPath, loadConfig, parseConfig, saveConfig } from "../lib/config.js";
-import { AGENT, KEY } from "./support/fake-af.mjs";
+import { HANDLE, KEY } from "./support/fake-af.mjs";
 import { scratch } from "./support/fixture.mjs";
 
 const CONFIG = {
   version: 1, origin: "https://needwing.ai", device_id: "dev_1", key: KEY, receiver: "codex-laptop", receiver_generation: 2,
-  agents: [AGENT], host: "codex", thread: { id: "thr_1", title: "Needwing" }, device_name: "laptop", paired_at: "2026-12-08T00:00:00.000Z",
+  handles: [HANDLE], host: "codex", thread: { id: "thr_1", title: "Needwing" }, device_name: "laptop", paired_at: "2026-12-08T00:00:00.000Z",
 };
 
 test("the file lives under XDG_CONFIG_HOME/needwing and is written 0600 in a 0700 directory", async (t) => {
@@ -46,9 +46,19 @@ test("a file other users can read is refused, and an error never contains the ke
 
 test("parseConfig is closed: every field is checked", () => {
   assert.deepEqual(parseConfig(CONFIG), CONFIG);
-  for (const [field, value] of [["version", 2], ["origin", "ftp://x"], ["receiver", "bad name"], ["receiver_generation", 0], ["agents", []], ["agents", ["nope"]], ["host", "vim"], ["thread", { id: "" , title: "x" }]]) {
+  for (const [field, value] of [["version", 2], ["origin", "ftp://x"], ["receiver", "bad name"], ["receiver_generation", 0], ["handles", []], ["handles", ["nope"]], ["host", "vim"], ["thread", { id: "" , title: "x" }]]) {
     assert.throws(() => parseConfig({ ...CONFIG, [field]: value }), ConfigError, field);
   }
+});
+
+test("a pairing from before Needwing 7 keeps working: its `agents` are read as handles", async (t) => {
+  const path = join(await scratch(t), "mesh.json");
+  const { handles, ...rest } = CONFIG;
+  await writeFile(path, JSON.stringify({ ...rest, agents: handles }), { mode: 0o600 });
+  const loaded = await loadConfig(path);
+  assert.deepEqual(loaded, CONFIG);
+  await saveConfig(path, loaded);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), CONFIG);
 });
 
 test("describeConfig hides the key; deleteConfig reports whether there was a file", async (t) => {

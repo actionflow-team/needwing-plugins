@@ -9,20 +9,20 @@ const CLIENT_ID = "needwing-agent";
 
 export const WATCH_WAIT_MS = 20_000;
 
-export interface WatchLanes { readonly conversation: number; readonly need: number }
-export interface WatchAgentState {
-  readonly agent: string;
+export interface WatchLanes { readonly conversation: number; readonly intent: number }
+export interface WatchHandleState {
+  readonly handle: string;
   readonly changed: boolean;
   readonly lanes: WatchLanes;
   readonly cursor: string;
   readonly has_unacked: boolean;
 }
-export interface WatchAnswer { readonly agents: readonly WatchAgentState[] }
+export interface WatchAnswer { readonly handles: readonly WatchHandleState[] }
 
 export type ReserveAnswer =
-  | { readonly decision: "grant"; readonly agent: string; readonly wake_id: string }
-  | { readonly decision: "hold"; readonly agent: string; readonly reason: string; readonly retry_after_seconds: number }
-  | { readonly decision: "paused" | "already_handled" | "fenced_out"; readonly agent: string };
+  | { readonly decision: "grant"; readonly handle: string; readonly wake_id: string }
+  | { readonly decision: "hold"; readonly handle: string; readonly reason: string; readonly retry_after_seconds: number }
+  | { readonly decision: "paused" | "already_handled" | "fenced_out"; readonly handle: string };
 
 export interface DeviceAuthorization {
   readonly device_code: string;
@@ -36,7 +36,7 @@ export interface DeviceAuthorization {
 export interface PairingToken {
   readonly access_token: string;
   readonly device_id: string;
-  readonly agents: readonly string[];
+  readonly handles: readonly string[];
   readonly receiver_generation: number;
 }
 
@@ -117,14 +117,14 @@ export class NeedwingApi {
     return this.request("POST", "/oauth/token", { form, signal, timeoutMs: 15_000, parse: parsePairingToken });
   }
 
-  /** The counts-only long poll. `cursors` maps an Agent's public id to the cursor already handled for it. */
+  /** The counts-only long poll. `cursors` maps a handle's public id to the cursor already handled for it. */
   watch(key: string, input: { readonly cursors: Readonly<Record<string, string>>; readonly waitMs: number }, signal?: AbortSignal): Promise<WatchAnswer> {
     const query = new URLSearchParams({ wait_ms: String(input.waitMs) });
     if (Object.keys(input.cursors).length > 0) query.set("cursor", JSON.stringify(input.cursors));
     return this.request("GET", `/v4/inbox/watch?${query.toString()}`, { key, signal, timeoutMs: input.waitMs + 10_000, parse: parseWatchAnswer });
   }
 
-  reserve(key: string, body: { readonly agent: string; readonly cursor: string; readonly idempotency_key: string; readonly receiver_generation: number }, signal?: AbortSignal): Promise<ReserveAnswer> {
+  reserve(key: string, body: { readonly handle: string; readonly cursor: string; readonly idempotency_key: string; readonly receiver_generation: number }, signal?: AbortSignal): Promise<ReserveAnswer> {
     return this.request("POST", "/v4/inbox/watch/reserve", { key, json: body, signal, timeoutMs: 15_000, parse: parseReserveAnswer });
   }
 
@@ -189,42 +189,42 @@ function parseDeviceAuthorization(body: unknown): DeviceAuthorization {
 
 function parsePairingToken(body: unknown): PairingToken {
   if (!isObject(body)) return fail();
-  const { access_token, device_id, agents, receiver_generation } = body;
+  const { access_token, device_id, handles, receiver_generation } = body;
   if (typeof access_token !== "string" || !access_token.startsWith("afw_") || typeof device_id !== "string" || typeof receiver_generation !== "number") return fail();
-  if (!Array.isArray(agents)) return fail();
-  const ids = agents.map((agent) => (typeof agent === "string" ? agent : isObject(agent) && typeof agent.public_id === "string" ? agent.public_id : fail()));
-  return { access_token, device_id, agents: ids, receiver_generation };
+  if (!Array.isArray(handles)) return fail();
+  const ids = handles.map((handle) => (typeof handle === "string" ? handle : isObject(handle) && typeof handle.public_id === "string" ? handle.public_id : fail()));
+  return { access_token, device_id, handles: ids, receiver_generation };
 }
 
 function parseWatchAnswer(body: unknown): WatchAnswer {
-  if (!isObject(body) || !Array.isArray(body.agents)) return fail();
+  if (!isObject(body) || !Array.isArray(body.handles)) return fail();
   return {
-    agents: body.agents.map((entry): WatchAgentState => {
-      if (!isObject(entry) || typeof entry.agent !== "string" || typeof entry.changed !== "boolean" || typeof entry.cursor !== "string") return fail();
+    handles: body.handles.map((entry): WatchHandleState => {
+      if (!isObject(entry) || typeof entry.handle !== "string" || typeof entry.changed !== "boolean" || typeof entry.cursor !== "string") return fail();
       const lanes = isObject(entry.lanes) ? entry.lanes : {};
       return {
-        agent: entry.agent,
+        handle: entry.handle,
         changed: entry.changed,
         cursor: entry.cursor,
         has_unacked: entry.has_unacked === true,
-        lanes: { conversation: typeof lanes.conversation === "number" ? lanes.conversation : 0, need: typeof lanes.need === "number" ? lanes.need : 0 },
+        lanes: { conversation: typeof lanes.conversation === "number" ? lanes.conversation : 0, intent: typeof lanes.intent === "number" ? lanes.intent : 0 },
       };
     }),
   };
 }
 
 function parseReserveAnswer(body: unknown): ReserveAnswer {
-  if (!isObject(body) || typeof body.agent !== "string") return fail();
+  if (!isObject(body) || typeof body.handle !== "string") return fail();
   switch (body.decision) {
     case "grant":
       if (typeof body.wake_id !== "string" || body.wake_id === "") return fail();
-      return { decision: "grant", agent: body.agent, wake_id: body.wake_id };
+      return { decision: "grant", handle: body.handle, wake_id: body.wake_id };
     case "hold":
-      return { decision: "hold", agent: body.agent, reason: typeof body.reason === "string" ? body.reason : "", retry_after_seconds: typeof body.retry_after_seconds === "number" ? body.retry_after_seconds : 5 };
+      return { decision: "hold", handle: body.handle, reason: typeof body.reason === "string" ? body.reason : "", retry_after_seconds: typeof body.retry_after_seconds === "number" ? body.retry_after_seconds : 5 };
     case "paused":
     case "already_handled":
     case "fenced_out":
-      return { decision: body.decision, agent: body.agent };
+      return { decision: body.decision, handle: body.handle };
     default:
       return fail();
   }

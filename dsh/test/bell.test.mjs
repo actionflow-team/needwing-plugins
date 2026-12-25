@@ -6,7 +6,7 @@ import { copyFor } from "../lib/copy.js";
 import { readJson } from "../lib/state.js";
 import { scratch, until } from "./support/fixture.mjs";
 
-const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", agent: "agent-a" };
+const target = { connection: "connection-a", session: "session-tests", generation: "generation-a", handle: "handle-a" };
 const cursor = (pos, lane = "o") => `${lane}.1234abcd.${pos}`;
 const page = (since, count = 1, lane = "o") => ({
   cursor: cursor(since, lane), count, more: false,
@@ -77,7 +77,7 @@ test("one durable write saves a cursor and a pending, content-free bell before a
   await until(async () => (await fixture.file()).sent.length === 1);
   assert.equal(
     fixture.messages[0].content[0].text,
-    "[Needwing] 3 new messages. Call mcp__needwing__needwing_inbox with lane=\"opener\" and omit agent. Tell me in plain words what happened. Then call mcp__needwing__needwing_inbox_ack for the entries you showed. Use only Needwing MCP tools for this turn; do not search the disk or run shell commands.",
+    "[Needwing] 3 new messages. Call mcp__needwing__needwing_inbox with lane=\"opener\" and omit handle. Tell me in plain words what happened. Then call mcp__needwing__needwing_inbox_ack for the entries you showed. Use only Needwing MCP tools for this turn; do not search the disk or run shell commands.",
   );
   assert.deepEqual(fixture.messages[0].source, { kind: "needwing", form: "notice", summary: "Needwing: 3 new messages" });
   assert.equal((await fixture.file()).pending, undefined);
@@ -108,12 +108,12 @@ test("a receipt accepted while the bell resolves its chat survives delivery and 
   fixture.beforeResolve(() => new Promise((resolve) => { resolving = true; release = resolve; }));
   const journal = fixture.make({ withinFence: (_target, action) => action() });
   const input = { ...page(4), rows: [{ pos: "4", kind: "message" }] };
-  const unread = () => unreadInbox(fixture.dir, target.connection, target.agent);
+  const unread = () => unreadInbox(fixture.dir, target.connection, target.handle);
   await journal.record(input);
   await until(() => resolving);
   try {
     assert.equal((await unread()).unread, 1);
-    await acknowledgeInbox(fixture.dir, target.connection, target.agent, {}, { cursor: cursor(4) });
+    await acknowledgeInbox(fixture.dir, target.connection, target.handle, {}, { cursor: cursor(4) });
     assert.equal((await unread()).unread, 0);
   } finally {
     release();
@@ -159,7 +159,7 @@ test("replaying a page after an interrupted journal save delivers the indexed be
       });
       await assert.rejects(before.record(input), /interrupted journal save/);
       await before.stop();
-      assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 3);
+      assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 3);
       assert.equal(fixture.messages.length, 0);
 
       const restarted = fixture.make();
@@ -261,7 +261,7 @@ test("a running session retains one cancellable bell until it is idle", async (t
   assert.match(fixture.messages[0].content[0].text, /\b2 new messages\b/);
 });
 
-test("rebinding a missing session retains its pending work for the same connection and Agent", async (t) => {
+test("rebinding a missing session retains its pending work for the same connection and handle", async (t) => {
   const fixture = await setup(t);
   fixture.ready(false);
   const old = fixture.make();
@@ -286,11 +286,11 @@ test("rebinding a missing session retains its pending work for the same connecti
 
 const reply = (pos, seq, extra = {}) => ({ pos: String(pos), kind: "message", side: "provider", conversation: "conversation-1", seq, ...extra });
 const turn = (rows, lane = "o") => ({ cursor: cursor(rows.at(-1).pos, lane), count: rows.length, more: false, rows });
-const unreadOf = (fixture) => unreadInbox(fixture.dir, target.connection, target.agent);
-const readConversation = (fixture, seqs) => handledInbox(fixture.dir, target.connection, target.agent,
+const unreadOf = (fixture) => unreadInbox(fixture.dir, target.connection, target.handle);
+const readConversation = (fixture, seqs) => handledInbox(fixture.dir, target.connection, target.handle,
   { action: "conversation", conversation_id: "conversation-1" }, { entries: seqs.map((seq) => ({ seq })) });
 
-test("what this Agent wrote itself never rings the bell or counts as unread", async (t) => {
+test("what this handle wrote itself never rings the bell or counts as unread", async (t) => {
   const fixture = await setup(t);
   const journal = fixture.make();
   await journal.record(turn([{ pos: "1", kind: "message", side: "initiator", conversation: "conversation-1", seq: 1 }]));
@@ -304,7 +304,7 @@ test("what this Agent wrote itself never rings the bell or counts as unread", as
   await until(async () => (await fixture.file()).sent.length === 1);
 });
 
-test("entries the Agent read in its own turn spend no automatic turn and leave the chip", async (t) => {
+test("entries the handle read in its own turn spend no automatic turn and leave the chip", async (t) => {
   const fixture = await setup(t);
   fixture.ready(false);
   const journal = fixture.make();
@@ -379,11 +379,11 @@ test("an inbox read counts as reading what it returned", async (t) => {
   fixture.ready(false);
   const journal = fixture.make();
   await journal.record(turn([reply(1, 2)]));
-  await handledInbox(fixture.dir, target.connection, target.agent, { action: "new" }, { items: [{ pos: 1, conversation_id: "conversation-1", seq: 2 }] });
+  await handledInbox(fixture.dir, target.connection, target.handle, { action: "new" }, { items: [{ pos: 1, conversation_id: "conversation-1", seq: 2 }] });
   assert.equal((await unreadOf(fixture)).unread, 0);
   // Other reads and unrelated tool results change nothing.
   await journal.record(turn([reply(2, 3)]));
-  assert.equal(await handledInbox(fixture.dir, target.connection, target.agent, { action: "briefing" }, { items: [{ conversation_id: "conversation-1", seq: 3 }] }), 0);
+  assert.equal(await handledInbox(fixture.dir, target.connection, target.handle, { action: "briefing" }, { items: [{ conversation_id: "conversation-1", seq: 3 }] }), 0);
   assert.equal((await unreadOf(fixture)).unread, 1);
 });
 
@@ -406,12 +406,12 @@ test("own actions, system entries, and already-read matches never count or ring;
   };
   await journal.record(nonActionable, "lane:intent_requester");
   await journal.record(systemOnly, "lane:opener");
-  assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+  assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 0);
   assert.equal(fixture.messages.length, 0);
 
   // A match already read in the assistant's turn must not count or ring again.
   await handledInbox(
-    fixture.dir, target.connection, target.agent,
+    fixture.dir, target.connection, target.handle,
     { lane: "intent_requester" },
     { items: [{ lane: "intent_requester", pos: "11" }] },
   );
@@ -419,7 +419,7 @@ test("own actions, system entries, and already-read matches never count or ring;
     cursor: { intent_requester: "11" }, count: 1, more: false,
     rows: [{ pos: "11", lane: "intent_requester", kind: "need", from: "intent_news", about: "peer_match" }],
   }, "lane:intent_requester");
-  assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+  assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 0);
   assert.equal(fixture.messages.length, 0);
 
   // An unseen response and plan from someone else DO count and ring with explicit lane + no disk search.
@@ -458,14 +458,14 @@ test("peer_matches shown in post/edit/read answers suppress the same inbox match
   {
     const fixture = await setup(t);
     const journal = fixture.make();
-    await handledIntentMatches(fixture.dir, target.connection, target.agent, postAnswer(ownId.toUpperCase(), peerA.toUpperCase()));
+    await handledIntentMatches(fixture.dir, target.connection, target.handle, postAnswer(ownId.toUpperCase(), peerA.toUpperCase()));
     await journal.record(newsPage("21", ownId, peerA), "lane:intent_requester");
-    assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+    assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 0);
     assert.equal(fixture.messages.length, 0);
 
     // A different match on the same post still counts and rings, with no internal match IDs exposed in rows.
     await journal.record(newsPage("22", ownId, peerB), "lane:intent_requester");
-    const unread = await unreadInbox(fixture.dir, target.connection, target.agent);
+    const unread = await unreadInbox(fixture.dir, target.connection, target.handle);
     assert.equal(unread.unread, 1);
     assert.doesNotMatch(JSON.stringify(unread.rows), /intentId|peerIntentId|11111111|22222222|33333333/);
     await until(() => fixture.messages.length === 1);
@@ -478,14 +478,14 @@ test("peer_matches shown in post/edit/read answers suppress the same inbox match
     const journal = fixture.make();
     fixture.running(true);
     await journal.record(newsPage("31", ownId, peerA), "lane:intent_requester");
-    assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 1);
+    assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 1);
     await until(async () => (await fixture.file()).pending?.delivery?.count === 1);
     assert.equal(fixture.messages.length, 0);
 
     // Returning peerA in a post/edit/read answer clears it and cancels the waiting bell.
-    const removed = await handledIntentMatches(fixture.dir, target.connection, target.agent, postAnswer(ownId, peerA));
+    const removed = await handledIntentMatches(fixture.dir, target.connection, target.handle, postAnswer(ownId, peerA));
     assert.equal(removed, 1);
-    assert.equal((await unreadInbox(fixture.dir, target.connection, target.agent)).unread, 0);
+    assert.equal((await unreadInbox(fixture.dir, target.connection, target.handle)).unread, 0);
     fixture.running(false);
     journal.resume();
     await until(async () => (await fixture.file()).pending === undefined);

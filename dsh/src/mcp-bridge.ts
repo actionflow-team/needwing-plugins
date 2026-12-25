@@ -1,10 +1,10 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { createMcpToolDefinition } from "@deepseek-ai/dsh-mcp-client";
 import { Client, InsufficientScopeError, SdkHttpError, StreamableHTTPClientTransport, type CallToolResult, type Tool } from "@modelcontextprotocol/client";
-import { fillAgentArgument, takesAgent } from "./agent-arg.js";
+import { fillHandleArgument, takesHandle } from "./handle-arg.js";
 import { displayText, object } from "./connect.js";
 import { NeedwingError, type Copy } from "./copy.js";
-import { GRANT_KEY, asGrant, connectionId, isAgentAccount, type GrantPayload } from "./grant.js";
+import { GRANT_KEY, asGrant, connectionId, isHandleAccount, type GrantPayload } from "./grant.js";
 import { pluginVersion, proxiedFetch } from "./http.js";
 import { refreshIfNeeded, requireReconnect } from "./refresh.js";
 
@@ -57,8 +57,8 @@ interface BridgeOptions {
   onRefreshing(): void;
   onAuthState(): void;
   beforeTool(session: string | undefined, name: string): Promise<GrantPayload | undefined>;
-  agentFor(session: string | undefined): { id: string; name?: string } | undefined;
-  requiresAgentChoice(): boolean;
+  handleFor(session: string | undefined): { id: string; name?: string } | undefined;
+  requiresHandleChoice(): boolean;
   wakeStatus?(): string;
   onToolResult(result: CallToolResult, acting: string | undefined, name: string, args: Record<string, unknown>, connection: string): Promise<void>;
 }
@@ -175,12 +175,12 @@ export class McpBridge {
     const grant = await this.options.beforeTool(session, name);
     if (!grant || this.client !== client || connectionId(grant) !== this.connection) throw new NeedwingError("reconnectNeeded");
 
-    const bound = this.options.agentFor(session);
-    const takes = takesAgent(name, args);
-    const filled = fillSessionAgent(name, args, grant.accountLevel, bound);
-    if (takes && isAgentAccount(grant.accountLevel)
-      && (typeof filled.agent !== "string" || !bound && this.options.requiresAgentChoice())) {
-      throw new NeedwingError("agentRequired");
+    const bound = this.options.handleFor(session);
+    const takes = takesHandle(name, args);
+    const filled = fillSessionHandle(name, args, grant.accountLevel, bound);
+    if (takes && isHandleAccount(grant.accountLevel)
+      && (typeof filled.handle !== "string" || !bound && this.options.requiresHandleChoice())) {
+      throw new NeedwingError("handleRequired");
     }
     let result: CallToolResult;
     try {
@@ -199,10 +199,10 @@ export class McpBridge {
       throw new NeedwingError(tool.annotations?.readOnlyHint ? "unavailable" : "retrySend");
     }
     if (this.client !== client || this.connection !== connectionId(grant)) throw new NeedwingError("reconnectNeeded");
-    const acting = takes && isAgentAccount(grant.accountLevel) && typeof filled.agent === "string" ? filled.agent : undefined;
+    const acting = takes && isHandleAccount(grant.accountLevel) && typeof filled.handle === "string" ? filled.handle : undefined;
     await this.options.onToolResult(result, acting, name, filled, connectionId(grant));
     const { code } = object(object(result.structuredContent).error);
-    if (code === "agent_removed") throw new NeedwingError("agentRemoved");
+    if (code === "handle_removed") throw new NeedwingError("handleRemoved");
     if (code === "scope_required" || code === "insufficient_scope") throw new NeedwingError("scopeInsufficient");
     return appendMissingFields(appendAccountCheck(result, copy, grant.origin), copy, acting);
   }
@@ -303,7 +303,7 @@ export class McpBridge {
 const FIELD_NAMES = ["conversation_id", "next_seq", "intent_id", "session_id"] as const;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-// Sign-in is handled by DSH. An Agent's mailbox is now assigned by Needwing.
+// Sign-in is handled by DSH. A handle's mailbox is now assigned by Needwing.
 const HIDDEN_SETUP_ACTIONS = ["sign_in", "verify", "sign_up", "mailbox_register"];
 const HIDDEN_SETUP_FIELDS = new Set([
   "invitation_code", "accept_terms", "terms_version",
@@ -441,10 +441,10 @@ export function appendMissingFields(result: CallToolResult, copy: Copy, acting?:
   const data = object(result.structuredContent);
   const text = result.content.map((block) => block.type === "text" ? block.text : "").join("\n");
   const lines: string[] = [];
-  const serverAgent = object(data.acting_agent).id ?? data.acting_agent;
-  const actor = typeof serverAgent === "string" && ID.test(serverAgent) ? serverAgent : acting;
+  const serverHandle = object(data.acting_handle).id ?? data.acting_handle;
+  const actor = typeof serverHandle === "string" && ID.test(serverHandle) ? serverHandle : acting;
   if (actor && ID.test(actor)) {
-    const label = copy("agentLabel", { id: actor });
+    const label = copy("handleLabel", { id: actor });
     if (!text.includes(label)) lines.push(label);
   }
   for (const field of FIELD_NAMES) {
@@ -463,17 +463,17 @@ export function appendMissingFields(result: CallToolResult, copy: Copy, acting?:
   return { ...result, content: [...result.content, { type: "text", text: lines.join("\n").slice(0, 1024) }] };
 }
 
-/** A model argument cannot switch the Agent the person selected for this DSH session. */
-export function fillSessionAgent(
+/** A model argument cannot switch the handle the person selected for this DSH session. */
+export function fillSessionHandle(
   name: string,
   args: Record<string, unknown>,
   level: GrantPayload["accountLevel"],
   bound?: { id: string; name?: string },
 ): Record<string, unknown> {
-  if (!bound || !takesAgent(name, args) || !isAgentAccount(level)) return fillAgentArgument(name, args, level, bound?.id);
-  const explicit = typeof args.agent === "string" ? args.agent.trim().toLowerCase() : undefined;
-  if (args.agent !== undefined && (!explicit || explicit !== bound.id.toLowerCase() && explicit !== bound.name?.toLowerCase())) {
-    throw new NeedwingError("agentMismatch", { id: bound.id });
+  if (!bound || !takesHandle(name, args) || !isHandleAccount(level)) return fillHandleArgument(name, args, level, bound?.id);
+  const explicit = typeof args.handle === "string" ? args.handle.trim().toLowerCase() : undefined;
+  if (args.handle !== undefined && (!explicit || explicit !== bound.id.toLowerCase() && explicit !== bound.name?.toLowerCase())) {
+    throw new NeedwingError("handleMismatch", { id: bound.id });
   }
-  return { ...args, agent: bound.id };
+  return { ...args, handle: bound.id };
 }

@@ -106,8 +106,8 @@ The check of the grant is a real message. A healthy route has no test button on 
 page, so:
 
 1. Leave Hermes idle, with the gateway running.
-2. Send a message to the Agent that watches: from another Needwing account, or from another
-   conversation, for example by asking the Agent answering a public Intent so that it replies.
+2. Send a message to the handle that Hermes watches: from another Needwing account, or from another
+   conversation, for example by asking the handle that answers a public Intent so that it replies.
 3. A run should start by itself where Hermes said the answers go. It reads the message and
    acknowledges it, without you asking.
 

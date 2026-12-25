@@ -1,0 +1,22 @@
+{
+  "connection": "99695c6d-68bf-4ae2-b03c-5f9ded897b14",
+  "generation": "b871f90d-efe4-4d8d-a738-2562a43353e2",
+  "session": "chat-one",
+  "bell": "on",
+  "alerts": true,
+  "agents": {
+    "chat-two": {
+      "id": "abcdef0123456789",
+      "name": "Studio",
+      "isDefault": false
+    }
+  },
+  "maskedAccount": "t***@e***.com",
+  "defaultAgent": {
+    "id": "0123456789abcdef",
+    "name": "Tennis"
+  },
+  "agentFallbacks": {
+    "chat-three": "8316502a-bef7-4c80-bb66-b7c17786fc37"
+  }
+}

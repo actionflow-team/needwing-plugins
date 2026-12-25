@@ -1,6 +1,6 @@
 # @needwing/mesh: developer notes
 
-The end-user guide is [README.md](README.md). These notes cover the internals. Needwing Mesh wakes a paired Agent inside the host it runs in (internally the pairing is still a "receiver": that is the server API field).
+The end-user guide is [README.md](README.md). These notes cover the internals. Needwing Mesh starts a turn in the host when a message arrives for one of the paired handles (internally the pairing is still a "receiver": that is the server API field).
 `src/adapter.ts` is the interface every host adapter implements (shared with the core and the other adapters; change it only
 through the coordinator). `src/adapters/codex.ts` is the Codex adapter, `src/adapters/antigravity.ts` the Antigravity one.
 
@@ -13,10 +13,10 @@ needwing-mesh status [--json]
 needwing-mesh unpair
 ```
 
-- `pair` runs the RFC 8628 device flow with `kind=watch` (prints the code and URL; the owner approves and picks the Agents), detects
+- `pair` runs the RFC 8628 device flow with `kind=watch` (prints the code and URL; the owner approves and picks the handles), detects
   and picks a host (Codex first, then Antigravity, unless `--host`), chooses the thread to wake, then stores the config. Pairing again
   keeps the same name (`--id NAME` sets it; the server API calls it `receiver`, and `--receiver` still works as an alias). It warns when the pairing reuses an existing thread (`--thread`, or a re-pair of the same host).
-- `run` calls `adapter.detect()` first, then keeps one watch long poll for all paired Agents. On a changed count it asks to reserve with a
+- `run` calls `adapter.detect()` first, then keeps one watch long poll for all paired handles. On a changed count it asks to reserve with a
   fresh idempotency key; on `grant` it calls `adapter.wake` at once, with a signal that aborts on shutdown and at the server's 30 s ring deadline (counted from when the reserve was asked, since the server counts from the offer). `hold` waits
   `retry_after_seconds` (plus jitter) and asks again with a new key; a dropped reserve answer is retried with the same key. `paused`
   and `already_handled` wait for the next change. Only the wake id reaches the host (R1/R16).

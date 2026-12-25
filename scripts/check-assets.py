@@ -29,7 +29,7 @@ def main():
         content = (root / bundled).read_bytes()
         if relative.as_posix() == "needwing/skills/needwing/references/errors.md":
             # The public package appends guidance for additional wire errors below the generated table.
-            content = content.split(b"\n## Agent mailboxes, endpoints and inbox cursors\n", 1)[0]
+            content = content.split(b"\n## Handle mailboxes, endpoints and inbox cursors\n", 1)[0]
         if content != source.read_bytes():
             parser.exit(1, f"{bundled} differs from the generated asset\n")
 

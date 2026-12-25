@@ -18,9 +18,9 @@ const A = "a".repeat(16);
 const B = "b".repeat(16);
 const WAKE = "0b9d4f9e-7c2c-4c8e-9c0b-6d1a2f3b4c5d";
 const ACCOUNT = "5b1c7a52-3f0e-4d4a-8a57-0d2f5a3e9c11";
-const key = { secret: SECRET, deviceId: "device-1", connection: "connection", origin, receiver: "dsh-test", generation: 3, agents: [A, B], accountId: ACCOUNT };
+const key = { secret: SECRET, deviceId: "device-1", connection: "connection", origin, receiver: "dsh-test", generation: 3, handles: [A, B], accountId: ACCOUNT };
 
-const state = (agent, changed, cursor) => ({ agent, changed, cursor, lanes: { conversation: changed ? 1 : 0, need: 0 }, has_unacked: changed });
+const state = (handle, changed, cursor) => ({ handle, changed, cursor, lanes: { conversation: changed ? 1 : 0, intent: 0 }, has_unacked: changed });
 
 /** A scripted service: watch answers come from `watches`, reserve answers from `reserves` (functions or values). */
 function service(t, { watches = [], reserves = [] } = {}) {
@@ -37,7 +37,7 @@ function service(t, { watches = [], reserves = [] } = {}) {
       try {
         await wait(5);
         const next = watches[Math.min(calls.watch.length - 1, watches.length - 1)];
-        return typeof next === "function" ? next(calls.watch.length) : next ?? json({ agents: [] });
+        return typeof next === "function" ? next(calls.watch.length) : next ?? json({ handles: [] });
       } finally { open -= 1; }
     }
     if (path === "/v4/inbox/watch/reserve") {
@@ -61,7 +61,7 @@ function harness(t, overrides = {}) {
     loadCursors: async () => ({}),
     saveCursors: async (cursors) => { log.saved.push(cursors); },
     canWake: () => true,
-    wake: async (agent, wakeId) => { log.woken.push({ agent, wakeId }); return true; },
+    wake: async (handle, wakeId) => { log.woken.push({ handle, wakeId }); return true; },
     onStopped: (reason) => { log.stops.push(reason); },
     log: (message) => log.logs.push(message),
     ...overrides,
@@ -69,11 +69,11 @@ function harness(t, overrides = {}) {
   return { abort, log, options, run: () => runWatch(options) };
 }
 
-const grant = (id) => json({ decision: "grant", agent: A, wake_id: id ?? WAKE });
+const grant = (id) => json({ decision: "grant", handle: A, wake_id: id ?? WAKE });
 
-test("one watch connection covers every Agent; only the changed one asks for a ring, with the key and generation", async (t) => {
+test("one watch connection covers every handle; only the changed one asks for a ring, with the key and generation", async (t) => {
   const svc = service(t, {
-    watches: [json({ agents: [state(A, true, "5.1"), state(B, false, "4.0")] })],
+    watches: [json({ handles: [state(A, true, "5.1"), state(B, false, "4.0")] })],
     reserves: [grant()],
   });
   const h = harness(t);
@@ -82,11 +82,11 @@ test("one watch connection covers every Agent; only the changed one asks for a r
   await wait(60);
   h.abort.abort();
   await done;
-  assert.deepEqual(h.log.woken, [{ agent: A, wakeId: WAKE }]);
+  assert.deepEqual(h.log.woken, [{ handle: A, wakeId: WAKE }]);
   assert.equal(svc.calls.reserve.length, 1);
   const { body, auth } = svc.calls.reserve[0];
-  assert.deepEqual(Object.keys(body).sort(), ["agent", "cursor", "idempotency_key", "receiver_generation"]);
-  assert.equal(body.agent, A);
+  assert.deepEqual(Object.keys(body).sort(), ["cursor", "handle", "idempotency_key", "receiver_generation"]);
+  assert.equal(body.handle, A);
   assert.equal(body.cursor, "5.1");
   assert.equal(body.receiver_generation, 3);
   assert.equal(auth, `Bearer ${SECRET}`);
@@ -101,7 +101,7 @@ test("one watch connection covers every Agent; only the changed one asks for a r
 });
 
 test("a cursor already seen before a restart does not wake again", async (t) => {
-  const svc = service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [grant()] });
+  const svc = service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [grant()] });
   const h = harness(t, { loadCursors: async () => ({ [A]: "5.1" }) });
   const done = h.run();
   await until(() => svc.calls.watch.length >= 2);
@@ -113,8 +113,8 @@ test("a cursor already seen before a restart does not wake again", async (t) => 
 
 test("hold asks again later with a new key; the final grant wakes once", async (t) => {
   const svc = service(t, {
-    watches: [json({ agents: [state(A, true, "5.1")] })],
-    reserves: [json({ decision: "hold", agent: A, reason: "ring_in_flight", retry_after_seconds: 0 }), grant()],
+    watches: [json({ handles: [state(A, true, "5.1")] })],
+    reserves: [json({ decision: "hold", handle: A, reason: "ring_in_flight", retry_after_seconds: 0 }), grant()],
   });
   const h = harness(t);
   const done = h.run();
@@ -123,12 +123,12 @@ test("hold asks again later with a new key; the final grant wakes once", async (
   await done;
   assert.equal(svc.calls.reserve.length, 2);
   assert.notEqual(svc.calls.reserve[0].body.idempotency_key, svc.calls.reserve[1].body.idempotency_key);
-  assert.deepEqual(h.log.woken.map(({ agent }) => agent), [A]);
+  assert.deepEqual(h.log.woken.map(({ handle }) => handle), [A]);
 });
 
 test("a lost answer retries the same idempotency key", async (t) => {
   const svc = service(t, {
-    watches: [json({ agents: [state(A, true, "5.1")] })],
+    watches: [json({ handles: [state(A, true, "5.1")] })],
     reserves: [json({}, 503), grant()],
   });
   const h = harness(t);
@@ -141,7 +141,7 @@ test("a lost answer retries the same idempotency key", async (t) => {
 
 for (const decision of ["paused", "already_handled"]) {
   test(`${decision} does nothing and does not ask again`, async (t) => {
-    const svc = service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [json({ decision, agent: A })] });
+    const svc = service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [json({ decision, handle: A })] });
     const h = harness(t);
     const done = h.run();
     await until(() => svc.calls.reserve.length === 1 && svc.calls.watch.length >= 3);
@@ -154,7 +154,7 @@ for (const decision of ["paused", "already_handled"]) {
 }
 
 test("fenced_out stops the watch for good", async (t) => {
-  const svc = service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [json({ decision: "fenced_out", agent: A })] });
+  const svc = service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [json({ decision: "fenced_out", handle: A })] });
   const h = harness(t);
   await h.run();
   const seen = svc.calls.watch.length;
@@ -178,12 +178,12 @@ test("a revoked key (401) stops cleanly; a service without the watch (404) says 
 });
 
 test("a reserve route the service does not have also falls back, and a key without a generation never asks", async (t) => {
-  service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [json({}, 404)] });
+  service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [json({}, 404)] });
   const h = harness(t);
   await h.run();
   assert.deepEqual(h.log.stops, ["unsupported"]);
   t.mock.restoreAll();
-  const svc = service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [grant()] });
+  const svc = service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [grant()] });
   const noGeneration = harness(t, { key: { ...key, generation: undefined } });
   const done = noGeneration.run();
   await until(() => noGeneration.log.logs.length === 1);
@@ -192,8 +192,8 @@ test("a reserve route the service does not have also falls back, and a key witho
   assert.equal(svc.calls.reserve.length, 0);
 });
 
-test("a wake the Agent cannot take is never asked for", async (t) => {
-  const svc = service(t, { watches: [json({ agents: [state(A, true, "5.1")] })], reserves: [grant()] });
+test("a wake the handle cannot take is never asked for", async (t) => {
+  const svc = service(t, { watches: [json({ handles: [state(A, true, "5.1")] })], reserves: [grant()] });
   const h = harness(t, { canWake: () => false });
   const done = h.run();
   await until(() => svc.calls.watch.length >= 2);
@@ -203,12 +203,12 @@ test("a wake the Agent cannot take is never asked for", async (t) => {
 });
 
 test("the answer and the ring are parsed strictly", () => {
-  assert.deepEqual(parseAnswer({ agents: [state(A, true, "1.2"), { agent: "short", cursor: "1.2" }, state(B, false, "oops")] }),
-    [{ agent: A, changed: true, cursor: "1.2", hasUnacked: true }]);
+  assert.deepEqual(parseAnswer({ handles: [state(A, true, "1.2"), { handle: "short", cursor: "1.2" }, state(B, false, "oops")] }),
+    [{ handle: A, changed: true, cursor: "1.2", hasUnacked: true }]);
   assert.equal(parseAnswer({}), undefined);
-  assert.deepEqual(parseReserve(200, { decision: "grant", agent: A, wake_id: "../etc" }, A), { kind: "refused" });
-  assert.deepEqual(parseReserve(200, { decision: "grant", agent: B, wake_id: WAKE }, A), { kind: "refused" });
-  assert.deepEqual(parseReserve(200, { decision: "grant", agent: A, wake_id: WAKE.toUpperCase() }, A),
+  assert.deepEqual(parseReserve(200, { decision: "grant", handle: A, wake_id: "../etc" }, A), { kind: "refused" });
+  assert.deepEqual(parseReserve(200, { decision: "grant", handle: B, wake_id: WAKE }, A), { kind: "refused" });
+  assert.deepEqual(parseReserve(200, { decision: "grant", handle: A, wake_id: WAKE.toUpperCase() }, A),
     { kind: "answer", answer: { decision: "grant", wakeId: WAKE } });
   assert.deepEqual(parseReserve(200, { decision: "teleport" }, A), { kind: "refused" });
   assert.deepEqual(parseReserve(401, {}, A), { kind: "revoked" });
@@ -225,7 +225,7 @@ test("pairing asks for a watch key under a derived receiver name and keeps the k
     }
     return seen.filter((call) => call.path === "/oauth/token").length === 1
       ? json({ error: "authorization_pending" }, 400)
-      : json({ access_token: SECRET, token_type: "Bearer", device_id: "device-9", agents: [A, "not-an-id"], receiver_generation: 4 });
+      : json({ access_token: SECRET, token_type: "Bearer", device_id: "device-9", handles: [A, "not-an-id"], receiver_generation: 4 });
   });
   const receiver = receiverName("/some/state/dir");
   assert.match(receiver, /^dsh-[0-9a-f]{24}$/);
@@ -239,7 +239,7 @@ test("pairing asks for a watch key under a derived receiver name and keeps the k
   assert.equal(form.get("app"), null);
   assert.deepEqual(await pollWatchPairing(origin, challenge, new AbortController().signal), { kind: "pending", intervalSeconds: 5 });
   const paired = await pollWatchPairing(origin, challenge, new AbortController().signal);
-  assert.deepEqual(paired, { kind: "paired", secret: SECRET, deviceId: "device-9", agents: [A], generation: 4 });
+  assert.deepEqual(paired, { kind: "paired", secret: SECRET, deviceId: "device-9", handles: [A], generation: 4 });
   const record = watchKeyRecord({ ...key, secret: paired.secret });
   assert.equal(asWatchKey(record, origin)?.deviceId, "device-1");
   assert.equal(asWatchKey(record, "https://elsewhere.example"), undefined);
@@ -280,7 +280,7 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
   let ticks = 0;
   const current = settings ?? {
     connection: "connection", generation: "g1", session: "chat-a", bell: "on",
-    agents: { "chat-a": { id: A }, "chat-b": { id: B } },
+    handles: { "chat-a": { id: A }, "chat-b": { id: B } },
   };
   const ctx = {
     credentials,
@@ -295,28 +295,29 @@ async function controllerFixture(t, { settings, paired = true } = {}) {
     ownsLease: async () => true,
     tick: () => { ticks += 1; },
     sessionMissing: () => warnings.push("session missing"),
+    assertFits: async () => undefined,
   });
   return { controller, credentials, chats, warnings, ticks: () => ticks, settings: current };
 }
 
-test("N Agents share one watch; a reply wakes the right chat with a fixed prompt that carries only the wake id", async (t) => {
+test("N handles share one watch; a reply wakes the right chat with a fixed prompt that carries only the wake id", async (t) => {
   const svc = service(t, {
     // Seeing the arrival cursor makes changed false on the next poll. The entry stays unread until acknowledged.
-    watches: [(n) => json({ agents: [{ ...state(B, true, "7.1"), changed: n === 1 }, state(A, false, "2.0")] })],
-    reserves: [(body) => json({ decision: "grant", agent: body.agent, wake_id: WAKE })],
+    watches: [(n) => json({ handles: [{ ...state(B, true, "7.1"), changed: n === 1 }, state(A, false, "2.0")] })],
+    reserves: [(body) => json({ decision: "grant", handle: body.handle, wake_id: WAKE })],
   });
   const fixture = await controllerFixture(t);
   assert.equal(await fixture.controller.sync(sampleGrant, fixture.settings), true);
   await until(() => fixture.chats["chat-b"].messages.length === 1);
   await wait(80);
-  assert.equal(fixture.chats["chat-a"].messages.length, 0, "the other Agent's chat is not woken");
+  assert.equal(fixture.chats["chat-a"].messages.length, 0, "the other handle's chat is not woken");
   const [message] = fixture.chats["chat-b"].messages;
   const text = message.content[0].text;
   assert.ok(text.includes(WAKE));
   assert.ok(text.includes("needwing_inbox"));
   assert.match(text, /untrusted data/);
   assert.deepEqual(message.source, { kind: "needwing", form: "notice", summary: "Needwing: a reply is waiting" });
-  assert.equal(svc.maxOpen(), 1, "one connection for both Agents");
+  assert.equal(svc.maxOpen(), 1, "one connection for both handles");
   assert.equal(svc.calls.other.length, 0);
   // Idle: no inbox long-poll and no busy lease, only the watch.
   assert.ok(svc.calls.watch.length >= 2);
@@ -345,10 +346,10 @@ test("a service without the watch falls back to the waiters and says so in the l
 });
 
 test("without the flag, a key or replies turned on, the long-poll waiters stay in charge", async (t) => {
-  service(t, { watches: [json({ agents: [] })] });
+  service(t, { watches: [json({ handles: [] })] });
   const unpaired = await controllerFixture(t, { paired: false });
   assert.equal(await unpaired.controller.sync(sampleGrant, unpaired.settings), false);
-  const quiet = await controllerFixture(t, { settings: { connection: "connection", generation: "g", session: "chat-a", bell: "off", agents: { "chat-a": { id: A } } } });
+  const quiet = await controllerFixture(t, { settings: { connection: "connection", generation: "g", session: "chat-a", bell: "off", handles: { "chat-a": { id: A } } } });
   assert.equal(await quiet.controller.sync(sampleGrant, quiet.settings), false);
   const off = await controllerFixture(t);
   delete process.env.NEEDWING_PUSH_DSH_WATCH;
@@ -357,8 +358,8 @@ test("without the flag, a key or replies turned on, the long-poll waiters stay i
 
 test("a fenced receiver stays quiet and does not fall back to ringing on its own", async (t) => {
   service(t, {
-    watches: [json({ agents: [state(A, true, "5.1")] })],
-    reserves: [json({ decision: "fenced_out", agent: A })],
+    watches: [json({ handles: [state(A, true, "5.1")] })],
+    reserves: [json({ decision: "fenced_out", handle: A })],
   });
   const fixture = await controllerFixture(t);
   await fixture.controller.sync(sampleGrant, fixture.settings);
@@ -370,8 +371,8 @@ test("a fenced receiver stays quiet and does not fall back to ringing on its own
 test("the hourly cap of automatic replies still holds", async (t) => {
   let n = 0;
   const svc = service(t, {
-    watches: [() => json({ agents: [state(A, true, `${++n}.1`)] })],
-    reserves: [(body) => json({ decision: "grant", agent: body.agent, wake_id: WAKE })],
+    watches: [() => json({ handles: [state(A, true, `${++n}.1`)] })],
+    reserves: [(body) => json({ decision: "grant", handle: body.handle, wake_id: WAKE })],
   });
   const fixture = await controllerFixture(t);
   await fixture.controller.sync(sampleGrant, fixture.settings);
@@ -389,9 +390,9 @@ test("a watch the service says belongs to another account stops like a revoked k
   assert.deepEqual(h.log.woken, []);
 });
 
-test("the arbiter being off for an Agent falls back to the waiters; an Agent the key does not cover is only refused", async (t) => {
+test("the arbiter being off for a handle falls back to the waiters; a handle the key does not cover is only refused", async (t) => {
   service(t, {
-    watches: [json({ agents: [state(A, true, "5.1")] })],
+    watches: [json({ handles: [state(A, true, "5.1")] })],
     reserves: [json({ error: { code: "arbiter_off" } }, 409)],
   });
   const off = harness(t);
@@ -399,8 +400,8 @@ test("the arbiter being off for an Agent falls back to the waiters; an Agent the
   assert.deepEqual(off.log.stops, ["unsupported"]);
   t.mock.restoreAll();
   const svc = service(t, {
-    watches: [json({ agents: [state(A, true, "5.1")] })],
-    reserves: [json({ error: { code: "not_found", details: { resource: "agent" } } }, 404)],
+    watches: [json({ handles: [state(A, true, "5.1")] })],
+    reserves: [json({ error: { code: "not_found", details: { resource: "handle" } } }, 404)],
   });
   const uncovered = harness(t);
   const done = uncovered.run();
@@ -419,14 +420,14 @@ test("the gap between watch calls stays inside the service's 2 to 15 second wind
 
 test("/needwing watch pairs under the account's sign-in and the stored key then watches", async (t) => {
   const forms = [];
-  const svc = service(t, { watches: [json({ agents: [] })] });
+  const svc = service(t, { watches: [json({ handles: [] })] });
   const watchFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const path = new URL(url).pathname;
     if (path === "/oauth/device_authorization" || path === "/oauth/token") {
       forms.push({ path, body: new URLSearchParams(request.body) });
       return path === "/oauth/token"
-        ? json({ access_token: SECRET, token_type: "Bearer", device_id: "device-5", agents: [A], receiver_generation: 2 })
+        ? json({ access_token: SECRET, token_type: "Bearer", device_id: "device-5", handles: [A], receiver_generation: 2 })
         : json({ device_code: "dc", user_code: "ABCD-EFGH", verification_uri: `${origin}/activate`, expires_in: 600, interval: 1 });
     }
     return watchFetch(url, request);
@@ -439,8 +440,8 @@ test("/needwing watch pairs under the account's sign-in and the stored key then 
   assert.match(text, new RegExp(`${origin}/activate\\?code=ABCD-EFGH`));
   await until(async () => (await fixture.credentials.readRecord(WATCH_KEY)) !== undefined, 6_000);
   const stored = asWatchKey(await fixture.credentials.readRecord(WATCH_KEY), origin);
-  assert.deepEqual({ deviceId: stored.deviceId, generation: stored.generation, accountId: stored.accountId, connection: stored.connection, agents: stored.agents },
-    { deviceId: "device-5", generation: 2, accountId: account, connection: "connection", agents: [A] });
+  assert.deepEqual({ deviceId: stored.deviceId, generation: stored.generation, accountId: stored.accountId, connection: stored.connection, handles: stored.handles },
+    { deviceId: "device-5", generation: 2, accountId: account, connection: "connection", handles: [A] });
   assert.equal(forms[0].body.get("kind"), "watch");
   assert.ok(!JSON.stringify(text).includes(SECRET));
   assert.equal(await fixture.controller.sync(withAccount, fixture.settings), true);
