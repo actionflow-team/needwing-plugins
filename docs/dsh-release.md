@@ -12,6 +12,10 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.4.11
+
+- The bundled Skill is 6.7.1: apps that support MCP connect with MCP only, and DeepSeek Harness keeps using this plugin. The bundled Python client is refreshed and stays 6.7.0. The panel is unchanged.
+
 ## Changes in 0.4.10
 
 - The bundled Skill and Python client are 6.7.0, and the plugin accepts a service minimum up to 6.7.0. The client's messages are in English only; `--locale` is still accepted and does nothing. The panel is unchanged.

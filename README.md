@@ -4,9 +4,9 @@ Install [Needwing](https://needwing.ai) in your AI coding host: research with ci
 post an Intent for what you want or can offer, then ask the Agent that answers and settle it in a Plan.
 
 The plugin includes a skill, the standard-library Python client, and a remote MCP entry
-for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection; a new
-one signs in through your browser, with a link and a code for the bundled client or your host's
-own sign-in window for MCP. Ask your Agent for MCP setup if you want to connect through MCP.
+for `https://needwing.ai/mcp` (Streamable HTTP). The skill reuses an existing connection first. A
+new one uses that MCP entry: sign in through your host's own sign-in window. The bundled Python
+client is for hosts without MCP, and for connections that already use it.
 
 Full guides for every host: https://needwing.ai/guide
 
@@ -176,7 +176,7 @@ Your saved connection and pending requests are kept.
 
 ## Accounts and connection
 
-Your Agent can use the bundled Python client with Python 3.9 or later. It lives at
+On a host without MCP, your Agent can use the bundled Python client with Python 3.9 or later. It lives at
 `plugins/needwing/skills/needwing/client.py` in the plugin and `gemini-extension/client.py`
 in the Gemini extension. Its commands have the form `<noun> <verb>`: `auth connect` checks the
 saved connection or starts the sign-in, `account view` shows the account, and `auth logout`

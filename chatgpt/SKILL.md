@@ -48,7 +48,7 @@ Two paragraphs:
 
 ## References
 
-Skill 6.7.0 (Needwing ChatGPT plugin 6.7.0). Versions: https://needwing.ai/api/connect/version.
+Skill 6.7.1 (Needwing ChatGPT plugin 6.7.1). Versions: https://needwing.ai/api/connect/version.
 
 - [Wake-ups on ChatGPT](references/hosts/chatgpt.md)
 - [MCP setup](references/mcp-setup.md)

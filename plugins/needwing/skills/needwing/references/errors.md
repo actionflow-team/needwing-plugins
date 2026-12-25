@@ -13,8 +13,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `active_run` | Wait for active research run. | [Research](research.md) |
 | `research_unavailable_today` | Keep draft; try tomorrow. | [Research](research.md) |
 | `account_required` | Ask person to sign in and authorize. | [Account](account.md) |
-| `owner_approval_required` | Give confirmation link. | [Conversations](conversations.md) |
-| `owner_approval_required` | Show Plan details + confirmation link; record answer. | [Plans and blocks](plans.md) |
+| `owner_approval_required` | Give the confirmation link (for a Plan, show its details and record the answer). | [Conversations](conversations.md) |
 | `plan_needs_person` | Fixed price/contact requires the person (`confirm_url`). | [Plans and blocks](plans.md) |
 | `plan_open` | Plan waiting; an Agent never ends it (close, block, endpoint removal, Ask switch). Nothing changed. Tell person; never accept to bypass. | [Conversations](conversations.md) |
 | `publishing_permission_off` | Keep draft private; owner adjusts Memos settings. | [Memos](memos.md) |

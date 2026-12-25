@@ -26,6 +26,7 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import ssl
 import stat
 import subprocess
@@ -581,6 +582,34 @@ class ClientError(Exception):
     def __init__(self, code, message, **details):
         self.payload = {"code": code, "message": message, **details}
         super().__init__(message)
+
+
+def transport_failure(exc, method, path, response, guidance):
+    """Only fixed names, a status and a service request id. Exception text can include a URL, headers or response bytes."""
+    reason = exc.reason if isinstance(exc, error.URLError) and isinstance(exc.reason, BaseException) else exc
+    # RemoteDisconnected also inherits from ConnectionResetError and BadStatusLine.
+    kinds = (http.client.RemoteDisconnected, http.client.IncompleteRead, http.client.BadStatusLine,
+             ssl.SSLCertVerificationError, ssl.SSLEOFError, ssl.SSLError, socket.gaierror, TimeoutError, socket.timeout,
+             ConnectionResetError, ConnectionAbortedError, ConnectionRefusedError, BrokenPipeError, PermissionError,
+             error.URLError, OSError, http.client.HTTPException)
+    cause = next((kind.__name__ for kind in kinds if isinstance(reason, kind)), "URLError")
+    transport = {"phase": "open" if response is None else "read", "cause": cause}
+    # A command can make several calls. Identify literal registry routes only, never a concrete id or query.
+    route = (method, path.partition("?")[0])
+    operation = next((name for name, pair in API_ROUTES.items() if pair == route), None)
+    if operation:
+        transport["operation"] = operation
+    details = {"transport": transport}
+    if response is not None:
+        # A partial 401 must not trigger the refresh-and-retry path that consumes http_status.
+        transport["status"] = response.status
+        request_id = getattr(response, "headers", {}).get("x-request-id")
+        if isinstance(request_id, str) and re.fullmatch(r"req_[0-9a-f]{16}", request_id):
+            details["request_id"] = request_id
+    if guidance:
+        details["guidance"] = guidance
+    return ClientError("transport_uncertain", "Connection failed or timed out. Run the same command again to resume; do not delete state.",
+                       **details)
 
 
 def origin(value):
@@ -1742,19 +1771,31 @@ class Client:
         # A write's answer that is lost, cut off, empty or unusable proves nothing about whether it was recorded.
         write = method != "GET" and not path.startswith("/oauth/") and path not in READ_ONLY_POSTS
         uncertain = list(UNCERTAIN_WRITE_GUIDANCE) if write else []
-        try:
-            with self.allow_other_commands() if wait else nullcontext():
-                with self.transport.open(req, timeout=timeout or (5 if path == VERSION_PATH else 60)) as response:
+        # Lock and state file errors belong to the local state handler, outside the network exception boundary.
+        with self.allow_other_commands() if wait else nullcontext():
+            response = None
+            try:
+                try:
+                    response = self.transport.open(req, timeout=timeout or (5 if path == VERSION_PATH else 60))
+                except error.HTTPError as refusal:
+                    response = refusal  # reading a refusal can fail just like reading a successful response
+                with response:
                     if response.status == 204:
                         return {}
-                    raw = response.read(MAX_RESPONSE + 1)
-        except error.HTTPError as exc:
-            raw_error = exc.read(65536)
+                    limit = 65536 if isinstance(response, error.HTTPError) else MAX_RESPONSE + 1
+                    raw = response.read(limit)
+                    # Unlike read(), read(limit) can silently return early with Content-Length bytes still outstanding.
+                    if len(raw) < limit and getattr(response, "length", None):
+                        raise http.client.IncompleteRead(raw, response.length)
+            except (error.URLError, OSError, http.client.HTTPException) as exc:
+                raise transport_failure(exc, method, path, response, uncertain) from None
+        if isinstance(response, error.HTTPError):
+            exc = response
             detail = {}
             envelope = {}
             rfc_code = None
             try:
-                decoded = json.loads(raw_error)
+                decoded = json.loads(raw)
                 if isinstance(decoded, dict):
                     envelope = decoded
                 detail = envelope.get("error", {})
@@ -1959,10 +2000,6 @@ class Client:
             # registration or status refusal says nothing about queue admission.
             failure.research_submission_refused = research_submission
             raise failure from None
-        except (error.URLError, TimeoutError, OSError, http.client.HTTPException):
-            # HTTPException covers a response cut off mid-body (IncompleteRead) and a malformed status line.
-            raise ClientError("transport_uncertain", "Connection failed or timed out. Run the same command again to resume; do not delete state.",
-                              **({"guidance": uncertain} if uncertain else {})) from None
         if len(raw) > MAX_RESPONSE:
             raise ClientError("response_too_large", "Response exceeded the bounded client limit; saved state was retained.",
                               **({"guidance": uncertain} if uncertain else {}))

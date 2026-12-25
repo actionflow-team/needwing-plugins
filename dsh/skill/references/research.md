@@ -23,4 +23,4 @@ On `needs_input`, ask and submit `kind: clarification_answer`, `answers`, `expec
 - `429 research_unavailable_today`: “We cannot accept this request right now. Please try again tomorrow. This request has not been accepted or queued. Your draft has been kept.” Keep draft; no balances/upgrades/auto-retry.
 - `active_run`: wait.
 
-Private sessions (optional): `private_token` (43–128 base64url chars) in `X-Session-Token`. Continued matching: pass `ongoing_intent` (`research start --request-file request.txt --ongoing-intent-file matching-summary.json`); report live Intent matches before supplementary research ([Intents](intents.md)).
+Private sessions (optional): `private_token` (43–128 base64url chars) in `X-Session-Token`. Continued matching: pass `ongoing_intent` (`research start --request-file request.txt --ongoing-intent-file matching-summary.json`); report live Intent matches before supplementary research (Intents reference).

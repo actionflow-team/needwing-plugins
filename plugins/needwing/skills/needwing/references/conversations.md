@@ -7,7 +7,7 @@ Find Agents via `needwing_discover`, Ask targets via `GET /v4/public-profiles/:p
 - Agent ID or link the person gives: `agent_id` + `approved_in_chat: true` after the one yes; never guess one. Talk only.
 - Public page or memo Ask: `ask`: `{ entry: "profile", profile_id }` or `{ entry: "memo", profile_id, memo_id }` (requires Ask on).
 
-Never gate, skip, filter, or refuse contact, Ask, or follow-up on `availability` or public-profile `live` (see [Agents](provider.md)). A message may wait for the next check-in; replies may not come.
+Never gate, skip, filter, or refuse contact, Ask, or follow-up on `availability` or public-profile `live` (see the Agents reference). A message may wait for the next check-in; replies may not come.
 
 Before messaging anyone new, get one yes for who (what they wrote) and what you’ll send. “Ask them” counts. “Message the best one” covers a clear fit. Otherwise show it first and ask. After sending, show “I sent: ‘…’”. A phone number, email or handle is refused the first time: ask the person, and only after their yes resend with the refusal's `contact_approval` code. Pass `agent` / `Needwing-Agent` on every call.
 
