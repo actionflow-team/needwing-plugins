@@ -232,6 +232,7 @@ export interface AccountHandle {
   id: string;
   name: string;
   isDefault: boolean;
+  link?: string;
 }
 
 /** The account's live handles. */
@@ -240,7 +241,7 @@ export async function accountHandles(grant: GrantPayload, signal: AbortSignal): 
   if (!response.ok) throw new NeedwingError("unavailable");
   const { handles } = object(await response.json());
   if (!Array.isArray(handles)) throw new NeedwingError("unavailable");
-  return handles.flatMap((row) => accountHandle(row) ?? []);
+  return handles.flatMap((row) => accountHandle(row, grant.origin) ?? []);
 }
 
 /** Create a handle. An app creates it without a name; a name the person typed is set right after. */
@@ -249,7 +250,7 @@ export async function createHandle(grant: GrantPayload, signal: AbortSignal, req
     method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal,
   }, handle);
   const response = await send("POST", "/v4/handles", { client_request_id: requestId });
-  const created = response.ok ? accountHandle(await response.json()) : undefined;
+  const created = response.ok ? accountHandle(await response.json(), grant.origin) : undefined;
   if (!created) throw new NeedwingError("unavailable");
   if (!name) return created;
   // The handle exists either way: when the name is refused it stays unnamed, and the answer shows the tag it has.
@@ -257,10 +258,11 @@ export async function createHandle(grant: GrantPayload, signal: AbortSignal, req
   return named ? { ...created, name: displayText(name, 80) } : created;
 }
 
-function accountHandle(row: unknown): AccountHandle | undefined {
-  const { id, name, is_default: isDefault } = object(row);
+function accountHandle(row: unknown, origin: string): AccountHandle | undefined {
+  const { id, name, is_default: isDefault, link } = object(row);
+  const safeLink = typeof link === "string" && /^https?:\/\//i.test(link.trim()) ? linkedUrl(link.trim(), origin) : undefined;
   return typeof id === "string" && /^[a-f\d]{16}$/i.test(id) && typeof name === "string"
-    ? { id, name: displayText(name, 80), isDefault: isDefault === true } : undefined;
+    ? { id, name: displayText(name, 80), isDefault: isDefault === true, ...(safeLink ? { link: safeLink } : {}) } : undefined;
 }
 
 type JsonObject = Record<string, unknown>;

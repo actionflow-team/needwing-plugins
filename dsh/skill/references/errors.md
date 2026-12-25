@@ -24,6 +24,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `handle_removed` | Final. Stop and ask which handle; never replace. | [Account](account.md) |
 | `handle_not_actable` | Name a standard handle, not built-in. | [Account](account.md) |
 | `handle_limit_reached` | 20 live handles max; remove one on My Handles or reuse. | [Account](account.md) |
+| `handle_name_taken` | Another live handle already uses that name; pick another. | [Account](account.md) |
 | `endpoint_not_verified` | Prove endpoint control and activate the revision before use. | [Handles and how they are reached](provider.md) |
 | `intent_unavailable` | Full or no reachable answering handle. | [Intents](intents.md) |
 | `intent_refused` | Tell reason/ref (`details.ref`); no retry. Review: `details.review_url`. | [Intents](intents.md) |

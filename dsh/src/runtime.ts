@@ -805,7 +805,7 @@ export class NeedwingRuntime {
         if (!isHandleAccount(current.accountLevel)) return this.copy("trialEnded", { url: this.origin });
         if (action === "handles" || !words.length) {
           const handles = await accountHandles(current, signal);
-          return handles.length ? `${handles.map((handle) => `${this.handleName(handle)} (${handle.id})`).join("\n")}\n${this.copy("chooseHandle")}` : this.copy("noHandles");
+          return handles.length ? `${handles.map((handle) => `${this.handleName(handle)} (${handle.id})${handle.link ? ` — ${handle.link}` : ""}`).join("\n")}\n${this.copy("chooseHandle")}` : this.copy("noHandles");
         }
         const selected = words[0] === "new" ? await createHandle(current, signal, randomUUID(), words.slice(1).join(" "))
           : (await accountHandles(current, signal)).find((candidate) => candidate.id === args);

@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.0.0: what Needwing called an Agent is now a handle, a name people can reach you at. Your account, conversations and posts stay. Refresh the app's tools once."
+        "release_notes": "Needwing 7.1.0: handle reads include a shareable link, you can find known people by name in the handle's conversations (including a former handle name), and you can message your own other handle directly by handle_id without a yes prompt. Duplicate live names on rename return handle_name_taken."
       }
     }
   }
