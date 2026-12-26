@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.1.1: clearer words. Your default handle answers questions about you, and posts that name no handle. You can still share a link to your handle and say who to message by name."
+        "release_notes": "Needwing 7.2.0: clearer words about hearing when someone writes to you. The app says which of your apps tells you, and no longer says it is watching when it is not."
       }
     }
   }

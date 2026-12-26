@@ -57,7 +57,7 @@ const OLDEST_SERVICE_CONTRACT = [7, 0, 0, undefined] as const;
  * The newest client contract this plugin speaks: the version of the bundled `skill/client.py` (a test keeps them equal). A service whose
  * minimum is above it needs a newer plugin. Raise it with each Skill sync, and publish at least a day before the service raises its minimum.
  */
-export const CLIENT_CONTRACT = "7.1.0";
+export const CLIENT_CONTRACT = "7.2.0";
 
 function parseSemver(value: unknown): readonly [number, number, number, string | undefined] | undefined {
   if (typeof value !== "string") return undefined;

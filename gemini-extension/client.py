@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.1.0"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.0"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -2422,12 +2422,12 @@ class Client:
         sandbox = sandboxed_shell()
         if sandbox and watch != "refused":
             return [("This shell is a sandbox (" + sandbox + ") that ends background processes when a command returns, so a watcher started from it would not survive. Do not start " +
-                        cli("watch run --detach") + " here and do not say replies will wake you. Say plainly “I can't check on my own here. Ask me ‘any news?’”, and follow the Reply check lines only if this host has its own scheduler. "
-                        "The person can approve the Needwing plugin's hooks and start a new session (Codex: “Hooks need review”, then “Trust all and continue”), or start the watcher in their own terminal.")]
+                        cli("watch run --detach") + " here and do not say replies will wake you. Ask once “Want me to tell you here when someone writes to you?” On yes, the person approves the Needwing plugin's hooks and starts a new session (Codex: “Hooks need review”, then “Trust all and continue”), or starts the watcher in their own terminal. "
+                        "Where neither can be done, follow the Reply check lines only if this host has its own scheduler.")]
         first = "Watcher first: when none is set up, and this host can run a background command on this computer, start the watcher below instead of the host scheduler; it hears about replies within about a minute and needs no model. The lines that start with “Reply check” are the fallback, for a host that cannot run it or when it does not start."
         if watch == "stored":
             return [first,
-                    ("This sign-in saved a watch key on this computer (owner-only, never shown). After the first message or post, start it without asking: " +
+                    ("This sign-in saved a watch key on this computer (owner-only, never shown). While no wake-up runs, start it now without asking: " +
                         cli("watch run --detach --exec PRESET --session ID") + " with the preset for this host (" + presets +
                         "; --session is the host session to resume, not needed for openclaw-event). Hermes: run " +
                         cli("watch gate") + " as a background terminal command with notify_on_complete (not cron: cron delivers to a file); when it ends, read its last stdout line: "
@@ -2443,22 +2443,23 @@ class Client:
 
     @staticmethod
     def reply_check_guidance(wake=None, watch=None, watch_refused=None):
-        """What a host does about wake-ups after the first message or post of a NEW connection (the sign-in prints it, and says to
-        wait), never when a saved connection is reused. `wake` is the person's "Wake it" choice on the approval page ("on", "off" or None = the page
+        """What a host does about wake-ups for a NEW connection (the sign-in prints it, to start now or on the person's yes),
+        never when a saved connection is reused. `wake` is the person's "Wake it" choice on the approval page ("on", "off" or None = the page
         offered none). Off sets nothing up unless the person asks. Otherwise what exists is kept first and reported as its status reads it
         by `state` and `held`: only a working wake-up is promised, one that wakes nobody now (held, paused, being set up, idle) follows
         the status's `timed_check` decision, and only a missing wake-up is set up, here without asking."""
         if wake == "off":
             return [
                 "The person turned “Wake it” off on the approval page, so nothing wakes this host by itself: set up no wake-up and no reply check, and offer none, unless they ask for one.",
-                ("After the first message or post, say once: “I can't check on my own here. Ask me ‘any news?’” (then read with " + cli("inbox read --lane opener") +
-                    " or --lane answerer). Set a check up only when they ask. Never promise a notification."),
+                ("When they ask “any news?”, read with " + cli("inbox read --lane opener") +
+                    " or --lane answerer. Set a check up only when they ask. Never promise a notification."),
             ]
         return [
             ("Before you set anything up, read the wake-up status as the handle the account read names in its `connection` (`handle`): " +
-                cli("--handle ID wake status") + ". A status whose `state` is `active`, `paused`, `pending` or `idle`, or whose `events_subscriptions` is above 0, is a wake-up that already exists: keep it as it is and follow the next seven lines, which say whether the reply check below is for this connection too. Only `none` or `stopped` with no subscription means none is set up: skip them and set up the reply check below."),
+                cli("--handle ID wake status") + ". This comes before every line below: when its `next` begins with “Replies on this handle are told in” or “A watcher on”, another app or a watcher hears the replies, so say who, as `next` says it, promise nothing for this host, and set up no wake-up or reply check unless the person asks. Otherwise, a status whose `state` is `active`, `paused`, `pending` or `idle`, or whose `events_subscriptions` is above 0, is a wake-up that already exists: keep it as it is and follow the next seven lines, which say whether the reply check below is for this connection too. Only `none` or `stopped` with no subscription and `heard_here` false means none is set up: skip them and set up the reply check below."),
             "A wake-up already exists: keep it as it is. Tell the person in one line only what the status says, by its `state` and `held`: promise a wake-up only when it works (the next line); for every other line, say what the status says and promise nothing from it.",
-            "`active` with `held` null, or `events_subscriptions` above 0 while nothing is paused and `held` is null: it works, so say that replies will wake this host by it.",
+            ("`heard_here` true (also when `state` is `none`: a running wait or subscription): it works, so say that replies will wake this host by it. `kind` `watch_receiver` and `active` with `held` null: a watcher tells the person, on the device its `next` names; it wakes this host only when " +
+                cli("watch status") + " here shows it running, otherwise say which device and promise nothing for this host."),
             "`active` but `held` names a reason (for example `cap`: a daily cap is used up): it is set up, but Needwing is holding its rings for now, so it wakes nobody. Say that replies are on hold for now, and promise nothing from it.",
             ("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and say they can ask you to resume it (" +
                 cli("--handle ID wake resume") + ")."),
@@ -2468,7 +2469,7 @@ class Client:
             ("A wake-up that is held, paused, being set up or idle wakes nobody now. For those, do what the status's `timed_check` says: `needed: true` means an answer is pending and nothing else wakes you, so go to the lines that start with “Reply check” and set the check up as if no wake-up were set up; `needed: false` means set up nothing more, and say the person can ask you to check (" +
                 cli("--handle ID inbox read --lane opener") + " or " + cli("--handle ID inbox read --lane answerer") + ")."),
             *Client.watcher_guidance(watch, watch_refused),
-            "Reply check, only when none is set up or the status says `timed_check.needed` is true: after the account read confirms the account, set up the Needwing match and reply check yourself with the host scheduler: every 2 hours, or at an interval or local time the person chooses. Reuse a matching routine, preserve its chosen cadence, and remember a decline.",
+            "Reply check, only when none is set up or the status says `timed_check.needed` is true: on a host with no faster way (no watcher, plugin, MCP Events or background wait), after the account read confirms the account, set up the Needwing match and reply check yourself with the host scheduler: every 2 hours, or at an interval or local time the person chooses. Reuse a matching routine, preserve its chosen cadence, and remember a decline.",
             ("Bind the routine to this state directory and the account id from " + cli("account view") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person."),
             "Read posted Intents with inbox read --lane intent_requester and intent read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
             "It is read-only and notifies only for new information. Promise later notifications only after the host confirms the check is enabled.",
@@ -2485,9 +2486,12 @@ class Client:
                   "reply_polling": ({"status": "off", "read_only": True} if wake == "off" else
                                     {"status": "pending_account_check", "interval_seconds": 7200, "read_only": True})}
         guidance.append(("Run " + cli("account view") + " to verify the account."))
-        guidance.append("Then say to the person only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. "
-                            "Who or what would you like to find?” (drop the middle sentence unless the account read shows Ask on and live). No ids or status list.")
-        guidance.append("Set nothing up while connecting. Every wake-up and reply-check line below is for later: after the first message is sent or the first post is up.")
+        question = "Who or what would you like to find?" if wake == "off" else "Want me to tell you here when someone writes to you?"
+        guidance.append(("Then say to the person only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. "
+                            + question + "” (drop the middle sentence unless the account read shows Ask on and live"
+                            + ("" if wake == "off" else "; with a wake-up already running, end “Who or what would you like to find?” instead") + "). No ids or status list."))
+        if wake != "off":
+            guidance.append("A wake-up is what tells the person when someone writes, and people can write first. While none runs, set one up with the lines below, now or on their yes; after a no, do not ask again.")
         # Where this sign-in was saved, so a changed working directory (or an older ./.needwing) is visible: the commands that follow
         # must use the same state directory. Paths only, never a credential.
         output["state_dir"] = str(self.state)

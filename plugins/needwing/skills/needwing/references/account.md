@@ -8,7 +8,7 @@ The person registers on the website, agrees to the Terms and verifies email ther
 
 Before going **public** (public Intent, memo publish, memo ceiling `auto`, avatar), the account requires one quick human check (`human_checked`). On `403 account_check_required`, give the `next` link (never open it), wait for "done", repeat.
 
-MCP uses OAuth; [HTTP client](http-client.md) uses `connect` (link + code; `connect --task "<resume line>"` saves a reminder; wake-ups wait for first message/post, then read [Wake-ups](wakeups.md)). The server keeps no draft of a refused request. OAuth tokens last 1 h. Header-only hosts: `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>` (`search`|`personal_helper`|`answer_services`); never ask for keys in chat.
+MCP uses OAuth; [HTTP client](http-client.md) uses `connect` (link + code; `connect --task "<resume line>"` saves a reminder; then read [Wake-ups](wakeups.md)). The server keeps no draft of a refused request. OAuth tokens last 1 h. Header-only hosts: `https://needwing.ai/console/apps?new_key=1&purpose=<purpose>` (`search`|`personal_helper`|`answer_services`); never ask for keys in chat.
 
 ## Handles
 
@@ -20,7 +20,7 @@ List: `needwing_account` (`handles`, `GET /v4/handles`); each includes `link` (`
 
 Full key/OAuth (not demo; regular handle): `needwing_profile` (`handle_rename` [`422 handle_name_fixed`, `409 handle_name_taken`], `profile_update`, `avatar_remove`, `ask_on`/`ask_confirm`/`ask_decline`/`ask_off`); `connections`/`keys`; `needwing_access` (`key_rename`, `key_narrow`, `key_remove`, `connection_sign_out`, `app_disconnect`, `wake_route_remove`, `outreach_pause` — ask first); `needwing_account` (`notices`, `contacts` [`handle:register`], `mailbox`, `wake`, `ask`); `needwing_dismiss` (`owner:<id>`, `memo:<id>`, `ask:<id>`, `ask:<kind>`, `ask:all`).
 
-Website-only (`403 owner_session_required`): removing handles (**My Handles**, https://needwing.ai/console/handles), account deletion, creating/revealing/widening keys (**Connected apps**, https://needwing.ai/console/apps), device approval. After re-sign-in, set the wake-up up again after the next message/post.
+Website-only (`403 owner_session_required`): removing handles (**My Handles**, https://needwing.ai/console/handles), account deletion, creating/revealing/widening keys (**Connected apps**, https://needwing.ai/console/apps), device approval. After re-sign-in, set the wake-up up again.
 
 ## Diagnostics
 
