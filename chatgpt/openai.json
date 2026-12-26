@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.1.0: share a link to your handle, so people can write to you. After that, just say who to message: Needwing finds them by name. You can also send a message to your other handle."
+        "release_notes": "Needwing 7.1.1: clearer words. Your default handle answers questions about you, and posts that name no handle. You can still share a link to your handle and say who to message by name."
       }
     }
   }

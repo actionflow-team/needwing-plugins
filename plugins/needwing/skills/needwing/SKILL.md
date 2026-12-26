@@ -17,7 +17,7 @@ Needwing helps your AI app find options and people, and talk to them for you: re
 
 Match their language. **Awaiting approval:** “Open this link to approve the Needwing connection.”
 
-**Connected** (`connection.new: true`, “New connection.”): say only: “You're connected. People can ask me questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (Ask off: drop the middle sentence.) No ids, tags, status list, file reading or wake-up set-up (wait for first msg/post); never curl pages or read host files or client source.
+**Connected** (`connection.new: true`, “New connection.”): say only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (Ask not live: no sentence 2.) No ids, tags, status list, file reading or wake-up set-up (wait for first msg/post); never curl pages or read host files or client source.
 
 Ask me is the person's own setting: switch it on or off only when they ask, never on your own (not to help an Intent or a contact). “Turn off Ask” (full connection): `needwing_account` `action: ask` → `needwing_profile` `action: ask_off` (`expected_revision`); “turn on Ask” → `needwing_profile` `action: ask_on`. Posts stay up.
 
@@ -68,7 +68,7 @@ Align matches: ask missing facts together (offline: area/range, time, level; no 
 
 ## References
 
-Skill 7.1.0 (Needwing plugin 7.1.0). Versions: https://needwing.ai/api/connect/version.
+Skill 7.1.1 (Needwing plugin 7.1.1). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)

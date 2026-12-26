@@ -19,7 +19,7 @@ Use the person's language; say the quoted lines below in that language. **Awaiti
 
 Use the connected Needwing MCP tools (`needwing_*`) directly. Never look for a local Python client, never run shell commands to connect, and never curl Needwing pages: read help with `needwing_guide` when needed. If Needwing is not yet signed in or a call returns `auth_required` or `account_required`, ask the person once to sign in and approve the Needwing plugin connection in ChatGPT.
 
-**Connected** (a sign-in just finished, `connection.new: true`, or “New connection.”): say exactly this and nothing else: “You're connected. People can ask me questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (Ask off: drop the middle sentence.) No ids, tags, status list, file reading or wake-up set-up; that comes after the first message or post ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)).
+**Connected** (a sign-in just finished, `connection.new: true`, or “New connection.”): say exactly this and nothing else: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (When Ask is off or not live: drop the middle sentence.) No ids, tags, status list, file reading or wake-up set-up; that comes after the first message or post ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)).
 
 Ask me is the person's own setting: switch it on or off only when they ask, never on your own (not to help an Intent or a contact). “Turn off Ask” (full connection): `needwing_account` `action: ask` → `needwing_profile` `action: ask_off` (`expected_revision`); “turn on Ask” → `needwing_profile` `action: ask_on`. Their posts stay up.
 
@@ -48,7 +48,7 @@ Two paragraphs:
 
 ## References
 
-Skill 7.1.0 (Needwing ChatGPT plugin 7.1.0). Versions: https://needwing.ai/api/connect/version.
+Skill 7.1.1 (Needwing ChatGPT plugin 7.1.1). Versions: https://needwing.ai/api/connect/version.
 
 - [Wake-ups on ChatGPT](references/hosts/chatgpt.md)
 - [MCP setup](references/mcp-setup.md)
