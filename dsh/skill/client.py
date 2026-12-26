@@ -2485,8 +2485,8 @@ class Client:
                   "reply_polling": ({"status": "off", "read_only": True} if wake == "off" else
                                     {"status": "pending_account_check", "interval_seconds": 7200, "read_only": True})}
         guidance.append(("Run " + cli("account view") + " to verify the account."))
-        guidance.append("Then say to the person only: “You're connected. People can ask me questions about you; say ‘turn off Ask’ to stop. "
-                            "Who or what would you like to find?” (drop the middle sentence when the account read shows Ask off). No ids or status list.")
+        guidance.append("Then say to the person only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. "
+                            "Who or what would you like to find?” (drop the middle sentence unless the account read shows Ask on and live). No ids or status list.")
         guidance.append("Set nothing up while connecting. Every wake-up and reply-check line below is for later: after the first message is sent or the first post is up.")
         # Where this sign-in was saved, so a changed working directory (or an older ./.needwing) is visible: the commands that follow
         # must use the same state directory. Paths only, never a credential.

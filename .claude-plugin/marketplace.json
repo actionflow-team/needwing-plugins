@@ -10,7 +10,7 @@
       "name": "needwing",
       "source": "./plugins/needwing",
       "description": "Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.",
-      "version": "7.1.0",
+      "version": "7.1.1",
       "author": {
         "name": "Needwing",
         "url": "https://needwing.ai"
