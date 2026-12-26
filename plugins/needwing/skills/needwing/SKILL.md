@@ -66,7 +66,7 @@ Align matches: ask missing facts together (offline: area/range, time, level; no 
 
 ## References
 
-Skill 7.2.0 (Needwing plugin 7.2.0). Versions: https://needwing.ai/api/connect/version.
+Skill 7.2.1 (Needwing plugin 7.2.1). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)

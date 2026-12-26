@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.2.0: clearer words about hearing when someone writes to you. The app says which of your apps tells you, and no longer says it is watching when it is not."
+        "release_notes": "Needwing 7.2.1: you can add to your message before the other person replies, search results say who wrote a post and link to their page, and the sign-in page says more clearly what the app may do."
       }
     }
   }

@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.2.0"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.1"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -131,6 +131,10 @@ UPGRADE_REQUIRED_EXIT = 3
 DECISION_REQUIRED_EXIT = 4  # the person has to decide something (which handle acts); nothing was sent
 VERSION_CHECK_SECONDS = 24 * 3600
 TERMINAL = {"completed", "partial", "needs_input", "failed", "stopped", "interrupted"}
+# The four permissions a refusal can name, and what is said when the saved sign-in lacks the one that reads questions from others.
+ACCOUNT_SCOPES = ("research", "engage", "handle:register", "handle:engage")
+NO_NEW_QUESTIONS = ("This connection lacks handle:engage, so an alert for a new question from someone else cannot be read here: "
+                    "tell the person such questions are on the website. Reading them here takes signing in again with full access.")
 DAILY_RESEARCH_REFUSAL = "We cannot accept this request right now. Please try again tomorrow. This request has not been accepted or queued. Keep the saved draft; do not retry automatically."
 CONVERSATION_TERMINAL = {"ended", "expired"}
 TOOL_NAMES = {"helper": "needwing_helper"}
@@ -1576,6 +1580,17 @@ class Client:
             return None
         return os.environ.get("NEEDWING_API_KEY")
 
+    def new_questions_note(self, scope=None):
+        """One line when the saved sign-in's own scopes lack `handle:engage`; None when they are not known here (a named key)."""
+        words = scope_words((self.tokens() or {}).get("scope") if scope is None else scope)
+        return NO_NEW_QUESTIONS if words and "handle:engage" not in words else None
+
+    def full_access_step(self):
+        """What to do when this connection lacks a permission: `auth login` asks for all four and refuses a saved sign-in."""
+        if self.api_key():
+            return "This connection is NEEDWING_API_KEY. Only the person can give a key full access, on the website under Apps & keys."
+        return "Ask the person first. To sign in again with full access, run " + cli("auth logout") + " and then " + cli("auth login") + "."
+
     def secrets(self):
         """Credentials and saved request secrets that must never reach output."""
         found = [os.environ.get("NEEDWING_API_KEY")]
@@ -1930,6 +1945,8 @@ class Client:
                 open_id = details.get("conversation_id")
                 if isinstance(open_id, str) and uuid_text(open_id):
                     extras["conversation_id"] = open_id.lower()
+                if details.get("waiting_for_approval") is True:
+                    extras["waiting_for_approval"] = True
                 holder = details.get("held_by_handle")
                 if isinstance(holder, dict) and isinstance(holder.get("name"), str) and 0 < len(holder["name"]) <= HANDLE_NAME_MAX and holder["name"].isprintable():
                     extras["held_by_handle"] = {"name": holder["name"]}
@@ -1963,6 +1980,11 @@ class Client:
                     **({"handle_id": removed_id} if removed_id else {}),
                     guidance=["Run " + cli("handle list") + " to list live handles and " + cli("handle use <id|name>") + " to pick another handle."],
                 ) from None
+            missing_scope = details.get("scope") if code == "scope_required" and isinstance(details, dict) else None
+            if missing_scope not in ACCOUNT_SCOPES:
+                missing_scope = None
+            else:
+                guidance.append(self.full_access_step())
             if code == "account_check_required":
                 guidance.append("Show the person the link. When they say “done”, run the same command again.")
             if code == "contact_details_need_approval":
@@ -1979,6 +2001,9 @@ class Client:
                 # A gateway or server failure after the request left may follow an accepted write.
                 extras["guidance"] = list(UNCERTAIN_WRITE_GUIDANCE)
             msg = "Needwing rejected the request; the saved identity and submission were retained."
+            if missing_scope is not None:
+                what = "to read questions from others" if missing_scope == "handle:engage" else "for this action"
+                msg = "This connection has no permission " + what + " (" + missing_scope + "). To allow it, " + ("the person gives this key full access on the website." if self.api_key() else "sign in again with full access.")
             if code == "contact_details_need_approval":
                 message = detail.get("message")
                 if isinstance(message, str) and 0 < len(message) <= 2000:
@@ -2486,10 +2511,19 @@ class Client:
                   "reply_polling": ({"status": "off", "read_only": True} if wake == "off" else
                                     {"status": "pending_account_check", "interval_seconds": 7200, "read_only": True})}
         guidance.append(("Run " + cli("account view") + " to verify the account."))
-        question = "Who or what would you like to find?" if wake == "off" else "Want me to tell you here when someone writes to you?"
-        guidance.append(("Then say to the person only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. "
-                            + question + "” (drop the middle sentence unless the account read shows Ask on and live"
-                            + ("" if wake == "off" else "; with a wake-up already running, end “Who or what would you like to find?” instead") + "). No ids or status list."))
+        note = self.new_questions_note(scope)
+        if note:
+            guidance.append(note)
+        # The words promise only what this sign-in can read: replies need `engage`, questions from others need `handle:engage`.
+        words = scope_words(scope) or set(ACCOUNT_SCOPES)
+        find = "Who or what would you like to find?"
+        question = find if wake == "off" else "Want me to tell you here when someone writes to you?" if not note else "Want me to tell you here when someone replies to you?" if "engage" in words else find
+        if note:
+            guidance.append("Then say to the person only: “You're connected. " + question + "”" + ("" if question == find else " (with a wake-up already running, end “" + find + "” instead)") + ". No ids or status list.")
+        else:
+            guidance.append(("Then say to the person only: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. "
+                                + question + "” (drop the middle sentence unless the account read shows Ask on and live"
+                                + ("" if wake == "off" else "; with a wake-up already running, end “Who or what would you like to find?” instead") + "). No ids or status list."))
         if wake != "off":
             guidance.append("A wake-up is what tells the person when someone writes, and people can write first. While none runs, set one up with the lines below, now or on their yes; after a no, do not ask again.")
         # Where this sign-in was saved, so a changed working directory (or an older ./.needwing) is visible: the commands that follow
@@ -2566,7 +2600,8 @@ class Client:
                 if exc.payload["code"] != "reconnect_required":
                     raise
         if self.tokens() is not None and self.tokens().get("kind") == "account":
-            pending = self.pending_move_guidance()
+            note = self.new_questions_note()
+            pending = (self.pending_move_guidance() or []) + ([note] if note else [])
             raise ClientError("already_signed_in",
                               "This state directory is already signed in. Run " + cli("account view") + " for level and limits, or logout first.",
                               **({"guidance": pending} if pending else {}))
@@ -5778,8 +5813,10 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
         return [("No handle was named" + ((" (Handles: " + names + ")") if names else "") + ". Use the one the person already chose (on the approval page: connection.handle in "
                     + cli("account view") + "; in this chat) or the only one: pass --handle ID-OR-NAME or run " + cli("handle use ID-OR-NAME") + " without asking. "
                     "Ask which one, by name, only when there are several and no choice is known. Never pick one yourself or create one without their yes.")]
+    if code == "ask_pair_open" and payload.get("waiting_for_approval") is True:
+        return ["Nothing was sent: this account already asked about that Intent, and the request waits for the owner's approval (up to 7 days). Do not send or ask again; tell the person it is waiting."]
     if code in {"conversation_already_open", "ask_pair_open"}:
-        lines = ["Nothing was sent: this handle already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation."]
+        lines = ["Nothing was sent: this handle already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation. If it is about an Intent, name the Intent in it."]
         if isinstance(payload.get("conversation_id"), str):
             lines.append(("Continue it: " + cli("conversation read --conversation-id " + payload["conversation_id"] + " --wait-seconds 60") + " to read it, " +
                              cli("conversation send --conversation-id " + payload["conversation_id"] + " --message-file FILE") + " to add to it, or " +
@@ -7205,7 +7242,7 @@ class WatchCommand:
             return None  # its revocation is still to be retried (`watch stop`): never start with that key
         fd = store.open_lock()
         if fd is None:
-            return self.already_running(store)  # a running watcher needs no session or program check: this start only may retarget it
+            return self.with_scope_note(self.already_running(store))  # a running watcher needs no session or program check: this start only may retarget it
         ended = "timeout"
         try:
             watch_executable(args.exec, args.session)
@@ -7214,7 +7251,7 @@ class WatchCommand:
             raise
         if args.detach:
             WatchStore.close_lock(fd)
-            return self.detach(store)
+            return self.with_scope_note(self.detach(store))
         try:
             stopped = {"flag": False}
             watcher = Watcher(self.client, store, stop=lambda: stopped["flag"])
@@ -7226,7 +7263,7 @@ class WatchCommand:
             store.note(state="watching", pid=os.getpid(), started_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                        exec=args.exec, session=args.session, cwd=args.cwd, run_id=run_id, last_poll_at=None,
                        last_wake=None, transport=None, transport_session=None, queue_missing=False, deferred=None, paused=None)  # what the last run learned about its host is not this run's
-            print(json.dumps({"status": "watching", "receiver": store.receiver, "exec": args.exec, "pid": os.getpid()}), flush=True)
+            print(json.dumps(self.with_scope_note({"status": "watching", "receiver": store.receiver, "exec": args.exec, "pid": os.getpid()})), flush=True)
             wakes_left = args.max_wakes
             deadline = time.monotonic() + (args.max_seconds if args.max_seconds else 10 ** 9)
 
@@ -7498,6 +7535,11 @@ class WatchCommand:
                          "The receiver's log is " + str(store.log_path) + ". Starting it again may work; " + cli("watch status") + " says what is true.")]
         return {"status": "not_running", "reason": reason, "receiver": store.receiver, "guidance": lines}
 
+    def with_scope_note(self, answer):
+        """A start's answer, with the line that says new questions cannot be read here when the saved sign-in lacks `handle:engage`."""
+        note = self.client.new_questions_note() if self.client is not None else None
+        return {**answer, "guidance": answer.get("guidance", []) + [note]} if note else answer
+
     # -- hook and gate ---------------------------------------------------------------------------------------------------------------
 
     def listen(self, seconds, host=None):
@@ -7562,6 +7604,9 @@ class WatchCommand:
         would only end at once, so the host says what the reason is instead."""
         news = None
         self.listen_reason = "error"
+        note = self.client.new_questions_note() if self.client is not None else None
+        if note:
+            print("Needwing: " + note, flush=True)  # before the listen: the last line stays the JSON the host branches on
         try:
             event = self.listen(self.args.max_seconds or WATCH_GATE_SECONDS) if self.client is not None else None
             if event is not None and event["event"] in ("grant", "direct", "recover"):

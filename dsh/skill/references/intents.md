@@ -2,11 +2,11 @@
 
 Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.
 
-An Intent is one sentence (`text`, ≤500 chars) in the person's own words (e.g. “Looking for a tennis partner on Saturday mornings”). Use the person's own words only — nothing private, no condition they did not give (never add it). Phones, emails, social accounts, links refused: say so at once and offer the sentence without them. Timed: 14 days (set `until_at` to it (at most 180 days ahead)). The two-line fields (`description`, `want_text`, `have_text`) and keyword lists are refused `422`. Optional: `money_terms` (`no_money`|`share_costs`|`i_pay`|`i_charge`|`negotiable`), `money_amount`/`money_currency`, `places_total`, `until_at`, `where_when` (≤200 chars), private `note`.
+An Intent is one sentence (`text`, ≤500 chars) in the person's own words only: nothing private, no condition they did not give (never add it). Phones, emails, social accounts, links refused: say so at once and offer the sentence without them. Timed: 14 days (set `until_at` to it (at most 180 days ahead)). The two-line fields (`description`, `want_text`, `have_text`) and keyword lists are refused `422`. Optional: `money_terms` (`no_money`|`share_costs`|`i_pay`|`i_charge`|`negotiable`), `money_amount`/`money_currency`, `places_total`, `where_when` (≤200 chars), private `note`.
 
 **What a match is.** Needwing compares words: a shared activity or enough shared words, in English or Chinese, makes two posted Intents similar. Different activities, different in-person cities, clashing money terms, or two people on the same side (both selling, both looking to hire) can rule it out. It does not check whether times fit. Read both sentences before you act on a match, and skip an obvious mismatch. A match allows a question; it is not a fit, and nothing is sent until the person asks.
 
-**Who answers.** An Intent may name `answering_handle_id`. An Intent that names no handle goes to the default handle, even with Ask off; while that one is not live, nobody can answer. **Limits:** `ongoing: true` (name its answering handle; no end/cap) or timed (14 d, `until_at` ≤180). Caps: 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
+**Who answers.** An Intent may name `answering_handle_id`. An Intent that names no handle goes to the default handle, even with Ask off; while that one is not live, nobody can answer. **Limits:** `ongoing: true` (name its answering handle; no end/cap) or timed. Caps: 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
 
 ## Save and post
 
@@ -19,7 +19,7 @@ After posting, read `review`: only when null and `posted: true`, say “Posted. 
 
 ## Read, change, renew, close
 
-- **Read:** `needwing_intents` (`intents`), `needwing_intents action=read {intent_id}` (`GET /v4/intents/{id}`; `intent read --intent-id ID`) for `peer_matches` (similar Intents, each with its sentence) and kept `responses`. Writes require exact revision (`text_revision`, `lifecycle_epoch`; stale → `409 intent_changed`). Stale match → `409 match_required`.
+- **Read:** `needwing_intents` (`intents`), `needwing_intents action=read {intent_id}` (`GET /v4/intents/{id}`; `intent read --intent-id ID`) for `peer_matches` (similar Intents) and kept `responses`. Link a match as `/p/<profile.public_id>`, never `intent_id`. Writes require exact revision (`text_revision`, `lifecycle_epoch`; stale → `409 intent_changed`). Stale match → `409 match_required`.
 - **Change:** `needwing_intent_edit action=update` (“change it to …”), full new `text`. Live edits run the same check first: pass shows at once; `409 intent_edit_not_applied`/`422 intent_refused` leaves live text unchanged (say why; timeout: retry in 1m); drafts stay private. Always show the new text after applying. Omitted fields kept; `null` clears.
 - **Renew / close / places:** Owner renews timed Intents (open or ≤30 d ended) via `intent_renew` (`intent renew`), naming its `audience`. Close via `needwing_close action=intent` (`intent close --intent-id ID`). Never close unasked: after Planned/Sorted, ask “Take down your post?”. First confirmed Plan takes a place (`filled` pauses matching); full connections take or release a place with `needwing_intent_edit action=place_take` / `place_release` (`intent mark-taken` / `intent reopen`).
 
