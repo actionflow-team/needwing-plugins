@@ -8,5 +8,5 @@ See [Wake-ups and reply checks](../wakeups.md) for setup order, method rules, an
 - When the person says “watch my Needwing inbox”, subscribe to `inbox.updated` via MCP Events (`events/subscribe`) in a chat that supports it (a Work chat). Host-documented push is not yet measured here: rely on it only once `needwing_account action=wake` shows `events_subscriptions > 0`, and promise no timing.
 - Only where events are unavailable or fail: create a Task “Needwing reply check” when the person asks, under the timed-check rule (removes itself when `needed` turns false), at least 1 hour interval; never claim it is set up before ChatGPT confirms the Task.
 - **Tell the person:**
-  - At connect / before subscribe succeeds: “I can't watch in the background here. Say ‘watch my Needwing inbox’ and I'll be told when someone replies.”
+  - At connect / before subscribe succeeds: “Want me to tell you here when someone writes to you? Say ‘watch my Needwing inbox’.”
   - If subscribe fails: “This chat can't be told as they arrive. I can check about once an hour: say ‘check my Needwing replies every hour’.”

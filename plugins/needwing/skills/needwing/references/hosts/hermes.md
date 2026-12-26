@@ -11,7 +11,7 @@ See [Wake-ups and reply checks](../wakeups.md) for setup order, method rules, an
   - `timeout` (~24 h, nothing wrong): start it again.
   - `replaced` (device re-paired while listening): start it again at once; it listens with the new key.
   - **Start it again only when `rearm` is `true`** (those three reasons).
-  - Any other `reason` (`rearm: false`): do not re-arm; explain plainly (`busy`, `not_paired`/`removed` → nothing-can-listen line, `revoke_pending` → `watch stop --receiver NAME`, `fenced_out`, `error`) and check when asked.
+  - Any other `reason` (`rearm: false`): do not re-arm; explain plainly (`busy`, `not_paired`/`removed` → say nothing watches now and ask if they want it back, `revoke_pending` → `watch stop --receiver NAME`, `fenced_out`, `error`) and check when asked.
 - **Stop (“stop checking”):** kill that background process **and** run `python3 <client> watch stop` (stops any watcher and revokes the key), then confirm.
 - **Timing:** ~8 s from reply to new turn (7.7–7.8 s measured). Tell the person: “I'll hear about replies and new matches within about 10 seconds while this chat is open. Say ‘stop checking’ any time.”
 - **Why not cron:** a Hermes cron job writes only to `~/.hermes/cron/output/` and does not reach the CLI chat. Only for Hermes on a messaging platform could a cron job created from that chat deliver there, which is not proven here: promise nothing and give no timing.
