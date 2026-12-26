@@ -14,6 +14,12 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.5.2
+
+- The bundled Skill is 7.1.1. The Python client stays 7.1.0; one sentence it prints changed.
+- After connecting, the app says people can ask general questions, and leaves that out when nothing can answer. The default handle answers questions about the person, and posts that name no handle.
+- No change to the plugin's code, the panel or saved state.
+
 ## Changes in 0.5.1
 
 - The bundled Skill and Python client are 7.1.0, and the plugin accepts a service minimum up to 7.1.0 (`CLIENT_MIN_VERSION` stays 7.0.0).
