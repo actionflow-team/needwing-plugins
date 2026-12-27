@@ -17,7 +17,7 @@ export const HOUR = 3_600_000;
 export const CAP = 6;
 const RETRY_MS = 1_000;
 
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/message" {
   interface MessageSourceMap {
     needwing: { kind: "needwing"; renewSignIn?: true } & ContextFormed;
   }
