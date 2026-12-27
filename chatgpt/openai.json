@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.2.2: the people in search results, matches, messages and news link to their public pages, you get your own page link after a public post, and private links say that only you can open them."
+        "release_notes": "Needwing 7.2.3: when you share a public post, you get a link to that post, where people can read it and ask about it."
       }
     }
   }
