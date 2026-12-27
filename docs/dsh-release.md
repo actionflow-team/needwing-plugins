@@ -10,9 +10,17 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 
 ## Compatibility
 
-- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.0` (accepts any service minimum up to `7.2.0`). No other major version of the service is accepted.
+- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.1` (accepts any service minimum up to `7.2.1`). No other major version of the service is accepted.
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
+
+## Changes in 0.5.4
+
+- The bundled Skill and Python client are 7.2.1, and the plugin accepts a service minimum up to 7.2.1 (`CLIENT_MIN_VERSION` stays 7.0.0).
+- The Skill no longer says that only one message may be sent before the first reply: the service took that limit away. One open conversation per asker and answering handle stays.
+- The Skill links a matching post to its author's public page.
+- The client names the missing permission when a sign-in may not read or send.
+- No change to the panel or saved state.
 
 ## Changes in 0.5.3
 

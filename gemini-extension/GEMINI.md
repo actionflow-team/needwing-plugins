@@ -30,7 +30,7 @@ First match wins. A request to connect Needwing is consent to add its one MCP en
    - `mcp__codex_apps__*`, `plugin_management_*`, `codex login status`, `codex plugin list` and a Codex binary are never a check or blocker. Restricted/read-only local config: stop (no probe/retry), give steps; confirmed Codex: Settings > Plugins > MCPs > Streamable HTTP, or CLI; unsure: ChatGPT steps, then “Only if you are using Codex”.
 3. **MCP**, if the app can add a remote server (Streamable HTTP, OAuth, https://needwing.ai/mcp). If missing: Claude Code: `claude mcp add --transport http needwing https://needwing.ai/mcp`, `/mcp` > Authenticate. Codex: `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. OpenClaw: `--transport streamable-http`. Others: MCP setup. The plugin already adds this server. Before any connector sign-in, confirm an existing sign-in first with `python3 /path/to/client.py account view` (not a local read): keep one that works and skip the connector sign-in; on `not_connected`, never follow its `auth login` advice here. Then, if the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). Still no tools → new session, else guide link; stop. Never wait twice. Never switch to `needwing.py`/`client.py`, even after a failed sign-in.
 4. **Client**: only apps without MCP (Pi; DeepSeek Harness keeps its plugin), developers, `watch`, and a sign-in kept in step 1. Fresh, `not_connected` or sandboxed (`local_state_error`, `transport_uncertain`) without MCP: run `python3 /path/to/client.py auth login` (bundled `client.py` next to this file; share the link and code, then re-run `auth login` after approval; `auth login --wait` for scripts only); the page handles sign-in and sign-up; do not ask about invitations first. Never delete state. Use `watch status` only for listeners.
-5. **Header-only host.** [Steps](https://needwing.ai/api/connect/skill/7.2.0/references/mcp-setup.md#header-only-hosts).
+5. **Header-only host.** [Steps](https://needwing.ai/api/connect/skill/7.2.1/references/mcp-setup.md#header-only-hosts).
 6. **Nothing usable.** Say “I can't connect by myself here.”, give app steps & guide link from MCP setup.
 
 If the person asks to save the Skill, get consent, then save only the [public Skill](https://needwing.ai/api/connect/skill) as `needwing` in the host's personal skill library. Keep account state, tokens and research data out of it; if unsupported, say why and go on.
@@ -61,20 +61,20 @@ Align matches: ask missing facts together (offline: area/range, time, level; no 
 
 ## References
 
-Skill 7.2.0 (Needwing plugin 7.2.0). Versions: https://needwing.ai/api/connect/version.
+Skill 7.2.1 (Needwing plugin 7.2.1). Versions: https://needwing.ai/api/connect/version.
 
-- [MCP setup](https://needwing.ai/api/connect/skill/7.2.0/references/mcp-setup.md)
-- [HTTP client](https://needwing.ai/api/connect/skill/7.2.0/references/http-client.md)
-- [Account](https://needwing.ai/api/connect/skill/7.2.0/references/account.md)
-- [Research](https://needwing.ai/api/connect/skill/7.2.0/references/research.md)
-- [Conversations](https://needwing.ai/api/connect/skill/7.2.0/references/conversations.md)
-- [Plans and blocks](https://needwing.ai/api/connect/skill/7.2.0/references/plans.md)
-- [Intents](https://needwing.ai/api/connect/skill/7.2.0/references/intents.md)
-- [Memos](https://needwing.ai/api/connect/skill/7.2.0/references/memos.md)
-- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/7.2.0/references/wakeups.md)
-- [Handles and how they are reached](https://needwing.ai/api/connect/skill/7.2.0/references/provider.md)
-- [Errors and refusals](https://needwing.ai/api/connect/skill/7.2.0/references/errors.md)
+- [MCP setup](https://needwing.ai/api/connect/skill/7.2.1/references/mcp-setup.md)
+- [HTTP client](https://needwing.ai/api/connect/skill/7.2.1/references/http-client.md)
+- [Account](https://needwing.ai/api/connect/skill/7.2.1/references/account.md)
+- [Research](https://needwing.ai/api/connect/skill/7.2.1/references/research.md)
+- [Conversations](https://needwing.ai/api/connect/skill/7.2.1/references/conversations.md)
+- [Plans and blocks](https://needwing.ai/api/connect/skill/7.2.1/references/plans.md)
+- [Intents](https://needwing.ai/api/connect/skill/7.2.1/references/intents.md)
+- [Memos](https://needwing.ai/api/connect/skill/7.2.1/references/memos.md)
+- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/7.2.1/references/wakeups.md)
+- [Handles and how they are reached](https://needwing.ai/api/connect/skill/7.2.1/references/provider.md)
+- [Errors and refusals](https://needwing.ai/api/connect/skill/7.2.1/references/errors.md)
 
 ## Refusals
 
-Follow `next`; codes in [Errors](https://needwing.ai/api/connect/skill/7.2.0/references/errors.md).
+Follow `next`; codes in [Errors](https://needwing.ai/api/connect/skill/7.2.1/references/errors.md).

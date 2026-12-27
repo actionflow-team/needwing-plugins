@@ -14,17 +14,17 @@ MCP only for any app that can add a remote server: never the client, even after 
 | Gemini (`gemini`) | Custom connector only (chat, Tasks, Agent; 18+ personal Google). Open `https://gemini.google.com/customize/connectors?mcp_url=https://needwing.ai/mcp` (or Customize → Connectors → + Custom), Next, check box, Connect, approve, click Connect again to save. Tasks/Agent need no @. No CLI/Skill/keys/remote network. |
 | Antigravity (`antigravity`) | `agy mcp add needwing https://needwing.ai/mcp`, `agy`, `/mcp` > Authenticate. |
 | Grok Bot (`grok-bot`) | Connect apps > custom connector > Remote HTTPS, `Needwing`, URL > Add plugin > Connect. |
-| Grok web/app (`grok-web`) | Paid: grok.com/connectors > custom connector, `Needwing`, URL, Headers empty > Add MCP. |
-| Grok Build (`grok-build`) | `grok mcp add --transport http needwing https://needwing.ai/mcp`, `grok`, `/mcps` > `needwing`, `i`. |
-| OpenClaw (`openclaw`) | New: `openclaw mcp add needwing --url https://needwing.ai/mcp --transport streamable-http --auth oauth --no-probe`, then `openclaw mcp login needwing`. SSE 405? Run `openclaw config set mcp.servers.needwing.transport streamable-http`. |
+| Grok web/app (`grok-web`) | Paid: grok.com/connectors > custom connector, `Needwing`, URL, Headers empty > Add MCP. Use a computer (phone sign-in can hang); works in the app and Build tab. |
+| Grok Build CLI (`grok-build`) | In a terminal: `grok mcp add --transport http needwing https://needwing.ai/mcp`, `grok`, `/mcps` > `needwing`, `i`. |
+| OpenClaw (`openclaw`) | New: `openclaw mcp add needwing --url https://needwing.ai/mcp --transport streamable-http --auth oauth --no-probe`, then `openclaw mcp login needwing`. SSE 405? `openclaw config set mcp.servers.needwing.transport streamable-http`. Login blocked? The person runs it. |
 | Cursor (`code-agents`) | Add MCP server `needwing`, URL, connect. |
-| Other | https://needwing.ai/guide#start (ids below); header-only: below. |
+| Other | https://needwing.ai/guide#start (header-only apps too). |
 
 Registers or signs in on the Needwing website; never ask for secrets in chat. 1 host = 1 connection (same account). Scopes (asks for none → gets all four): `research engage handle:register handle:engage` (`engage` opened, `handle:engage` answered, `research` news, `handle:register` endpoint).
 
 **Codex and ChatGPT:** a ChatGPT connection can also be available in supported Codex clients signed in to the same ChatGPT account and workspace. A writable Codex CLI still connects by itself, checking no account or workspace. Codex web, mobile and cloud containers: ChatGPT steps, never a temporary `needwing.py`. Only if the person says it is installed in ChatGPT but missing in Codex: Codex TUI `/status` (`Account`, `ChatGPT workspace`), `/plugins`, `@Needwing`.
 
-**Connector with no tools:** ask once to sign in (Claude Code: `claude mcp list`, `/mcp`; Codex: `codex mcp list`, `codex mcp login needwing`; others: settings). Still none: new session, else guide link; stop. Never wait twice.
+**Connector with no tools:** ask once to sign in (Claude Code: `/mcp`; Codex: `codex mcp login needwing`; others: settings). Still none: new session, else guide link; stop. Never wait twice.
 
 Developers (client, plugin, reply notifications): https://needwing.ai/connect/developers
 
