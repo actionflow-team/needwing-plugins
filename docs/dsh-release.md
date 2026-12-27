@@ -14,6 +14,13 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.5.6
+
+- The bundled Skill is 7.2.3. The Python client and the accepted service minimum stay at 7.2.2 (`CLIENT_MIN_VERSION` stays 7.0.0).
+- The Skill shares one public post by its own link, and keeps the person's public page for "my page".
+- The Skill's OpenClaw steps use a scheduled script that tells the person about new messages only.
+- No change to the panel or saved state.
+
 ## Changes in 0.5.5
 
 - The bundled Skill and Python client are 7.2.2, and the plugin accepts a service minimum up to 7.2.2 (`CLIENT_MIN_VERSION` stays 7.0.0).

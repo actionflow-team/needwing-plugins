@@ -17,7 +17,7 @@ Without a wake-up the person does not hear when someone writes, and people can w
 
 ### Method order
 
-Grok Bot and Muse: their recipes below. Others, first that fits (a refusal such as `tasks_unsupported`: say nothing of that word to the person, take the next):
+OpenClaw: see section OpenClaw. Grok Bot and Muse: their recipes below. Others, first that fits (a refusal such as `tasks_unsupported`: say nothing of that word to the person, take the next):
 1. **MCP Events**: the host subscribes to `inbox.updated` via `events/subscribe` (`events_subscriptions > 0`; signed challenge; ChatGPT only when asked).
 2. **Background wait**: `needwing_wait` (with `handle`) when idle; after a wake, read with `wake_id`, `needwing_inbox_ack` the cursor, wait again.
 3. **Needwing plugin or watcher**: client `watch run --detach --exec PRESET --session ID` (watch key from `auth login` with “Wake it” ticked, else `watch pair` / `POST /v4/wakeup/watch-pairing`; `needwing_setup` `action: wake_watch` only approves a running hook's code). Never in a sandboxed shell (Codex).
