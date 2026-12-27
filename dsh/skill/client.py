@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.2.1"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.2"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -1105,6 +1105,20 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
+class ClientHTTPSConnection(http.client.HTTPSConnection):
+    def request(self, method, url, body=None, headers=None, *, encode_chunked=False):
+        # urllib's do_open forces Connection: close after it builds the request.
+        # Some proxies cut off that response before the body or final chunk arrives.
+        # Ask the peer to keep it open; urllib still closes it after this one response.
+        headers = {**(headers or {}), "Connection": "keep-alive"}
+        super().request(method, url, body, headers, encode_chunked=encode_chunked)
+
+
+class ClientHTTPSHandler(request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(ClientHTTPSConnection, req, context=self._context)
+
+
 class Client:
     def __init__(self, base_url=DEFAULT_ORIGIN, state_dir=None, ca_file=None, handle=None):
         self.base = origin(base_url)
@@ -1144,7 +1158,7 @@ class Client:
         if self.identity.get("base_url") != self.base:
             raise ClientError("origin_mismatch", "Use a different state directory for a different origin.")
         context = ssl.create_default_context(cafile=ca_file)
-        self.transport = request.build_opener(NoRedirect(), request.HTTPSHandler(context=context))
+        self.transport = request.build_opener(NoRedirect(), ClientHTTPSHandler(context=context))
         # The subcommand this process ran, set by main() right after construction.
         self._command = ""
         if handle is None and os.environ.get("NEEDWING_HANDLE", "").strip():
@@ -3099,7 +3113,7 @@ class Client:
                 write_private(self.identity_path, self.identity)
         guidance = ["Account details and current limits are below."]
         output, _ = self.with_next(result, [])
-        output = {key: output[key] for key in ("account_id", "level", "human_checked", "email", "limits", "can", "next") if key in output}
+        output = {key: output[key] for key in ("account_id", "level", "human_checked", "email", "limits", "can", "next", "my_page_url") if key in output}
         # The calling connection's label and the Ask summary ride along in the server's shape: the host sees the person's "Wake it"
         # choice and can tell them about Ask right after connecting. One that is not the server's shape is left out, never half-read.
         for key, kept in (("connection", connection_label_view(result.get("connection"))), ("ask", ask_summary_view(result.get("ask")))):
@@ -7945,6 +7959,7 @@ def briefing_text(briefing):
             label, ref = str(item.get("label", "")), str(item.get("ref", ""))
             if ref and ref not in label:
                 label += " (" + ref + ")"
+            label += their_page(item)
             conversation, ident = item.get("conversation_id"), item.get("id")
             if conversation is not None:
                 ids = " [conversation " + str(conversation) + (", plan " + str(ident) if ident is not None and ident != conversation else "") + "]"
@@ -8107,6 +8122,7 @@ def execute_route_command(client, args, body=None):
 # from the listing itself (its partner names from saved files or one read of a conversation's details, which records nothing), and
 # the account's Ask line from one read of the Ask settings.
 HUMAN_VIEW_TOKEN = re.compile(r"v=[A-Za-z0-9_-]{1,256}")
+HUMAN_PAGE_PATH = re.compile(r"/p/[A-Za-z0-9_-]{1,64}")
 HUMAN_STAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(Z|z|[+-]\d{2}:?\d{2})?\Z")
 HUMAN_SPACE = re.compile("[" + re.escape(JS_WHITESPACE) + "]+")
 # A terminal escape sequence (colours, cursor moves, a title): it is taken out whole, so no `[31m` leftover reaches the screen.
@@ -8313,7 +8329,31 @@ def human_view(result, client):
     return None
 
 def human_view_line(url):
-    return ("View: " + url + " (opens once)")
+    return ("Private link: " + url + " (only you can open it; don't share it)")
+
+def page_link(value, client=None):
+    """A public Needwing page (`my_page_url`, `profile_url`): an https `/p/<id>` address, on this Needwing's origin when a client says which.
+    Anything else is not shown."""
+    if not isinstance(value, str) or len(value) > 2048 or any(char.isspace() or unicodedata.category(char) in ("Cc", "Cf") for char in value):
+        return None
+    link = parse.urlsplit(value)
+    if link.scheme != "https" or link.query or link.fragment or not HUMAN_PAGE_PATH.fullmatch(link.path):
+        return None
+    if client is not None and (not isinstance(client.base, str) or link.netloc.lower() != parse.urlsplit(client.base).netloc.lower()):
+        return None
+    return value
+
+def their_page(item, client=None):
+    """What follows a line about someone whose public page the answer names (the words of the MCP text)."""
+    url = page_link(item.get("profile_url"), client)
+    return " (their page: " + url + ")" if url else ""
+
+def human_page_lines(result, client):
+    """The person's own public page, the one to share (`my_page_url`); `null` (an account read) says why there is none. Before any private link."""
+    if "my_page_url" in result and result["my_page_url"] is None:
+        return ["No public page right now: it appears with a public post, a public memo or Ask me."]
+    url = page_link(result.get("my_page_url"), client)
+    return ["Public page, fine to share: " + url] if url else []
 
 def human_partner(detail):
     """The other side of a conversation as a person reads it (a handle's name or a public name); empty when Needwing shows none."""
@@ -8539,6 +8579,7 @@ def human_need_result(result, client, verb):
     elif not public:
         if not need.get("filled_at") or responses:
             lines += human_matches(peers, responses, False, ident)
+    lines += human_page_lines(result, client)
     view = human_view(result, client)
     if view:
         lines.append(human_view_line(view))
@@ -8587,6 +8628,7 @@ def human_research_need(result, client, action):
         lines.append("  " + "Reason: " + human_text(result["reason"], HUMAN_TEXT_LIMIT))
     if state == "awaiting_confirmation" and ident and uuid_text(result.get("run_id")):
         lines.append(human_hint(("post", "intent publish --file intent.json --approved")))
+    lines += human_page_lines(result, client)
     view = human_view(result, client)
     if view:
         lines.append(human_view_line(view))
@@ -8599,7 +8641,7 @@ def human_needs(result, client):
     if own is None:
         return None
     if not own:
-        return ["You have no Intents yet."]
+        return ["You have no Intents yet."] + human_page_lines(result, client)
     now = human_now()
     lines = [f"Your Intents ({len(own)}):"]
     for number, need in enumerate(own, 1):
@@ -8608,7 +8650,7 @@ def human_needs(result, client):
         lines += human_quote_after("     ", human_intent_line(need) or None, 200)
         if uuid_text(need.get("intent_id")):
             lines.append("     " + "read: " + cli("--human intent read --intent-id " + need["intent_id"].lower()))
-    return lines
+    return lines + human_page_lines(result, client)
 
 # ---- conversations -----------------------------------------------------------
 def human_message_text(content):
@@ -8970,7 +9012,7 @@ def human_briefing(result, client, args):
             lines.append(title + f" ({count}): ")
             now = human_now()
             for item in items:
-                lines.append("  - " + human_briefing_item(item, now))
+                lines.append("  - " + human_briefing_item(item, now) + their_page(item, client))
                 label, command = HUMAN_BRIEFING_COMMANDS.get(item.get("kind"), (None, None))
                 try:
                     opened = command.format(conversation_id=str(item.get("conversation_id", "")).lower(), id=str(item.get("id", "")).lower())
@@ -9073,7 +9115,7 @@ def human_account(result, client, args):
     can = result.get("can") if isinstance(result.get("can"), dict) else {}
     able = [word for key, value in can.items() if value is True and (word := human_word("can", key))]
     lines.append("  " + "You can: " + (", ".join(able) if able else "read only"))
-    return lines
+    return lines + ["  " + line for line in human_page_lines(result, client)]
 
 # ---- the rest, and printing --------------------------------------------------
 def human_bound(lines):

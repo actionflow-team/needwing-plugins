@@ -10,9 +10,17 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 
 ## Compatibility
 
-- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.1` (accepts any service minimum up to `7.2.1`). No other major version of the service is accepted.
+- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.2` (accepts any service minimum up to `7.2.2`). No other major version of the service is accepted.
 - Accepts DSH `0.2.x` and DSH `0.3.0-rc.2` or later in `0.3` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
+
+## Changes in 0.5.5
+
+- The bundled Skill and Python client are 7.2.2, and the plugin accepts a service minimum up to 7.2.2 (`CLIENT_MIN_VERSION` stays 7.0.0).
+- The Skill shares the person's public page for "my page" and "share my post", the handle's link for "reach me", and never a private view link.
+- The client prints page links for people in search results, matches and conversations.
+- The client asks for a kept-open connection, so a proxy that cut off closing HTTPS answers no longer truncates them.
+- No change to the panel or saved state.
 
 ## Changes in 0.5.4
 

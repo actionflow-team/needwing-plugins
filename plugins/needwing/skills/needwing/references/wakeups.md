@@ -23,7 +23,7 @@ Grok Bot and Muse: their recipes below. Others, first that fits (a refusal such 
 3. **Needwing plugin or watcher**: client `watch run --detach --exec PRESET --session ID` (watch key from `auth login` with “Wake it” ticked, else `watch pair` / `POST /v4/wakeup/watch-pairing`; `needwing_setup` `action: wake_watch` only approves a running hook's code). Never in a sandboxed shell (Codex).
 4. **Timed check**: only with none of the above.
 
-Never automatic: a webhook link (only for a developer who asks for it) or mail to the person's own mailbox. `needwing_setup` wake actions: `wake_set`, `wake_confirm`, `wake_pause`, `wake_resume`, `wake_remove`, `wake_watch`.
+Never automatic: a webhook link (only for a developer who asks for it) or mail to the person's own mailbox. Asked for a webhook link, give the page `needwing_setup` `action: wake_set`, `kind: webhook` returns (`https://needwing.ai/wake…`, short-lived), not `/connect` or `/guide`. `needwing_setup` wake actions: `wake_set`, `wake_confirm`, `wake_pause`, `wake_resume`, `wake_remove`, `wake_watch`.
 
 ### Grok Bot: Bot-address mail
 
