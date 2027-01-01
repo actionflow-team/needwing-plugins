@@ -14,6 +14,12 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 - Accepts DSH `0.2.x`, DSH `0.3.0-rc.2` or later in `0.3`, and DSH `0.4.0-rc.1` or later in `0.4` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
 
+## Changes in 0.5.8
+
+- Every alert says which language to summarize in: the one the person uses in the chat, not the one of the messages or of the computer. A chat that shows none gets the language of the messages.
+- The setting **Assistant replies on its own** is now **Summarize new messages automatically** (**自动总结新消息**), and the panel, messages and READMEs speak of summaries. The setting and its default are unchanged.
+- The listening-mode alert (off by default) now tells the person what arrived and answers nobody unless the person asks.
+
 ## Changes in 0.5.7
 
 - Works on DSH `0.4` (from `0.4.0-rc.1`). Earlier versions of the plugin do not install there, because their version ranges stop below `0.4.0`.
