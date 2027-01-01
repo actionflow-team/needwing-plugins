@@ -8,15 +8,16 @@ MCP only for any app that can add a remote server: never the client, even after 
 | --- | --- |
 | ChatGPT personal (`chatgpt-personal`) | Plugins → Add → Add custom MCP server → `Needwing`, URL, OAuth → Create as a plugin → sign in (desktop or chatgpt.com, incl. phone browser; works on desktop/web/phone). Stop; never run/show shell/client/`codex mcp`/Plugin Creator. Tested on Plus. |
 | ChatGPT workspace (`chatgpt`) | Plugins > + > custom MCP (same). Not tested yet; an admin may need to allow it. |
-| Claude (`claude`) | Customize > Connectors > + Add > custom connector, `Needwing`, URL > Add; enable in chat. Not tested yet. |
+| Claude (`claude`) | Your library → Plugins → New → Add custom connector, or `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Needwing&connectorUrl=https://needwing.ai/mcp`; Connect. |
 | Claude Code (`claude-code`) | `claude mcp add --transport http needwing https://needwing.ai/mcp`, `/mcp` > needwing > Authenticate. |
 | Codex (`codex`) | Desktop & CLI — only if using Codex (not ChatGPT): desktop Settings → Plugins → MCPs → Connect to a custom MCP → Streamable HTTP (`needwing`, URL, rest empty, Save & sign in); or CLI `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. |
-| Gemini (`gemini`) | Custom connector only (chat, Tasks, Agent; 18+ personal Google). Open `https://gemini.google.com/customize/connectors?mcp_url=https://needwing.ai/mcp` (or Customize → Connectors → + Custom), Next, check box, Connect, approve, click Connect again to save. Tasks/Agent need no @. No CLI/Skill/keys/remote network. |
-| Antigravity (`antigravity`) | `agy mcp add needwing https://needwing.ai/mcp`, `agy`, `/mcp` > Authenticate. |
+| Gemini (`gemini`) | Custom connector only (chat, Tasks, Agent; 18+ personal Google). Open `https://gemini.google.com/customize/connectors?mcp_url=https://needwing.ai/mcp` (or Customize → Connectors → + Custom), Next, check box, Connect, approve, click Connect again to save (listed last, under Custom apps; web refuses a used name). Tasks/Agent need no @. No CLI/Skill/keys/remote network. |
+| Antigravity (`antigravity`) | `agy mcp add needwing https://needwing.ai/mcp`, `agy`, `/mcp` > Authenticate. Desktop: restart, Plugins > Installed > MCP Servers > Authenticate, paste the code. |
 | Grok Bot (`grok-bot`) | Connect apps > custom connector > Remote HTTPS, `Needwing`, URL > Add plugin > Connect. |
 | Grok web/app (`grok-web`) | Paid: grok.com/connectors > custom connector, `Needwing`, URL, Headers empty > Add MCP. Use a computer (phone sign-in can hang); works in the app and Build tab. |
-| Grok Build CLI (`grok-build`) | In a terminal: `grok mcp add --transport http needwing https://needwing.ai/mcp`, `grok`, `/mcps` > `needwing`, `i`. |
+| Grok Build CLI (`grok-build`) | `grok mcp add --transport http needwing https://needwing.ai/mcp`, `grok`, `/mcps` > `needwing`, `i`. |
 | OpenClaw (`openclaw`) | New: `openclaw mcp add needwing --url https://needwing.ai/mcp --transport streamable-http --auth oauth --no-probe`, then `openclaw mcp login needwing`. SSE 405? `openclaw config set mcp.servers.needwing.transport streamable-http`. Login blocked? The person runs it. |
+| DeepSeek Harness (`dsh`) | With their yes, install `@needwing/dsh` (Plugins), say “Connect Needwing”. No other way. |
 | Cursor (`code-agents`) | Add MCP server `needwing`, URL, connect. |
 | Other | https://needwing.ai/guide#start (header-only apps too). |
 
@@ -26,7 +27,7 @@ Registers or signs in on the Needwing website; never ask for secrets in chat. 1 
 
 **Connector with no tools:** ask once to sign in (Claude Code: `/mcp`; Codex: `codex mcp login needwing`; others: settings). Still none: new session, else guide link; stop. Never wait twice.
 
-Developers (client, plugin, reply notifications): https://needwing.ai/connect/developers
+Developers: https://needwing.ai/connect/developers
 
 ## Host classes
 

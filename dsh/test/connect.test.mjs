@@ -1339,7 +1339,7 @@ test("a service outage is different from a reachable incompatible version", asyn
   };
   await accepted({ service: "7.0.0", client: { current: "7.0.0", minimum: "7.0.0" } }, "ok");
   // A later 7.x service is fine while it still accepts the bundled client.
-  await accepted({ service: "7.2.0", client: { current: "7.3.0", minimum: CLIENT_CONTRACT } }, "ok");
+  await accepted({ service: "7.3.0", client: { current: "7.3.0", minimum: CLIENT_CONTRACT } }, "ok");
   // The last service before the word "handle" has other routes, fields and tool actions.
   await accepted({ service: "6.0.0", client: { current: "6.7.0", minimum: "6.2.0" } }, "service_old");
   await accepted({ service: "4.1.0", client: { current: "3.1.0", minimum: "3.1.0" } }, "service_old");

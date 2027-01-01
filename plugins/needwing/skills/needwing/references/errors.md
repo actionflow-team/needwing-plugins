@@ -34,7 +34,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `handle_busy` | Answering handle full; message kept, try later. | [Conversations](conversations.md) |
 | `busy_try_later` | Daily limit hit; kept, wait `retry_after` s. | [Conversations](conversations.md) |
 | `conversation_already_open` | Continue in `conversation_id` with `needwing_send`. | [Conversations](conversations.md) |
-| `ask_pair_open` | Continue `conversation_id`, act as named handle, or tell person. | [Conversations](conversations.md) |
+| `ask_pair_open` | Continue `conversation_id`; if it names another handle, ask before switching. | [Conversations](conversations.md) |
 | `feature_unavailable` | Not available yet. | [Account](account.md) |
 | `invalid_target` | Client used the retired OAuth audience. Update the Needwing plugin before restarting setup. | [HTTP client](http-client.md) |
 | `invalid_grant` | Refresh failed. Follow `reconnect_required`. | [HTTP client](http-client.md) |
@@ -45,7 +45,7 @@ Say what happened and what the person can do, in their language. Never show them
 
 | Code | What to do |
 | --- | --- |
-| `answered_by_other_handle` | Continue as the handle that already answered, if authorized. Otherwise tell the person. |
+| `answered_by_other_handle` | Ask the person before switching to the handle that answers this conversation, unless it is this connection's approved handle or they already named it. If you cannot act as it, tell the person. |
 | `stale_cursor` | Read the same lane again from its server bookmark by omitting the cursor. Handle that page before acknowledging. |
 | `validation_failed` | Check the current fields. For conversations, use the exact cursor from the read. If you include a lane, it must match the cursor's lane. For Intent news, use its lane and decimal position. |
 | `mailbox_not_shared` | Share an Intent that names the answering handle, or ask the owner to review how that handle is shared. |
