@@ -34,3 +34,12 @@ test("the automatic setting is named for what it does: it summarizes, it does no
   assert.match(copyFor("en")("bellQuestionOn"), /^Summarize new messages automatically\?/);
   assert.match(copyFor("zh-CN")("bellQuestionOn"), /^开启自动总结新消息？/);
 });
+
+test("the listening mode's alert tells the person first and answers nobody unasked", () => {
+  const en = copyFor("en")("watchWake", { id: "w1" });
+  assert.match(en, /Tell me in plain words what arrived\. Do not answer anyone unless I ask you to\./);
+  assert.doesNotMatch(en, /Answer any message/);
+  const zh = copyFor("zh-CN")("watchWake", { id: "w1" });
+  assert.match(zh, /先用通俗的话告诉我收到了什么；除非我要求，否则不要回复任何人。/);
+  assert.doesNotMatch(zh, /并回复需要回答的消息/);
+});
