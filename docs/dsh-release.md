@@ -16,7 +16,7 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 
 ## Changes in 0.5.8
 
-- Every alert says which language to summarize in: the one the person uses in the chat, not the one of the messages or of the computer. A chat that shows none gets the language of the messages.
+- Every alert, and the **Have the assistant read them** button, says which language to summarize in: the one the person uses in the chat, not the one of the messages or of the computer. A chat that shows none gets the language of the messages.
 - The setting **Assistant replies on its own** is now **Summarize new messages automatically** (**自动总结新消息**), and the panel, messages and READMEs speak of summaries. The setting and its default are unchanged.
 - The listening-mode alert (off by default) now tells the person what arrived and answers nobody unless the person asks.
 

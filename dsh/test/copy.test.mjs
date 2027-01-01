@@ -14,7 +14,7 @@ test("every alert ends with the rule for the summary's language, whatever langua
   };
   for (const [locale, rule] of Object.entries(rules)) {
     const copy = copyFor(locale);
-    for (const key of ["bellPrompt", "bellOne", "bell", "watchWake"]) {
+    for (const key of ["guiRead", "bellPrompt", "bellOne", "bell", "watchWake"]) {
       assert.equal(lastLine(copy(key, { what: "1", readStep: "R", ackStep: "A", count: 3, id: "w1" })), rule, `${locale} ${key}`);
     }
   }
