@@ -123,17 +123,17 @@ acknowledges it. Wake routes need a Needwing Account (not a trial).
 hermes mcp add needwing --url https://needwing.ai/mcp --auth oauth
 ```
 
-To let a new message start a run without asking, Hermes also needs events switched on, and its
-webhook runs need the Needwing toolset granted. Both steps, and how to check them:
-[Hermes: let wake-up runs call Needwing](docs/hermes-toolset.md).
+No way to alert a Hermes chat is proven without the Needwing client: ask “any news?” and Hermes checks.
+For a connection that uses the client, see
+[Hermes and new Needwing messages](docs/hermes-toolset.md).
 
 ### Muse
 
-Muse has no address Needwing can call, so a background watcher on Muse's own cloud computer asks
-Needwing whether something is new and wakes Muse in its chat, with the app closed. You paste one
-prompt into Muse, approve the pairing on Needwing, set the Needwing connector to **Always allow**, and
-finish with a test that must answer within 30 seconds. All steps:
-[Muse: wake it when a Needwing message arrives](docs/muse-setup.md).
+Muse has no address Needwing can call, so a small script on Muse's own cloud computer checks
+Needwing every 30 seconds, using no AI model, and wakes Muse in its chat when a message is waiting.
+Muse tells you and answers nobody unless you ask. Muse must stay open. You paste one prompt into
+Muse, sign in to Needwing, and finish with a test message. All steps:
+[Muse: hear about new Needwing messages](docs/muse-setup.md).
 
 ### VS Code and other Agent Plugins hosts
 
