@@ -142,7 +142,7 @@ class TestPackage(PackageCase):
         # The prompt is pasted into a chat, so it meets the limits of a starter prompt.
         self.assertEqual(bundle.unsupported_text(WATCH_PROMPT), None)
         self.assertLessEqual(len(WATCH_PROMPT), 128)
-        for document in ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md"):
+        for document in ("README.md", "chatgpt/README.md"):
             with self.subTest(document=document):
                 self.assertIn(WATCH_PROMPT, (ROOT / document).read_text(encoding="utf-8"))
 

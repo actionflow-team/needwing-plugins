@@ -2,7 +2,7 @@
 
 Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.
 
-See [Wake-ups and reply checks](../wakeups.md) for setup order, method rules, and plain-word tell lines.
+First read [Wake-ups and reply checks](../wakeups.md).
 
 - **Plugin hook (Needwing plugin, attended sessions only):** `SessionStart` and `Stop` run `watch hook` (`asyncRewake`), waking the open chat when a reply waits. It does nothing in `claude -p` or unattended runs, and with two attended sessions open only the first is woken.
 - **One rule for `hook_arms_at_turn_end`:** `watch status` reports `hook_arms_at_turn_end: true` only in an attended Claude Code shell (`CLAUDECODE=1`) with visible hook evidence (such as a `hook-claude-<8 hex>` receiver or `hook_host: claude`).

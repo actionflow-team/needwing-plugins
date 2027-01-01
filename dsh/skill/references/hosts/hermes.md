@@ -2,7 +2,15 @@
 
 Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.
 
-See [Wake-ups and reply checks](../wakeups.md) for setup order, method rules, and plain-word tell lines.
+First read [Wake-ups and reply checks](../wakeups.md).
+
+## Hermes on MCP only (no Needwing client)
+
+**Do not search this computer.** An MCP connection installs no client, key or watcher.
+
+No way to alert this chat is proven without the client: say so plainly, set nothing up, and check when asked (“Ask me ‘any news?’ and I'll look.”).
+
+## With the Needwing client
 
 - **Background watch gate (no cron, gateway, service, config edit, or key copy):** a saved sign-in with a watch key (`auth login` with “Wake it” ticked) is enough; install nothing, set up no server, and change no config. An optional MCP connector needs a long `--connect-timeout` (600) so the person can sign in.
 - **Start:** with your terminal tool, run `python3 <client> watch gate --max-seconds 86000` with `background: true` and `notify_on_complete: true` (`<client>` is the real path; no `nohup`, no `&`, do not poll). Works only while the Hermes chat (classic CLI or TUI) is open.

@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.2.2"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.5"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -1962,8 +1962,11 @@ class Client:
                 if details.get("waiting_for_approval") is True:
                     extras["waiting_for_approval"] = True
                 holder = details.get("held_by_handle")
-                if isinstance(holder, dict) and isinstance(holder.get("name"), str) and 0 < len(holder["name"]) <= HANDLE_NAME_MAX and holder["name"].isprintable():
-                    extras["held_by_handle"] = {"name": holder["name"]}
+                if isinstance(holder, dict):
+                    name = holder.get("name")
+                    extras["held_by_handle"] = {"name": name if isinstance(name, str) and 0 < len(name) <= HANDLE_NAME_MAX and name.isprintable() else None}
+                if details.get("held_by_person") is True:
+                    extras["held_by_person"] = True
                 listed_handles = details.get("handles")
                 if isinstance(listed_handles, list):
                     safe_handles = [{"id": item["id"], "name": item["name"] if isinstance(item.get("name"), str) and item["name"].isprintable() else ""}
@@ -2500,15 +2503,22 @@ class Client:
             ("`heard_here` true (also when `state` is `none`: a running wait or subscription): it works, so say that replies will wake this host by it. `kind` `watch_receiver` and `active` with `held` null: a watcher tells the person, on the device its `next` names; it wakes this host only when " +
                 cli("watch status") + " here shows it running, otherwise say which device and promise nothing for this host."),
             "`active` but `held` names a reason (for example `cap`: a daily cap is used up): it is set up, but Needwing is holding its rings for now, so it wakes nobody. Say that replies are on hold for now, and promise nothing from it.",
-            ("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and say they can ask you to resume it (" +
-                cli("--handle ID wake resume") + ")."),
+            ("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and follow its `next`. Only when `next` offers a resume may they ask you for it (" +
+                cli("--handle ID wake resume") + "); one that another app set up is not yours to resume."),
             "`pending`: it is still being set up. Follow its `next`, tell the person so, and promise nothing until it reads `active`.",
             ("`idle`: the paired device is not running. Tell the person so, promise nothing, and say they can start it, or ask you to check (" +
                 cli("--handle ID inbox read --lane opener") + " or " + cli("--handle ID inbox read --lane answerer") + ")."),
             ("A wake-up that is held, paused, being set up or idle wakes nobody now. For those, do what the status's `timed_check` says: `needed: true` means an answer is pending and nothing else wakes you, so go to the lines that start with “Reply check” and set the check up as if no wake-up were set up; `needed: false` means set up nothing more, and say the person can ask you to check (" +
                 cli("--handle ID inbox read --lane opener") + " or " + cli("--handle ID inbox read --lane answerer") + ")."),
+            ("Muse: skip the preset and timed fallback even if a watch key was saved. Offer one background script before choosing a frequency. "
+             "Use Muse’s own confirmation once. Explain that polling uses no model tokens, handling new items can use tokens, and a scheduled model run costs tokens even when silent. "
+             "Use the existing connection. Through MCP call needwing_inbox with counts_only true every 30 seconds by default. "
+             "With only this saved client, verify the same account before each check and run " + cli("--handle ID inbox read --lane opener") +
+             " for replies, other permitted lanes only as requested. Never acknowledge from the script. "
+             "Wake this chat only for unseen items the person requested. For “every minute”, change the script interval to 60 seconds. "
+             "Verify it works before promising alerts or replacing a matching job at their request. If unavailable or declined, offer manual checks. Stop here on Muse."),
             *Client.watcher_guidance(watch, watch_refused),
-            "Reply check, only when none is set up or the status says `timed_check.needed` is true: on a host with no faster way (no watcher, plugin, MCP Events or background wait), after the account read confirms the account, set up the Needwing match and reply check yourself with the host scheduler: every 2 hours, or at an interval or local time the person chooses. Reuse a matching routine, preserve its chosen cadence, and remember a decline.",
+            "Reply check, only when none is set up or the status says `timed_check.needed` is true (never on Muse): on a host with no faster way (no watcher, plugin, MCP Events or background wait), after the account read confirms the account, set up the Needwing match and reply check yourself with the host scheduler: every 2 hours, or at an interval or local time the person chooses. Reuse a matching routine, preserve its chosen cadence, and remember a decline.",
             ("Bind the routine to this state directory and the account id from " + cli("account view") + ". Every run checks that id before reading replies or tracked research. If it differs or cannot be verified, stop and tell the person."),
             "Read posted Intents with inbox read --lane intent_requester and intent read; keep their positions separate from conversation replies. A final research result is not an ongoing matching request. The check never creates, renews or retries requests.",
             "It is read-only and notifies only for new information. Promise later notifications only after the host confirms the check is enabled.",
@@ -5829,15 +5839,24 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
                     "Ask which one, by name, only when there are several and no choice is known. Never pick one yourself or create one without their yes.")]
     if code == "ask_pair_open" and payload.get("waiting_for_approval") is True:
         return ["Nothing was sent: this account already asked about that Intent, and the request waits for the owner's approval (up to 7 days). Do not send or ask again; tell the person it is waiting."]
+    if code == "ask_pair_open" and payload.get("held_by_person") is True:
+        return ["Nothing was sent: the person already has an open conversation with that side, which they opened on the Needwing website. Only they can continue or end it there. Tell them; do not open another one."]
     if code in {"conversation_already_open", "ask_pair_open"}:
-        lines = ["Nothing was sent: this handle already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation. If it is about an Intent, name the Intent in it."]
+        holder = payload.get("held_by_handle")
+        sibling = isinstance(holder, dict)
+        named = holder["name"] if sibling and isinstance(holder.get("name"), str) else "that handle"
+        lines = ["Nothing was sent: " + ("another handle of this account" + (" (" + named + ")" if named != "that handle" else "") if sibling else "this handle") + " already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation. If it is about an Intent, name the Intent in it."]
         if isinstance(payload.get("conversation_id"), str):
             lines.append(("Continue it: " + cli("conversation read --conversation-id " + payload["conversation_id"] + " --wait-seconds 60") + " to read it, " +
                              cli("conversation send --conversation-id " + payload["conversation_id"] + " --message-file FILE") + " to add to it, or " +
                              cli("conversation close --conversation-id " + payload["conversation_id"]) + " only if the person wants it ended."))
-        holder = payload.get("held_by_handle")
-        if isinstance(holder, dict) and isinstance(holder.get("name"), str):
-            lines.append(("Another handle of this account (" + holder["name"] + ") holds that conversation. Ask the person whether to continue as that handle (--handle), or leave it."))
+        # A next step that names no way to act as that handle (a built-in one): only the person can go on there, so its words replace ours.
+        steps = [step for step in payload.get("next") or () if isinstance(step, dict) and step.get("action") == "ask_person"
+                 and isinstance(step.get("hint"), str) and "Needwing-Handle" not in step["hint"]]
+        if sibling and steps:
+            lines.append(steps[0]["hint"])
+        elif sibling:
+            lines.append("Ask the person before continuing as " + named + " (--handle), unless they already named it or this connection was approved as it (connection.handle in " + cli("account view") + ").")
         return lines
     if code == "handle_busy":
         return ["That handle is busy right now (it has no free place for a new conversation). Nothing was sent. Try again later, or choose another Intent; your own limits are not the cause."]
@@ -5940,7 +5959,15 @@ WATCH_QUEUE_MISSING = re.compile(r"unrecognized subcommand", re.IGNORECASE)
 # `codex queue --resume` found no loaded chat and no background service: the message is queued, and runs when the person reopens the chat.
 WATCH_QUEUE_DEFERRED = re.compile(r"queued,? but could not resume", re.IGNORECASE)
 WATCH_PAUSED_RETRY_SECONDS = 10  # a paused handle's arrival is asked for again this often (a pause clears when the handle reads its inbox); well inside the service's 30 s offer
+WATCH_READING_GRACE_SECONDS = 30  # work that was read but not acknowledged gets this long to be acknowledged before a recovery run is asked for: the reader may still be at it
+WATCH_READING_ASK_SECONDS = 3  # and meanwhile the service is asked again this often: "already handled" may be about the ring before this arrival, whose own ring is offered for 30 s only
+WATCH_ASK_AGAIN_HOLDS = ("paused", "reading")  # holds that end by asking the service again, not by giving the arrival up
 WATCH_DEFERRED_HOLD_SECONDS = 6 * 3600  # no new ring is taken for a handle whose hand-over waits for a closed chat, until it has read or this long
+
+
+def watch_leftover_text(handle):
+    """The line of a recovery: nothing new arrived, so it must not read like a new reply."""
+    return "earlier Needwing items for handle " + handle + " are still unacknowledged (nothing new arrived): read what is left and acknowledge it"
 
 
 def watch_task_text(handle, wake_id):
@@ -6575,7 +6602,7 @@ class Watcher:
         is left out of the wire cursor when `asking` (the dispatching loop, which asks for it now); other loops keep it held."""
         cursor, soonest, now = dict(self.record["cursor"]), None, time.monotonic()
         for handle, hold in self.holds.items():
-            if hold["kind"] != "paused" or (asking and hold["until"] <= now):
+            if hold["kind"] not in WATCH_ASK_AGAIN_HOLDS or (asking and hold["until"] <= now):
                 continue
             cursor[handle] = hold["cursor"]
             if hold["until"] > now:
@@ -6602,9 +6629,9 @@ class Watcher:
             return None
         return items
 
-    def hold(self, handle, kind, until, cursor, session=None):
-        """Hold the ring of one handle (see `Watcher.holds`) and show it in the status."""
-        self.holds[handle] = {"kind": kind, "until": until, "cursor": cursor, "session": session}
+    def hold(self, handle, kind, until, cursor, session=None, ends=None):
+        """Hold the ring of one handle (see `Watcher.holds`) and show it in the status. `ends`: when the grace of a `reading` hold is over."""
+        self.holds[handle] = {"kind": kind, "until": until, "cursor": cursor, "session": session, "ends": ends}
         self.note_holds()
 
     def release(self, handle):
@@ -6636,7 +6663,7 @@ class Watcher:
                 if not item["has_unacked"]:
                     del self.holds[handle]
                     moved = True
-                elif hold["kind"] == "paused":
+                elif hold["kind"] in WATCH_ASK_AGAIN_HOLDS:
                     if item["cursor"] != hold["cursor"]:
                         del self.holds[handle]  # a newer arrival: asked for at once (its item is changed)
                         moved = True
@@ -6722,14 +6749,14 @@ class Watcher:
     def held(self, item):
         """True while a ring for this handle is not taken: its last hand-over was queued (`queued`, for a minute; `deferred`, into a closed
         chat, which reads the inbox when it is reopened), so another ring would only queue a second message into the same chat; or it is
-        paused and its next ask is not due. `reconcile` (every snapshot) has already ended a hold that was read, expired or newer."""
+        paused, or was read and may still be acknowledged (`reading`), and its next ask is not due. `reconcile` (every snapshot) has already ended a hold that was read, expired or newer."""
         hold = self.holds.get(item["handle"])
-        return hold is not None and (hold["kind"] != "paused" or time.monotonic() < hold["until"])
+        return hold is not None and (hold["kind"] not in WATCH_ASK_AGAIN_HOLDS or time.monotonic() < hold["until"])
 
     def ask_due(self):
-        """True while a paused hold is due to be asked for again: the dispatching loop asks at once (its reserve sleeps if it fails)."""
+        """True while a paused or reading hold is due to be asked for again: the dispatching loop asks at once (its reserve sleeps if it fails)."""
         now = time.monotonic()
-        return any(hold["kind"] == "paused" and hold["until"] <= now for hold in self.holds.values())
+        return any(hold["kind"] in WATCH_ASK_AGAIN_HOLDS and hold["until"] <= now for hold in self.holds.values())
 
     def unread(self, handle):
         """After a woken run: does the handle still hold unacknowledged work? True or False as the watch says, None when it cannot say."""
@@ -6807,6 +6834,7 @@ class Watcher:
         if not self.reload():
             return self.ended()  # the key was marked pending, replaced or removed during the ask: a grant is not delivered
         decision = answer.get("decision")
+        earlier = self.holds.get(item["handle"])
         if decision != "paused":
             self.release(item["handle"])  # a decision other than "paused" ends a pause hold
         if decision == "grant":
@@ -6818,7 +6846,16 @@ class Watcher:
         if decision == "already_handled":
             if item["has_unacked"] and self.record["recovered"].get(item["handle"]) != item["cursor"]:
                 # Something read the ring and left work behind. One recovery run, without a wake id, reads what is left (wakeups.md
-                # "Drain, then move the cursor"); the next time the same arrival is already handled, the cursor moves.
+                # "Drain, then move the cursor"); the next time the same arrival is already handled, the cursor moves. A reader needs a
+                # moment between its read and its acknowledgement, so the run is asked for only when the work is still there after it.
+                # The answer can also be about the ring before this arrival, still open after its read: the service is asked again
+                # meanwhile, and grants this arrival's own ring as soon as it is offered.
+                now = time.monotonic()
+                same = earlier is not None and earlier["kind"] == "reading" and earlier["cursor"] == item["cursor"]
+                ends = earlier["ends"] if same else now + WATCH_READING_GRACE_SECONDS
+                if now < ends:
+                    self.hold(item["handle"], "reading", min(ends, now + WATCH_READING_ASK_SECONDS), item["cursor"], ends=ends)
+                    return None
                 self.mark_recovered(item["handle"], item["cursor"], used)
                 return {**event, "event": "recover"}
             if item["has_unacked"]:
@@ -7606,6 +7643,8 @@ class WatchCommand:
         if event is None:
             return 0
         line = "a Needwing reply is waiting for handle " + event["handle"]
+        if event["event"] == "recover":
+            line = watch_leftover_text(event["handle"])
         if event.get("wake_id"):
             line += " (wake_id " + event["wake_id"] + ")"
         print(line, file=sys.stderr, flush=True)
@@ -7629,7 +7668,8 @@ class WatchCommand:
             news = None
             self.listen_reason = "error"
         if news is not None:
-            print("Needwing: something is waiting for handle " + news["handle"] + (" (wake_id " + news["wake_id"] + ")" if news.get("wake_id") else "") + ".")
+            print("Needwing: " + (watch_leftover_text(news["handle"]) if news["event"] == "recover" else
+                                  "something is waiting for handle " + news["handle"] + (" (wake_id " + news["wake_id"] + ")" if news.get("wake_id") else "")) + ".")
         reason = "waiting" if news is not None else self.listen_reason
         print(json.dumps({"wakeAgent": news is not None, "reason": reason, "rearm": reason in ("waiting", "timeout", "replaced")}), flush=True)
         return 0

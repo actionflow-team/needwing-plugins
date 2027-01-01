@@ -1,9 +1,9 @@
 """The hand-written guides state what the Needwing service does now.
 
 From the final review of the agent push: wake routes need an Account (the Limited and Verified
-levels are retired), the ChatGPT listing names the one server setting of the service's submission
-pack (af-project `docs/openai-app-submission.md`) and its read-only review cases, and a Hermes
-grant is checked with a real message because a healthy route has no test button.
+levels are retired), and the ChatGPT listing names the one server setting of the service's
+submission pack (af-project `docs/openai-app-submission.md`) and its read-only review cases. For
+Hermes they say only what the service's Hermes guide says: no alert is proven without the client.
 
   python3 -m unittest discover -s tests -v
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # The guides that say who can use wake routes.
-GUIDES = ("README.md", "chatgpt/README.md", "docs/hermes-toolset.md", "docs/muse-setup.md")
+GUIDES = ("README.md", "chatgpt/README.md", "docs/muse-setup.md")
 ACCOUNT = "a Needwing Account (not a trial)"
 # The two levels as the guides named them: in a sentence ("Limited or Verified level",
 # "Verified accounts") and as rows of the README's level table.
@@ -58,12 +58,14 @@ class TestChatgptListing(unittest.TestCase):
                 self.assertNotRegex(guide(name), r"NEEDWING_PUSH_OPENAI_APPS_CHALLENGE\s*=\s*\S")
 
 
-class TestHermesGrantCheck(unittest.TestCase):
-    def test_the_grant_is_checked_with_a_real_message(self):
-        verify = guide("docs/hermes-toolset.md").split("## 5. Verify", 1)[1]
-        self.assertNotIn("Run the test on the Needwing page", verify)
-        self.assertIn("real message", verify)
-        self.assertIn("another Needwing account", verify)
+class TestHermesAlerts(unittest.TestCase):
+    def test_no_alert_is_promised_without_the_client(self):
+        sentence = "No way to alert a Hermes chat is proven without the Needwing client"
+        readme = guide("README.md").split("### Hermes", 1)[1].split("### ", 1)[0]
+        for name, text in (("README.md", readme), ("docs/hermes-toolset.md", guide("docs/hermes-toolset.md"))):
+            with self.subTest(document=name):
+                self.assertIn(sentence, text)
+                self.assertNotRegex(text, r"(?i)\bevents\b|webhook|start a run|runs? (should )?start")
 
 
 class TestMuseWaysIn(unittest.TestCase):
