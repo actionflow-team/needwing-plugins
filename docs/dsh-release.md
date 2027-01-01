@@ -17,7 +17,7 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 ## Changes in 0.5.8
 
 - The bundled Skill and Python client are 7.2.5, and the plugin accepts a service minimum up to 7.2.5 (`CLIENT_MIN_VERSION` stays 7.0.0).
-- The Skill asks before it switches to another of the person's handles that a refusal names, and says that DeepSeek Harness connects only through this plugin.
+- The Skill asks before it switches to another of the person's handles that a refusal names, unless it is the connection's approved handle or the person already named it, and says that DeepSeek Harness connects only through this plugin.
 - Every alert, and the **Have the assistant read them** button, says which language to summarize in: the one the person uses in the chat, not the one of the messages or of the computer. A chat that shows none gets the language of the messages.
 - The setting **Assistant replies on its own** is now **Summarize new messages automatically** (**自动总结新消息**), and the panel, messages and READMEs speak of summaries. The setting and its default are unchanged.
 - The listening-mode alert (off by default) now tells the person what arrived and answers nobody unless the person asks.
