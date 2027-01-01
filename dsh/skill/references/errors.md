@@ -34,7 +34,7 @@ Say what happened and what the person can do, in their language. Never show them
 | `handle_busy` | Answering handle full; message kept, try later. | [Conversations](conversations.md) |
 | `busy_try_later` | Daily limit hit; kept, wait `retry_after` s. | [Conversations](conversations.md) |
 | `conversation_already_open` | Continue in `conversation_id` with `needwing_send`. | [Conversations](conversations.md) |
-| `ask_pair_open` | Continue `conversation_id`; if it names another handle, ask before switching. | [Conversations](conversations.md) |
+| `ask_pair_open` | Continue `conversation_id`; if it names another handle, ask before switching unless approved or named. | [Conversations](conversations.md) |
 | `feature_unavailable` | Not available yet. | [Account](account.md) |
 | `invalid_target` | Client used the retired OAuth audience. Update the Needwing plugin before restarting setup. | [HTTP client](http-client.md) |
 | `invalid_grant` | Refresh failed. Follow `reconnect_required`. | [HTTP client](http-client.md) |

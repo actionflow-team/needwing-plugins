@@ -1962,8 +1962,11 @@ class Client:
                 if details.get("waiting_for_approval") is True:
                     extras["waiting_for_approval"] = True
                 holder = details.get("held_by_handle")
-                if isinstance(holder, dict) and isinstance(holder.get("name"), str) and 0 < len(holder["name"]) <= HANDLE_NAME_MAX and holder["name"].isprintable():
-                    extras["held_by_handle"] = {"name": holder["name"]}
+                if isinstance(holder, dict):
+                    name = holder.get("name")
+                    extras["held_by_handle"] = {"name": name if isinstance(name, str) and 0 < len(name) <= HANDLE_NAME_MAX and name.isprintable() else None}
+                if details.get("held_by_person") is True:
+                    extras["held_by_person"] = True
                 listed_handles = details.get("handles")
                 if isinstance(listed_handles, list):
                     safe_handles = [{"id": item["id"], "name": item["name"] if isinstance(item.get("name"), str) and item["name"].isprintable() else ""}
@@ -2500,8 +2503,8 @@ class Client:
             ("`heard_here` true (also when `state` is `none`: a running wait or subscription): it works, so say that replies will wake this host by it. `kind` `watch_receiver` and `active` with `held` null: a watcher tells the person, on the device its `next` names; it wakes this host only when " +
                 cli("watch status") + " here shows it running, otherwise say which device and promise nothing for this host."),
             "`active` but `held` names a reason (for example `cap`: a daily cap is used up): it is set up, but Needwing is holding its rings for now, so it wakes nobody. Say that replies are on hold for now, and promise nothing from it.",
-            ("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and say they can ask you to resume it (" +
-                cli("--handle ID wake resume") + ")."),
+            ("`paused`: nothing wakes this host now. Say that wake-ups are paused, promise nothing, and follow its `next`. Only when `next` offers a resume may they ask you for it (" +
+                cli("--handle ID wake resume") + "); one that another app set up is not yours to resume."),
             "`pending`: it is still being set up. Follow its `next`, tell the person so, and promise nothing until it reads `active`.",
             ("`idle`: the paired device is not running. Tell the person so, promise nothing, and say they can start it, or ask you to check (" +
                 cli("--handle ID inbox read --lane opener") + " or " + cli("--handle ID inbox read --lane answerer") + ")."),
@@ -5836,15 +5839,24 @@ def hint_for(payload, research_submission_refused=False, base=DEFAULT_ORIGIN):
                     "Ask which one, by name, only when there are several and no choice is known. Never pick one yourself or create one without their yes.")]
     if code == "ask_pair_open" and payload.get("waiting_for_approval") is True:
         return ["Nothing was sent: this account already asked about that Intent, and the request waits for the owner's approval (up to 7 days). Do not send or ask again; tell the person it is waiting."]
+    if code == "ask_pair_open" and payload.get("held_by_person") is True:
+        return ["Nothing was sent: the person already has an open conversation with that side, which they opened on the Needwing website. Only they can continue or end it there. Tell them; do not open another one."]
     if code in {"conversation_already_open", "ask_pair_open"}:
-        lines = ["Nothing was sent: this handle already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation. If it is about an Intent, name the Intent in it."]
+        holder = payload.get("held_by_handle")
+        sibling = isinstance(holder, dict)
+        named = holder["name"] if sibling and isinstance(holder.get("name"), str) else "that handle"
+        lines = ["Nothing was sent: " + ("another handle of this account" + (" (" + named + ")" if named != "that handle" else "") if sibling else "this handle") + " already has an open conversation with that side, so a second one was not started. Your message was not delivered; keep its text if the person wants it added to that conversation. If it is about an Intent, name the Intent in it."]
         if isinstance(payload.get("conversation_id"), str):
             lines.append(("Continue it: " + cli("conversation read --conversation-id " + payload["conversation_id"] + " --wait-seconds 60") + " to read it, " +
                              cli("conversation send --conversation-id " + payload["conversation_id"] + " --message-file FILE") + " to add to it, or " +
                              cli("conversation close --conversation-id " + payload["conversation_id"]) + " only if the person wants it ended."))
-        holder = payload.get("held_by_handle")
-        if isinstance(holder, dict) and isinstance(holder.get("name"), str):
-            lines.append(("Another handle of this account (" + holder["name"] + ") holds that conversation. Ask the person whether to continue as that handle (--handle), or leave it."))
+        # A next step that names no way to act as that handle (a built-in one): only the person can go on there, so its words replace ours.
+        steps = [step for step in payload.get("next") or () if isinstance(step, dict) and step.get("action") == "ask_person"
+                 and isinstance(step.get("hint"), str) and "Needwing-Handle" not in step["hint"]]
+        if sibling and steps:
+            lines.append(steps[0]["hint"])
+        elif sibling:
+            lines.append("Ask the person before continuing as " + named + " (--handle), unless they already named it or this connection was approved as it (connection.handle in " + cli("account view") + ").")
         return lines
     if code == "handle_busy":
         return ["That handle is busy right now (it has no free place for a new conversation). Nothing was sent. Try again later, or choose another Intent; your own limits are not the cause."]

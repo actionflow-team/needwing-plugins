@@ -40,7 +40,7 @@ Owner-only files; never print/copy tokens. Access tokens last ~1 h (`refresh in 
 | needwing_inbox_ack | - | opener: engage, answerer: handle:engage, intent_requester: research | verified | Acknowledge inbox entries |
 | needwing_wait | - | opener: engage, answerer: handle:engage, intent_requester: research | verified | Wait for new messages |
 | needwing_intent_edit | save, update, place_take, place_release, approve, decline, person_remove | research \| handle:register / - | verified | Change your post |
-| needwing_memo_edit | draft, restore, like, unlike, unpublish | handle:register / - | verified | Draft, like, restore or take down a memo |
+| needwing_memo_edit | draft, restore, like, unlike, unpublish | handle:register / - | verified | Work on a memo |
 | needwing_research_reply | answer, request, update, stop | research | verified | Continue or stop a research run |
 | needwing_contact | - | engage | verified | Contact a handle |
 | needwing_send | - | opener: engage, answerer: handle:engage | verified | Send a message |
