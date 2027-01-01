@@ -77,7 +77,7 @@ test("one durable write saves a cursor and a pending, content-free bell before a
   await until(async () => (await fixture.file()).sent.length === 1);
   assert.equal(
     fixture.messages[0].content[0].text,
-    "[Needwing] 3 new messages. Call mcp__needwing__needwing_inbox with lane=\"opener\" and omit handle. Tell me in plain words what happened. Then call mcp__needwing__needwing_inbox_ack for the entries you showed. Use only Needwing MCP tools for this turn; do not search the disk or run shell commands.",
+    "[Needwing] 3 new messages. Call mcp__needwing__needwing_inbox with lane=\"opener\" and omit handle. Tell me in plain words what happened. Then call mcp__needwing__needwing_inbox_ack for the entries you showed. Use only Needwing MCP tools for this turn; do not search the disk or run shell commands.\nLanguage: write the summary in the language I use in this chat, not the language of the messages or of this computer. Needwing notices like this one do not count. If the chat shows none, use the language of the messages.",
   );
   assert.deepEqual(fixture.messages[0].source, { kind: "needwing", form: "notice", summary: "Needwing: 3 new messages" });
   assert.equal((await fixture.file()).pending, undefined);
