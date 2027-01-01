@@ -589,10 +589,10 @@ test("the shipped sign-in dialog rounds the server deadline up in both languages
   }
 });
 
-test("the connected dialog says automatic replies are on, with the cap and where to turn them off", async () => {
+test("the connected dialog says automatic summaries are on, with the cap and where to turn them off", async () => {
   for (const [language, connect, on, off] of [
-    ["en", "Connect Needwing", "Assistant replies on its own is on (up to 6 an hour). Turn it off in the Needwing panel.", /Assistant replies on its own/],
-    ["zh", "连接 Needwing", "「助手自动回复」已开启（每小时最多 6 次）。可在 Needwing 面板里关闭。", /助手自动回复/],
+    ["en", "Connect Needwing", "“Summarize new messages automatically” is on (up to 6 an hour). Turn it off in the Needwing panel.", /Summarize new messages automatically/],
+    ["zh", "连接 Needwing", "「自动总结新消息」已开启（每小时最多 6 次）。可在 Needwing 面板里关闭。", /自动总结新消息/],
   ]) {
     for (const autoReply of [true, false]) {
       const client = await shippedClient({ language, fetch: () => Promise.resolve(Response.json({})) });

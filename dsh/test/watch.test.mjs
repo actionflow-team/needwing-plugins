@@ -368,7 +368,7 @@ test("a fenced receiver stays quiet and does not fall back to ringing on its own
   assert.match(fixture.controller.statusLine() ?? "", /Another computer/);
 });
 
-test("the hourly cap of automatic replies still holds", async (t) => {
+test("the hourly cap of automatic summaries still holds", async (t) => {
   let n = 0;
   const svc = service(t, {
     watches: [() => json({ handles: [state(A, true, `${++n}.1`)] })],

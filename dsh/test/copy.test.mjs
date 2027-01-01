@@ -1,7 +1,8 @@
 // The texts people and models read: rules that must stay in them.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { copyFor } from "../lib/copy.js";
+import { copyFor, copyKeys } from "../lib/copy.js";
 
 const lastLine = (text) => text.split("\n").at(-1);
 
@@ -17,4 +18,19 @@ test("every alert ends with the rule for the summary's language, whatever langua
       assert.equal(lastLine(copy(key, { what: "1", readStep: "R", ackStep: "A", count: 3, id: "w1" })), rule, `${locale} ${key}`);
     }
   }
+});
+
+test("the automatic setting is named for what it does: it summarizes, it does not answer people", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const shown = [
+    ...["en", "zh-CN"].flatMap((locale) => copyKeys().map((key) => copyFor(locale)(key))),
+    ...["../client/client.js", "../src/index.ts", "../README.md", "../README.zh.md"].map(read),
+  ].join("\n");
+  assert.doesNotMatch(shown, /replies on its own|automatic (assistant )?repl|auto-reply|reply automatically|自动回复|自动发起回复/i);
+  for (const [path, label] of [["../client/client.js", "auto: 'Summarize new messages automatically'"], ["../client/client.js", "auto: '自动总结新消息'"],
+    ["../README.md", "**Summarize new messages automatically**"], ["../README.zh.md", "「自动总结新消息」"]]) {
+    assert.ok(read(path).includes(label), `${path} names ${label}`);
+  }
+  assert.match(copyFor("en")("bellQuestionOn"), /^Summarize new messages automatically\?/);
+  assert.match(copyFor("zh-CN")("bellQuestionOn"), /^开启自动总结新消息？/);
 });

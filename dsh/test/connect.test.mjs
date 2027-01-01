@@ -448,8 +448,8 @@ test("both locales give an inbox alert in plain language and keep sign-in codes 
 });
 
 test("both bell consent prompts disclose the model turn and hourly cap", () => {
-  assert.match(copyFor("en")("finishSetup"), /Each alert starts a new reply, up to six per hour\./);
-  assert.match(copyFor("zh-CN")("finishSetup"), /每次提醒都会发起一次新回复，每小时最多六次/);
+  assert.match(copyFor("en")("finishSetup"), /Each alert starts a new summary, up to six per hour\./);
+  assert.match(copyFor("zh-CN")("finishSetup"), /每次提醒都会发起一次新总结，每小时最多六次/);
 });
 
 test("a consumed device grant is recovered from the credential record without redeeming twice", async (t) => {
@@ -840,7 +840,7 @@ test("model bell requests wait for a host choice and a refusal never writes sett
   await until(() => request);
   assert.equal(request.agent.session.id, session);
   const [question] = request.questions;
-  assert.equal(question.question, "Turn on automatic replies? The assistant will answer new Needwing messages in this chat (at most 6 an hour).");
+  assert.equal(question.question, "Summarize new messages automatically? The assistant will summarize new Needwing messages in this chat (at most 6 an hour).");
   assert.deepEqual(question.options.map(({ label }) => label), ["Turn on", "Not now"]);
   assert.deepEqual(await settings(), original);
   respond({ answers: [{ id: question.id, selected: ["Not now"] }] });
@@ -1002,7 +1002,7 @@ test("GUI connect, read, handle selection, alerts and disconnect use the live ru
 });
 
 for (const wake of ["on", "off", null]) {
-  test(`a new connection whose approval said Wake it ${wake} ${wake === "on" ? "turns automatic replies on in that chat and says so once" : "leaves automatic replies off"}`, async (t) => {
+  test(`a new connection whose approval said Wake it ${wake} ${wake === "on" ? "turns automatic summaries on in that chat and says so once" : "leaves automatic summaries off"}`, async (t) => {
     const state = await fixture(t);
     const { agent, messages } = mockModelSignIn(state, { handles: [{ id: selected, name: "Only", is_default: true }], wake });
     await state.model("sign_in");
@@ -1015,7 +1015,7 @@ for (const wake of ["on", "off", null]) {
     agent.status = "idle";
     await until(() => messages.length === 1);
     assert.match(messages[0], /Connected/);
-    if (wake === "on") assert.match(messages[0], /Each alert starts one reply, up to six per hour/);
+    if (wake === "on") assert.match(messages[0], /Each alert starts one summary, up to six per hour/);
     else assert.doesNotMatch(messages[0], /Each alert starts/);
   });
 }
@@ -2804,7 +2804,7 @@ test("app_disconnect clears local state when the current connection is revoked, 
   assert.match(again, /BCDF-GHJK/);
 });
 
-test("live wakeStatus line in system instructions tracks Assistant replies on its own", async (t) => {
+test("live wakeStatus line in system instructions tracks the automatic summaries setting", async (t) => {
   const state = await fixture(t, "en");
   let promptText;
   state.ctx.sessionController = { resolveAgent: async () => ({ agent: { session: { id: session } } }) };
@@ -2817,12 +2817,12 @@ test("live wakeStatus line in system instructions tracks Assistant replies on it
   await state.credentials.modifyRecord(GRANT_KEY, async () => grantRecord(grantFromToken(origin, "verified", token)));
   await state.command("handle " + selected);
   await until(() => typeof promptText === "function");
-  assert.match(promptText(), /Assistant replies on its own is OFF/);
+  assert.match(promptText(), /“Summarize new messages automatically” is OFF/);
   await state.command("bell on");
-  assert.match(promptText(), /Assistant replies on its own is ON/);
+  assert.match(promptText(), /“Summarize new messages automatically” is ON/);
   assert.match(promptText(), /Do NOT say you cannot check on your own/);
   await state.command("bell off");
-  assert.match(promptText(), /Assistant replies on its own is OFF/);
+  assert.match(promptText(), /“Summarize new messages automatically” is OFF/);
 });
 
 test("onToolResult records peer_matches from Intent post/edit/read answers and suppresses duplicate inbox news", async (t) => {

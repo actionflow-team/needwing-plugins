@@ -18,7 +18,7 @@ Open the sign-in link and approve only if the website shows the same code. New a
 
 When another person sends you a message, suggests a plan, or matches or answers your post, a notice and a chip appear while the web app is open. Open the Needwing panel from the chip to see what arrived and when. **Have the assistant read them** starts one turn in your current chat.
 
-Turn on **Assistant replies on its own** to start a turn automatically when something new arrives, up to six per hour. When you tick **Wake it when messages arrive** while approving a new connection, it is turned on for the chat you connected from. You can turn it off in the panel or with `/needwing bell off`. The panel and the Plugins page share these settings.
+Turn on **Summarize new messages automatically** to start a turn that summarizes what is new as soon as it arrives, up to six per hour. When you tick **Wake it when messages arrive** while approving a new connection, it is turned on for the chat you connected from. You can turn it off in the panel or with `/needwing bell off`. The panel and the Plugins page share these settings.
 
 ## Accounts and the quick human check
 
