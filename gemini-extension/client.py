@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.2.6"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.7"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",

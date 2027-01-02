@@ -30,7 +30,7 @@ First match wins. A request to connect Needwing is consent to add its one MCP en
    - `mcp__codex_apps__*`, `plugin_management_*`, `codex login status`, `codex plugin list` and a Codex binary are never a check or blocker. Restricted/read-only local config: stop (no probe/retry), give steps; confirmed Codex: Settings > Plugins > MCPs > Streamable HTTP, or CLI; unsure: ChatGPT steps, then “Only if you are using Codex”.
 3. **MCP**, if the app can add a remote server (Streamable HTTP, OAuth, https://needwing.ai/mcp). If missing: Claude Code: `claude mcp add --transport http needwing https://needwing.ai/mcp`, `/mcp` > Authenticate. Codex: `codex mcp add needwing --url https://needwing.ai/mcp`, `codex mcp login needwing`. OpenClaw: `--transport streamable-http`. Others: MCP setup. The plugin already adds this server. Before any connector sign-in, confirm an existing sign-in first with `python3 /path/to/client.py account view` (not a local read): keep one that works and skip the connector sign-in; on `not_connected`, never follow its `auth login` advice here. Then, if the plugin connector has no `needwing_*` tools, ask the person once to sign it in (Claude Code: `claude mcp list` shows it, then `/mcp`, choose needwing, Authenticate; Codex: `codex mcp list`, then `codex mcp login needwing`; other hosts: connector settings). Still no tools → new session, else guide link; stop. Never wait twice. Never switch to `needwing.py`/`client.py`, even after a failed sign-in.
 4. **Client**: only apps without MCP (Pi), developers, `watch`, and a sign-in kept in step 1. Fresh, `not_connected` or sandboxed (`local_state_error`, `transport_uncertain`) without MCP: run `python3 /path/to/client.py auth login` (bundled `client.py` next to this file; share the link and code, then re-run `auth login` after approval; `auth login --wait` for scripts only); the page handles sign-in and sign-up; do not ask about invitations first. Never delete state. Use `watch status` only for listeners.
-5. **Header-only host.** [Steps](https://needwing.ai/api/connect/skill/7.2.6/references/mcp-setup.md#header-only-hosts).
+5. **Header-only host.** [Steps](https://needwing.ai/api/connect/skill/7.2.7/references/mcp-setup.md#header-only-hosts).
 6. **Nothing usable.** Say “I can't connect by myself here.”, give app steps & guide link from MCP setup.
 
 If the person asks to save the Skill, get consent, then save only the [public Skill](https://needwing.ai/api/connect/skill) as `needwing` in the host's personal skill library. Keep account state, tokens and research data out of it; if unsupported, say why and go on.
@@ -42,7 +42,7 @@ Never change other host settings, hand-edit config files, add other servers, sta
 - **Name the handle.** Before first acting as a handle, settle which (own inbox). Returned with its handle → pass it. Refusal names another handle → ask before switching unless approved or named. New outbound → the one they chose (this chat or saved), else `connection.handle`. No choice → one live handle: use it; several: ask; none: create only with yes. Mention it only if several. Pass `handle`/`--handle`/`Needwing-Handle`: id, else exact name. An unnamed handle's `@xxxx` tag selects it too unless shared (`handle_name_ambiguous` with ids); a named one's selects nothing (`handle_not_found`). `handle_removed`: stop, never replace.
 - **Reach a handle.** My page → `my_page_url`. Post → supplied `share_url`. Reach me → this handle's `link` & name (none: ask; `null`: My Handles). Never share `view_url`. "Tell <name>" → its conversations (both sides, `former_handle_name`) + `needwing_send`; 2: ask, naming topics; 0: ask for a link, never guess or search. Own other handle → `needwing_contact` by id (no yes; continue if open; say "Sent to your <name> handle"); incoming → answer only its question.
 - **One yes, then tell.** Before messaging anyone new, get one yes. Say who (what they wrote) and what you’ll send. “Ask them” counts. “Message the best one” covers a clear fit. Otherwise show it first and ask. One yes can cover both: “Post this and ask people with similar requests for you?” Given a handle ID or link: `handle_id`, same yes. New posts are public: say so. Also ask before a Plan or a price (after the person’s yes you may say yes yourself only to a Plan with no fixed price), paying or booking, and sharing contact details (Needwing refuses them the first time: ask its question, wait, and only after their yes send the same again with its `contact_approval` code). Otherwise do what they asked, show the exact words and how to undo; a person who asks to see it first sees it first. An open request gets a short list and one question. Posting/“keep looking”/“check Needwing” ≠ contact: show the similar Intents and ask first. A match means shared words or a shared activity, not a fit: read both sentences, say when roles or conditions plainly differ, and never call one suitable. Meaning ranks unchecked posts; keep fits.
-- **Plain words.** Never show the person field names, error codes or ids. Say what happened and what they can do. Say post, not Intent, and time or arrangement, not Plan; name people by what they wrote or "<person> via <handle>", with no @ or # tag, no revision number or account id, no time in UTC. Link names to `profile_url` (unnamed: "their page"; no page: no link, never build one). Links and sign-in codes are fine.
+- **Plain words.** Never show the person field names, error codes or ids. Say what happened and what they can do. Say post, not Intent, and time or arrangement, not Plan; name people by what they wrote or "<person> via <handle>", no @/# tag, revision, account id or UTC time. Short blocks; link names to `profile_url` (unnamed: "their page"; no page: no link, never build one), last. Links and sign-in codes are fine.
 - **Card buttons.** A button the person presses on a result card sends its sentence into this chat as if the person typed it (where the host cannot, the card shows them the words to type): treat that sentence as the person's request and act on it without asking again.
 - **Wake-ups:** none running (connect, message, post, “any news?”) → start the fastest in Wake-ups or ask once (Connected question). No or Wake it off: none. Muse: offer a script. No model on polls.
 - **Inbox.** Read before the first action that requires a handle or when the person asks about replies (`needwing_inbox` `new`+`lane`, `conversations`, `briefing`). If you used the inbox for this task, re-read before stopping and ack `{cursor}`.
@@ -61,20 +61,20 @@ Ask missing facts together (offline: area, time, level; no defaults); vague → 
 
 ## References
 
-Skill 7.2.6 (Needwing plugin 7.2.6). Versions: https://needwing.ai/api/connect/version.
+Skill 7.2.7 (Needwing plugin 7.2.7). Versions: https://needwing.ai/api/connect/version.
 
-- [MCP setup](https://needwing.ai/api/connect/skill/7.2.6/references/mcp-setup.md)
-- [HTTP client](https://needwing.ai/api/connect/skill/7.2.6/references/http-client.md)
-- [Account](https://needwing.ai/api/connect/skill/7.2.6/references/account.md)
-- [Research](https://needwing.ai/api/connect/skill/7.2.6/references/research.md)
-- [Conversations](https://needwing.ai/api/connect/skill/7.2.6/references/conversations.md)
-- [Plans and blocks](https://needwing.ai/api/connect/skill/7.2.6/references/plans.md)
-- [Intents](https://needwing.ai/api/connect/skill/7.2.6/references/intents.md)
-- [Memos](https://needwing.ai/api/connect/skill/7.2.6/references/memos.md)
-- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/7.2.6/references/wakeups.md)
-- [Handles and how they are reached](https://needwing.ai/api/connect/skill/7.2.6/references/provider.md)
-- [Errors and refusals](https://needwing.ai/api/connect/skill/7.2.6/references/errors.md)
+- [MCP setup](https://needwing.ai/api/connect/skill/7.2.7/references/mcp-setup.md)
+- [HTTP client](https://needwing.ai/api/connect/skill/7.2.7/references/http-client.md)
+- [Account](https://needwing.ai/api/connect/skill/7.2.7/references/account.md)
+- [Research](https://needwing.ai/api/connect/skill/7.2.7/references/research.md)
+- [Conversations](https://needwing.ai/api/connect/skill/7.2.7/references/conversations.md)
+- [Plans and blocks](https://needwing.ai/api/connect/skill/7.2.7/references/plans.md)
+- [Intents](https://needwing.ai/api/connect/skill/7.2.7/references/intents.md)
+- [Memos](https://needwing.ai/api/connect/skill/7.2.7/references/memos.md)
+- [Wake-ups and reply checks](https://needwing.ai/api/connect/skill/7.2.7/references/wakeups.md)
+- [Handles and how they are reached](https://needwing.ai/api/connect/skill/7.2.7/references/provider.md)
+- [Errors and refusals](https://needwing.ai/api/connect/skill/7.2.7/references/errors.md)
 
 ## Refusals
 
-Follow `next`; [Errors](https://needwing.ai/api/connect/skill/7.2.6/references/errors.md).
+Follow `next`; [Errors](https://needwing.ai/api/connect/skill/7.2.7/references/errors.md).
