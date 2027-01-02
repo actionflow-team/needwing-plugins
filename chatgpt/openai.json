@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.2.6: after you connect, ChatGPT tells you how to get alerts about new messages. After you post, it says how many days your post stays up. The handle that posts answers questions about the post when it can, unless you choose another."
+        "release_notes": "Needwing 7.2.7: ask about a chat by the person's name and ChatGPT finds it, whoever wrote first. It reads the newest messages first and says who wrote last and whether a plan waits for your yes."
       }
     }
   }

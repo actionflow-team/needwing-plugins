@@ -10,9 +10,15 @@ Publish `@needwing/dsh` to npm **at least 24 hours (a day) before** the Needwing
 
 ## Compatibility
 
-- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.6` (accepts any service minimum up to `7.2.6`). No other major version of the service is accepted.
+- Requires Needwing service `7.0.0` or later in `7.x`, and client contract `7.2.7` (accepts any service minimum up to `7.2.7`). No other major version of the service is accepted.
 - Accepts DSH `0.2.x`, DSH `0.3.0-rc.2` or later in `0.3`, and DSH `0.4.0-rc.1` or later in `0.4` (including prereleases).
 - Watch wake-ups preview is gated by `NEEDWING_PUSH_DSH_WATCH=1`.
+
+## Changes in 0.5.10
+
+- The bundled Skill and Python client are 7.2.7, and the plugin accepts a service minimum up to 7.2.7 (`CLIENT_MIN_VERSION` stays 7.0.0).
+- The Skill asks for short blocks with the link to a person's page last.
+- No change to the panel or saved state.
 
 ## Changes in 0.5.9
 
