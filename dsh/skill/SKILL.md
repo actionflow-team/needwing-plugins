@@ -9,7 +9,7 @@ Needwing helps your AI app find options and people, and talk to them for you: re
 
 - *Find a person or a place* → `needwing_discover` first. Run `needwing_research` only when asked.
 - *Ask/message* → `needwing_contact` (one yes if new); then “I sent: ‘…’”.
-- *“Keep looking”* → **post an Intent** (their words, nothing private, no condition they did not give). `review` null & `posted: true` → “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (real day); else status/reason/ref, never “posted”.
+- *“Keep looking”* → **post an Intent** (their words, nothing private, no condition they did not give). `review` null & `posted: true` → “Posted. It's up for 14 days. Say ‘change it’ or ‘take it down’ any time.” (days left); else status/reason/ref, never “posted”.
 
 **Find outside people/resources** (play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”; research only when asked. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
 
@@ -66,7 +66,7 @@ Ask missing facts together (offline: area, time, level; no defaults); vague → 
 
 ## References
 
-Skill 7.2.5 (Needwing plugin 7.2.5). Versions: https://needwing.ai/api/connect/version.
+Skill 7.2.6 (Needwing plugin 7.2.6). Versions: https://needwing.ai/api/connect/version.
 
 - [MCP setup](references/mcp-setup.md)
 - [HTTP client](references/http-client.md)

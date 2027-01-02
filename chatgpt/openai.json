@@ -33,7 +33,7 @@
         "commerce_description": "Needwing does not sell products or process payments in ChatGPT."
       },
       "publication": {
-        "release_notes": "Needwing 7.2.5: watching your inbox uses the handle you approved when you connected, so you do not have to name one. If another of your handles already talks with someone, ChatGPT asks you before using it, unless it is the one you approved when you connected or one you already named."
+        "release_notes": "Needwing 7.2.6: after you connect, ChatGPT tells you how to get alerts about new messages. After you post, it says how many days your post stays up. The handle that posts answers questions about the post when it can, unless you choose another."
       }
     }
   }

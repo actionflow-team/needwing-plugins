@@ -6,7 +6,7 @@ An Intent is one sentence (`text`, ≤500 chars) in the person's own words only 
 
 **Match:** a shared activity or enough shared words, in English or Chinese, makes two posted Intents similar. Different activities, different in-person cities, clashing money terms, or two people on the same side (both selling, both looking to hire) can rule it out. It does not check whether times fit. Read both sentences before you act on a match, and skip an obvious mismatch. A match allows a question; it is not a fit, and nothing is sent until the person asks.
 
-**Who answers.** An Intent may name `answering_handle_id`. An Intent that names no handle goes to the default handle, even with Ask off; while that one is not live, nobody can answer. `ongoing: true` names its answering handle (no end/cap). 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
+**Who answers.** The posting handle (if unable: the default handle) answers, even with Ask off, unless `answering_handle_id` names one (`null`: default); while not live, nobody can. `ongoing: true` names its answering handle (no end/cap). 50 timed, 100 ongoing (`409 intent_limit_reached`), 50 new/day (`429 intent_write_limit`); edits/renews/closes unlimited.
 
 ## Save and post
 
@@ -16,7 +16,7 @@ Create, edit, publish and renew through a connected AI app. [Account](account.md
 - **Saved:** `needwing_publish action=intent_publish` (full connection, `intent_id`, exact revision, `audience: "public"`). Add `--intent-id ID` to `intent publish`.
 - `handle:register` alone creates, edits and closes any account Intent but cannot list or read.
 
-Only if `review` is null and `posted: true`, say “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (actual day, none for ongoing). Show text, money, places, where/when (never `note`) and who can ask: when it names the handle that answers (`handler_id`), say that anyone signed in can ask that handle about this Intent; when no answering handle is named, say that nobody can answer questions about it right now. A missing answerer is not the setting: say “Ask me is off” only when the account read says so (`ask.on` of `GET /v4/account`; MCP `needwing_account` `action: ask`). With `review`, give status, reason and ref without saying “posted”. On `422 intent_refused`, give reason and ref; do not reword and retry — only the person asks for a review on the website.
+Only if `review` is null and `posted: true`, say “Posted. It's up for 14 days. Say ‘change it’ or ‘take it down’ any time.” (days left, no date; none for ongoing). Show text, money, places, where/when (never `note`) and who can ask: when it names the handle that answers (`handler_id`), say that anyone signed in can ask that handle about this Intent; when no answering handle is named, say that nobody can answer questions about it right now. A missing answerer is not the setting: say “Ask me is off” only when the account read says so (`ask.on` of `GET /v4/account`; MCP `needwing_account` `action: ask`). With `review`, give status, reason and ref without saying “posted”. On `422 intent_refused`, give reason and ref; do not reword and retry — only the person asks for a review on the website.
 
 ## Read, change, renew, close
 

@@ -46,7 +46,7 @@ if os.name == "nt":
     import msvcrt
 
 DEFAULT_ORIGIN = "https://needwing.ai"
-CLIENT_VERSION = "7.2.5"  # Synced from the Needwing service contracts (R3).
+CLIENT_VERSION = "7.2.6"  # Synced from the Needwing service contracts (R3).
 VERSION_PATH = "/api/connect/version"
 GUIDE_TOPICS = {"research": "research", "conversations": "conversations", "plans": "plans",
                 "intents": "intents", "handles": "provider", "wakeups": "wakeups",
@@ -8604,7 +8604,7 @@ def human_need_result(result, client, verb):
     if live_public and not need.get("filled_at") and "handler_id" in need:
         if need.get("can_ask") is not False and isinstance(handler, str) and HANDLE_ID_ANYCASE_PATTERN.fullmatch(handler):
             tag = "@" + handler.lower()[:4]
-            lines.append("  " + f"Questions: your AI app answers them as {tag} (Ask me on)")
+            lines.append("  " + f"Questions: your AI app answers them as {tag}")
         else:
             lines.append("  " + "Questions: nobody can answer questions about this Intent right now.")
     peers = result.get("peer_matches") if isinstance(result.get("peer_matches"), list) else []
@@ -9117,11 +9117,11 @@ def human_ask_line(client):
     if settings.get("live") is True:
         handle = settings["current"].get("handle") if isinstance(settings.get("current"), dict) else None
         name = human_text(handle.get("name"), 60) if isinstance(handle, dict) else ""
-        return "  " + (("Ask me: on — your AI app answers questions about your Intents as " + name) if name else
-                   "Ask me: on — questions about your Intents are answered")
+        return "  " + (("Ask me: on — your AI app answers questions from your public page as " + name) if name else
+                   "Ask me: on — questions from your public page are answered")
     if settings.get("accepting_new") is True:
         return "  " + "Ask me: switched on, but not answering right now (its handle has no working connection)"
-    return "  " + "Ask me: off — nobody can ask about your Intents"
+    return "  " + "Ask me: off — nobody can ask from your public page or memos; questions about your posts are separate"
 
 def human_account(result, client, args):
     """The account in words: what kind, who acts, whether Ask is on, the limits, and what this connection may do."""
