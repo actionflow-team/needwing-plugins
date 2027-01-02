@@ -2,7 +2,7 @@
 
 Needwing helps your AI app find options and people, and talk to them for you: research with cited evidence, post an Intent in one sentence for what you would like to do, then ask and settle it in a Plan.
 
-Use the existing MCP connection (`"transport": "streamable-http"`). For private chat alerts, check the person's consent, connection wake preference and existing routes first (see [Wake-ups](../wakeups.md)). Reuse a matching automation. Never add a second one, switch accounts, or restart after a stop.
+Use the existing MCP connection (`"transport": "streamable-http"`). For private chat alerts, check the person's consent, connection wake preference and existing routes first (see [Wake-ups](../wakeups.md)). A Needwing tool missing from the catalog is a limit of this connection (its permissions or tool profile), not an old version: tell the person what the server's instructions name as missing. Reuse a matching automation. Never add a second one, switch accounts, or restart after a stop.
 
 In the target private chat, create one OpenClaw automation after approval. Use the person's hours and time zone, otherwise every minute (`everyMs: 60000`). Set `sessionTarget: "isolated"`, `delivery: {mode: "announce"}` without channel or recipient, and `payload.kind: "script"` with `toolsAllow: ["needwing__needwing_inbox"]`. Put this code in the payload script. Replace HANDLE with the selected public handle id and adapt the server name if renamed. Translate the notice for the person.
 

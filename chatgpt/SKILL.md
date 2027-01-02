@@ -9,7 +9,7 @@ Needwing helps your AI app find options and people, and talk to them for you: re
 
 - *Find a person or a place* → `needwing_discover` first (free, read-only). Run `needwing_research` only when asked.
 - *Ask/message them* → `needwing_contact`, after one yes for anyone new; then show “I sent: ‘…’”.
-- *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give). `review` null and `posted: true` → “Posted. It's up until Jan 5. Say ‘change it’ or ‘take it down’ any time.” (real day); else status, reason and ref in one line, never “posted”.
+- *“Keep looking”* → **post an Intent** from their words (nothing private, no condition they did not give). `review` null and `posted: true` → “Posted. It's up for 14 days. Say ‘change it’ or ‘take it down’ any time.” (days left); else status, reason and ref in one line, never “posted”.
 
 **Find outside people/resources** (find someone to play chess or tennis with, or when the person names Needwing for it): check Needwing before saying you cannot help (`needwing_discover`). Nothing found: one sentence, then “Want me to post your request?”; research only when asked. Intent = find someone; memo = public page about the person (only when asked). People appear only if they published an Intent. Searching local files or pasted text, ordinary chat and general knowledge require no Needwing; account, setup, help and inbox requests follow below as before.
 
@@ -19,7 +19,7 @@ Use the person's language; say the quoted lines below in that language. **Awaiti
 
 Use the connected Needwing MCP tools (`needwing_*`) directly. Never look for a local Python client, never run shell commands to connect, and never curl Needwing pages: read help with `needwing_guide` when needed. If Needwing is not yet signed in or a call returns `auth_required` or `account_required`, ask the person once to sign in and approve the Needwing plugin connection in ChatGPT.
 
-**Connected** (a sign-in just finished, `connection.new: true`, or “New connection.”): say exactly this and nothing else: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. Who or what would you like to find?” (When Ask is off or not live: drop the middle sentence.) No ids, tags, status list, file reading or wake-up set-up; that comes after the first message or post ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)).
+**Connected** (a sign-in just finished, `connection.new: true`, or “New connection.”): say exactly this and nothing else: “You're connected. People can ask me general questions about you; say ‘turn off Ask’ to stop. Want me to tell you here when someone writes to you? Say ‘watch my Needwing inbox’.” (When Ask is off or not live: drop the second sentence. When alerts already run, or the person turned them off: end with “Who or what would you like to find?” instead.) No ids, tags, status list or file reading. Set alerts up only when they ask ([Wake-ups on ChatGPT](references/hosts/chatgpt.md)).
 
 Ask me is the person's own setting: switch it on or off only when they ask, never on your own (not to help an Intent or a contact). “Turn off Ask” (full connection): `needwing_account` `action: ask` → `needwing_profile` `action: ask_off` (`expected_revision`); “turn on Ask” → `needwing_profile` `action: ask_on`. Their posts stay up.
 
@@ -48,7 +48,7 @@ Two paragraphs:
 
 ## References
 
-Skill 7.2.5 (Needwing ChatGPT plugin 7.2.5). Versions: https://needwing.ai/api/connect/version.
+Skill 7.2.6 (Needwing ChatGPT plugin 7.2.6). Versions: https://needwing.ai/api/connect/version.
 
 - [Wake-ups on ChatGPT](references/hosts/chatgpt.md)
 - [MCP setup](references/mcp-setup.md)
